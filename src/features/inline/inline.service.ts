@@ -64,7 +64,8 @@ export function formatInlineBuddyCard(user: UserEntity, buddy: PokemonEntity): s
 
 export function formatInlineTeamCard(user: UserEntity): string {
   const username = escapeMarkdown(user.username);
-  const party = user.pokemons.slice(0, 6);
+  const activeParty = user.party.length > 0 ? user.party : user.pokemons;
+  const party = activeParty.slice(0, 6);
 
   if (party.length === 0) {
     return `🎒 *Trainer ${username}'s Party*\n\n_No Pokémon caught yet!_`;
@@ -81,7 +82,7 @@ export function formatInlineTeamCard(user: UserEntity): string {
     );
     const level = getPokemonLevel(pkmn.timesCaught);
     const types = getPokemonTypeDisplay(pkmn.types);
-    return `${idx + 1}\\. ${buddyBadge}*${name}*${shiny} \\(Lv\\. ${level}\\) — ${types}`;
+    return `${idx + 1}. ${buddyBadge}*${name}*${shiny} (Lv. ${level}) — ${types}`;
   });
 
   return (

@@ -109,11 +109,13 @@ export class MainBot {
       } catch (err) {
         const username = ctx.from?.username ?? ctx.chat?.id?.toString() ?? "unknown";
         console.error("bot error caught in root middleware", { username, error: err });
-        await ctx
-          .reply("There was an error during request. Please report it")
-          .catch((replyError) => {
-            console.error("failed to notify user of error", { username, error: replyError });
-          });
+        if (ctx.chat) {
+          await ctx
+            .reply("There was an error during request. Please report it")
+            .catch((replyError) => {
+              console.error("failed to notify user of error", { username, error: replyError });
+            });
+        }
       }
     });
 
@@ -121,9 +123,11 @@ export class MainBot {
       const username = ctx.from?.username ?? ctx.chat?.id?.toString() ?? "unknown";
       console.error("bot.catch: unhandled error", { username, error });
 
-      ctx.reply("There was an error during request. Please report it").catch((replyError) => {
-        console.error("bot.catch: failed to notify user", { username, error: replyError });
-      });
+      if (ctx.chat) {
+        ctx.reply("There was an error during request. Please report it").catch((replyError) => {
+          console.error("bot.catch: failed to notify user", { username, error: replyError });
+        });
+      }
     });
   }
 

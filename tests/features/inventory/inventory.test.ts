@@ -188,4 +188,39 @@ describe("Inventory Bot Commands Integration", () => {
     const cooldownMsgs = botCtx.client.getSentMessages();
     expect(cooldownMsgs[0]?.text).toContain("You've already claimed your daily bonus");
   });
+
+  it("prevents duplicate rewards when /daily is invoked concurrently", async () => {
+    botCtx.userDataSource.seedUser(
+      new UserEntity({
+        id: 2,
+        telegramId: 103,
+        username: "concurrent_claimer",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+        pokeballs: 10,
+        greatballs: 2,
+        ultraballs: 0,
+        masterballs: 0,
+        lastDailyAt: null,
+        dailyStreak: 0,
+      }),
+    );
+
+    const origFind = botCtx.userDataSource.findUserByTelegramId.bind(botCtx.userDataSource);
+    botCtx.userDataSource.findUserByTelegramId = async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return origFind(id);
+    };
+
+    await Promise.all([
+      botCtx.dispatchCommand("/daily", { fromId: 103, username: "concurrent_claimer" }),
+      botCtx.dispatchCommand("/daily", { fromId: 103, username: "concurrent_claimer" }),
+    ]);
+
+    const userInDb = await origFind(103);
+    expect(userInDb?.pokeballs).toBe(15);
+    expect(userInDb?.greatballs).toBe(4);
+    expect(userInDb?.dailyStreak).toBe(1);
+  });
 });

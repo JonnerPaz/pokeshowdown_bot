@@ -49,10 +49,17 @@ export async function registerConversation(
     .waitForCallbackQuery(/starter(?:0|1|2|Cancel)/, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFrom(ctx.from!);
 
+  await startedSelected.answerCallbackQuery().catch(() => {});
+
   for (const photo of media) {
     await ctx.api.deleteMessage(ctx.chat!.id, photo.message_id).catch(() => {});
   }
   await ctx.api.deleteMessage(ctx.chat!.id, promptMsg.message_id).catch(() => {});
+
+  if (startedSelected.callbackQuery.data === "starterCancel") {
+    await ctx.reply("Registration cancelled!");
+    return;
+  }
 
   const selectedPokemon = keyboard.inline_keyboard.flat().find((_, idx) => {
     const selectedIdx = Number(startedSelected.callbackQuery.data.at(-1));
@@ -118,9 +125,11 @@ export async function deleteAccountConversation(
     .waitForCallbackQuery(/delete-\w+/, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFrom(ctx.from!);
 
+  await data.answerCallbackQuery().catch(() => {});
+
   if (data.callbackQuery.data === "delete-cancelled") {
     const msg = "Account was not deleted";
-    await ctx.api.deleteMessage(choice.chat.id, choice.message_id);
+    await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
     await ctx.reply(msg);
     return;
   }
@@ -128,6 +137,6 @@ export async function deleteAccountConversation(
   await conv.external(() => deps.userDataSource.deleteUserByTelegramId(userId));
 
   const msg = "Your account was deleted";
-  await ctx.api.deleteMessage(choice.chat.id, choice.message_id);
+  await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
   return await data.reply(msg);
 }
