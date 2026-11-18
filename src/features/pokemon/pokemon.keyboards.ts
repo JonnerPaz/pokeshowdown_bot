@@ -45,7 +45,8 @@ export function createPokemonCarouselKeyboard(
   viewMode: "party" | "box" = "party",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  const list = viewMode === "party" ? user.party : user.box;
+  const list =
+    viewMode === "party" ? (user.party.length > 0 ? user.party : user.pokemons) : user.box;
   const total = list.length;
   const currentPokemon = list[currentIndex];
   const userId = String(user.telegramId);

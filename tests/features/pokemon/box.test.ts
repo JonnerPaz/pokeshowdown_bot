@@ -325,4 +325,53 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
     expect(refreshed?.pokeballs).toBe(7); // 2 + 5
     expect(refreshed?.greatballs).toBe(1); // 0 + 1
   });
+
+  it("rejects deposit, withdraw, and swap callbacks for pokemon not owned or in wrong storage", async () => {
+    const attackerId = 912;
+    const victimId = 913;
+
+    const attackerParty1 = createMockPokemon("pikachu", "electric", { id: 101, isInParty: true });
+    const attackerParty2 = createMockPokemon("raichu", "electric", { id: 102, isInParty: true });
+    const attackerBox = createMockPokemon("eevee", "normal", { id: 103, isInParty: false });
+    const victimBox = createMockPokemon("mewtwo", "psychic", { id: 201, isInParty: false });
+    const victimParty = createMockPokemon("dragonite", "dragon", { id: 202, isInParty: true });
+
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 12,
+        telegramId: BigInt(attackerId),
+        username: "attacker",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [attackerParty1, attackerParty2, attackerBox],
+      }),
+    );
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 13,
+        telegramId: BigInt(victimId),
+        username: "victim",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [victimParty, victimBox],
+      }),
+    );
+
+    // Try to deposit victim's party pokemon using attacker's own userId in callback data
+    await bot.dispatchCallback(`pkmn:deposit:202:${attackerId}`, { fromId: attackerId });
+    // Try to withdraw victim's boxed pokemon
+    await bot.dispatchCallback(`pkmn:withdraw:201:${attackerId}`, { fromId: attackerId });
+    // Try to swap victim's boxed pokemon with attacker's party pokemon
+    await bot.dispatchCallback(`pkmn:swap:do:201:101:${attackerId}`, { fromId: attackerId });
+    // Try to deposit an already-boxed pokemon of attacker
+    await bot.dispatchCallback(`pkmn:deposit:103:${attackerId}`, { fromId: attackerId });
+
+    const victimAfter = await bot.userDataSource.findUserByTelegramId(victimId);
+    expect(victimAfter?.party.map((p) => p.id)).toEqual([202]);
+    expect(victimAfter?.box.map((p) => p.id)).toEqual([201]);
+
+    const attackerAfter = await bot.userDataSource.findUserByTelegramId(attackerId);
+    expect(attackerAfter?.party.map((p) => p.id)).toEqual([101, 102]);
+    expect(attackerAfter?.box.map((p) => p.id)).toEqual([103]);
+  });
 });

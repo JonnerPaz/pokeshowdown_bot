@@ -148,7 +148,7 @@ export async function pokemonSummaryConversation(
   );
 
   if (!pokemon) {
-    await ctx.reply(`You don't have a pokemon named "${escapeMarkdown(target)}".`);
+    await ctx.reply(`You don't have a pokemon named "${target}".`);
     return;
   }
 
@@ -208,7 +208,10 @@ export async function generatePokemonConversation(
 
   const timeoutSec = Math.round(CONVERSATION_TIMEOUT_MS / 1000);
   const escapedWildName = escapeMarkdown(currentPokemon.name);
-  const photoMsg = await ctx.api.sendPhoto(ctx.chat!.id, getPokemonFrontSprite(currentPokemon));
+  const spriteUrl = getPokemonFrontSprite(currentPokemon);
+  const photoMsg = spriteUrl
+    ? await ctx.api.sendPhoto(ctx.chat!.id, spriteUrl).catch(() => null)
+    : null;
   const promptMsg = await ctx.reply(
     `A wild *${escapedWildName}* appeared! Choose a Pokéball to throw (⏳ ${timeoutSec}s):`,
     {
@@ -225,7 +228,9 @@ export async function generatePokemonConversation(
     const data = choice.callbackQuery.data;
     if (data === "catch:run") {
       await choice.answerCallbackQuery({ text: "You fled safely!" });
-      await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      if (photoMsg) {
+        await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
       await ctx.reply(`🏃 You ran away safely from the wild ${currentPokemon.name}!`);
       return;
@@ -264,10 +269,12 @@ export async function generatePokemonConversation(
 
     await choice.answerCallbackQuery();
 
-    // Deduct ball from inventory atomically (mirror locally so the keyboard renders fresh counts).
+    // Deduct ball in DB before mirroring locally so the last ball (1 -> 0) is never skipped.
     const field = getBallUserField(ballType);
-    user[field] -= 1;
-    await conv.external(() => deps.userDataSource.decrementBall(user, ballType));
+    const updatedUser = await conv.external(() =>
+      deps.userDataSource.decrementBall(user, ballType),
+    );
+    user[field] = updatedUser[field];
 
     const doesPokemonExist = await conv.external(() =>
       deps.pokemonDataSource.findUserPokemonByNameAndVariant(
@@ -279,7 +286,9 @@ export async function generatePokemonConversation(
 
     const attempt = await conv.external(() => rollCatchAttempt(captureRate, ballType));
     if (attempt.caught) {
-      await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      if (photoMsg) {
+        await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
 
       if (doesPokemonExist) {
@@ -314,7 +323,9 @@ export async function generatePokemonConversation(
     // Did not catch - check if wild Pokémon flees
     const fled = await conv.external(() => rollFlee());
     if (fled) {
-      await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      if (photoMsg) {
+        await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
+      }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
       await ctx.reply(
         `💥 Oh no! The wild ${currentPokemon.name} broke free from the ${BALL_CONFIGS[ballType].name} and fled into the wild! 💨`,
@@ -323,15 +334,17 @@ export async function generatePokemonConversation(
     }
 
     // Broke free, but stayed!
-    await ctx.api.editMessageText(
-      choice.chat!.id,
-      promptMsg.message_id,
-      `💥 The wild *${escapedWildName}* broke free! It's watching you cautiously.\nChoose another Pokéball to throw (⏳ ${timeoutSec}s):`,
-      {
-        reply_markup: createCatchKeyboard(user),
-        parse_mode: "Markdown",
-      },
-    );
+    await ctx.api
+      .editMessageText(
+        choice.chat!.id,
+        promptMsg.message_id,
+        `💥 The wild *${escapedWildName}* broke free! It's watching you cautiously.\nChoose another Pokéball to throw (⏳ ${timeoutSec}s):`,
+        {
+          reply_markup: createCatchKeyboard(user),
+          parse_mode: "Markdown",
+        },
+      )
+      .catch(() => {});
   }
 }
 
@@ -348,7 +361,7 @@ export async function evolvePokemonConversation(
     InputMediaBuilder.photo(getPokemonFrontSprite(el)),
   );
 
-  await sendPokemonPhotos(ctx, pokemonPhotos);
+  await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
   await ctx.reply(
     `Which pokemon do you want to evolve? send a message with the name of the pokemon you want to evolve. Your pokemons: ${pokemonNames.join(", ")}`,
   );
@@ -357,9 +370,9 @@ export async function evolvePokemonConversation(
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
     .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const pokemon = user.pokemons.find(
-    (el) => el.name.toLowerCase() === choice!.message!.text.toLowerCase(),
-  );
+  const targetName = choice!.message!.text.trim().toLowerCase();
+  const matching = user.pokemons.filter((el) => el.name.toLowerCase() === targetName);
+  const pokemon = matching.find((el) => el.timesCaught >= EVOLVE_CAP) ?? matching[0];
 
   if (!pokemon || pokemon.timesCaught < EVOLVE_CAP) {
     await ctx.reply(
@@ -401,7 +414,7 @@ export async function shinyPokemonConversation(
     InputMediaBuilder.photo(getPokemonFrontSprite(el)),
   );
 
-  await sendPokemonPhotos(ctx, pokemonPhotos);
+  await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
   await ctx.reply(
     `Which pokemon do you want to make shiny? send a message with the name of the pokemon. Your pokemons: ${pokemonNames.join(", ")}`,
   );
@@ -410,9 +423,9 @@ export async function shinyPokemonConversation(
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
     .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const pokemon = user.pokemons.find(
-    (el) => el.name.toLowerCase() === choice!.message!.text.toLowerCase(),
-  );
+  const targetName = choice!.message!.text.trim().toLowerCase();
+  const matching = user.pokemons.filter((el) => el.name.toLowerCase() === targetName);
+  const pokemon = matching.find((el) => !el.isShiny) ?? matching[0];
 
   if (!pokemon) {
     await ctx.reply("You don't have that pokemon");
@@ -461,7 +474,7 @@ async function prepareUserTrade(
   const userPhotos = user.pokemons.map((el) => InputMediaBuilder.photo(getPokemonFrontSprite(el)));
   const userPkmnNames = user.pokemons.map((el) => el.name);
 
-  await sendPokemonPhotos(ctx, userPhotos);
+  await sendPokemonPhotos(ctx, userPhotos).catch(() => {});
   await ctx.reply(
     `Which pokemon do you want to trade? send a message with the name of the pokemon you want to trade. Your pokemons: ${userPkmnNames.join(", ")}`,
   );
@@ -598,16 +611,15 @@ export async function nicknameConversation(
     InputMediaBuilder.photo(getPokemonFrontSprite(el)),
   );
 
-  await sendPokemonPhotos(ctx, pokemonPhotos);
+  await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
   await ctx.reply(`Which pokemon do you want to give a nickname? (${pokemonNames.join(", ")}):`);
 
   const choice = await conv
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
     .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const pokemon = user.pokemons.find(
-    (el) => el.name.toLowerCase() === choice!.message!.text.toLowerCase(),
-  );
+  const targetName = choice!.message!.text.trim().toLowerCase();
+  const pokemon = user.pokemons.find((el) => el.name.toLowerCase() === targetName);
 
   if (!pokemon) {
     await ctx.reply("You don't have that pokemon");

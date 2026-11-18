@@ -248,6 +248,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user) return;
 
+    const targetPokemon = user.party.find((p) => p.id === pokemonId);
+    if (!targetPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon not found in your battle party!",
+        show_alert: true,
+      });
+      return;
+    }
+
     if (user.party.length <= 1) {
       await ctx.answerCallbackQuery({
         text: "🚫 You cannot deposit your last party Pokémon! Keep at least 1 in your party.",
@@ -299,6 +308,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user) return;
+
+    const targetPokemon = user.box.find((p) => p.id === pokemonId);
+    if (!targetPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon not found in your Storage Box!",
+        show_alert: true,
+      });
+      return;
+    }
 
     if (user.party.length >= MAX_PKMN_PARTY) {
       await ctx.answerCallbackQuery({
@@ -392,6 +410,19 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
         text: "🚫 This is not your Pokémon box!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const boxPokemon = user.box.find((p) => p.id === boxPokemonId);
+    const partyPokemon = user.party.find((p) => p.id === partyPokemonId);
+    if (!boxPokemon || !partyPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "One of the selected Pokémon is no longer available to swap!",
         show_alert: true,
       });
       return;

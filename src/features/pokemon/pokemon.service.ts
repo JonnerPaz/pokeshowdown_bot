@@ -198,6 +198,7 @@ export async function evolvePokemonOperation(
     if (existing && existing.id !== pokemon.id) {
       const merged = await pokemonDataSource.updatePokemon(existing, {
         timesCaught: existing.timesCaught + 1 + remainingCaught,
+        ...(pokemon.isInParty && !existing.isInParty ? { isInParty: true } : {}),
       });
       if (pokemon.id !== null) {
         await pokemonDataSource.deletePokemon(pokemon);

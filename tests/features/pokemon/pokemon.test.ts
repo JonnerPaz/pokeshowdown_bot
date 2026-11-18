@@ -1204,4 +1204,161 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
 
     expect(client.getSentMessages().some((m) => m.text?.includes("Trade successful!"))).toBe(true);
   });
+
+  it("decrements the trainer's last Pokeball (1 -> 0) before local state is zeroed", async () => {
+    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot();
+
+    const userId = 890;
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 60,
+        telegramId: BigInt(userId),
+        username: "last_ball_trainer",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+        pokeballs: 1,
+        greatballs: 0,
+        ultraballs: 0,
+        masterballs: 0,
+      }),
+    );
+
+    const observedCountsBeforeDecrement: number[] = [];
+    const origDecrement = userDataSource.decrementBall.bind(userDataSource);
+    vi.spyOn(userDataSource, "decrementBall").mockImplementation(async (userArg, ballType) => {
+      observedCountsBeforeDecrement.push(userArg.pokeballs);
+      return origDecrement(userArg, ballType);
+    });
+
+    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await dispatchCallback("catch:pokeball", { fromId: userId });
+    await spawnPromise;
+
+    expect(observedCountsBeforeDecrement).toEqual([1]);
+    const refreshed = await userDataSource.findUserByTelegramId(userId);
+    expect(refreshed?.pokeballs).toBe(0);
+    expect(refreshed?.pokemons.length).toBe(1);
+  });
+
+  it("picks the eligible variant in /evolve and promotes merged box target when party would empty", async () => {
+    const { dispatchCommand, dispatchText, userDataSource } = await createTestBot();
+
+    const userId = 891;
+    const shinyCharmander = createMockPokemon("charmander", "fire", {
+      id: 701,
+      isShiny: true,
+      timesCaught: 1,
+      isInParty: false,
+    });
+    const normalCharmander = createMockPokemon("charmander", "fire", {
+      id: 702,
+      isShiny: false,
+      timesCaught: 3,
+      isInParty: true,
+    });
+    const boxedCharmeleon = createMockPokemon("charmeleon", "fire", {
+      id: 703,
+      isShiny: false,
+      timesCaught: 1,
+      isInParty: false,
+    });
+
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 61,
+        telegramId: BigInt(userId),
+        username: "variant_evolver",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [shinyCharmander, normalCharmander, boxedCharmeleon],
+      }),
+    );
+
+    const evolvePromise = dispatchCommand("/evolve", { fromId: userId });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await dispatchText("  charmander  ", { fromId: userId });
+    await evolvePromise;
+
+    const refreshed = await userDataSource.findUserByTelegramId(userId);
+    const mergedCharmeleon = refreshed?.pokemons.find((p) => p.id === 703);
+    expect(mergedCharmeleon).toBeDefined();
+    expect(mergedCharmeleon?.timesCaught).toBe(2);
+    expect(mergedCharmeleon?.isInParty).toBe(true);
+    expect(refreshed?.party.length).toBe(1);
+    expect(refreshed?.pokemons.some((p) => p.id === 702)).toBe(false);
+  });
+
+  it("promotes a received boxed pokemon to party when trading away the last party member", async () => {
+    const { dispatchCommand, dispatchText, dispatchCallback, client, userDataSource } =
+      await createTestBot();
+
+    const userAId = 892;
+    const userBId = 893;
+
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 62,
+        telegramId: BigInt(userAId),
+        username: "party_trader_a",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [
+          createMockPokemon("pikachu", "electric", { id: 710, isInParty: true }),
+          createMockPokemon("snorlax", "normal", { id: 711, isInParty: false }),
+        ],
+      }),
+    );
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 63,
+        telegramId: BigInt(userBId),
+        username: "party_trader_b",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [
+          createMockPokemon("bulbasaur", "grass", { id: 712, isInParty: true }),
+          createMockPokemon("charmander", "fire", { id: 713, isInParty: false }),
+        ],
+      }),
+    );
+
+    const tradePromise = dispatchCommand("/trade", { fromId: userAId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await dispatchText("pikachu", { fromId: userAId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const inviteMsg = client
+      .getSentMessages()
+      .find((m) => m.text?.includes("Click the button below to accept the trade"));
+    const tradeId = JSON.stringify(inviteMsg?.reply_markup).match(/trade-accept:([a-f0-9-]+)/)![1]!;
+
+    await dispatchCallback(`trade-accept:${tradeId}`, { fromId: userBId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await dispatchText("charmander", { fromId: userBId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const confirmForA = client
+      .getSentMessages()
+      .filter((m) => m.text?.includes("would you like to trade your pikachu"))
+      .at(-1);
+    const acceptForA = JSON.stringify(confirmForA?.reply_markup).match(/trade-confirm:[^"]+/)![0];
+    await dispatchCallback(acceptForA, { fromId: userAId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const confirmForB = client
+      .getSentMessages()
+      .filter((m) => m.text?.includes("would you like to trade your charmander"))
+      .at(-1);
+    const acceptForB = JSON.stringify(confirmForB?.reply_markup).match(/trade-confirm:[^"]+/)![0];
+    await dispatchCallback(acceptForB, { fromId: userBId, isGroup: true });
+    await tradePromise;
+
+    const refreshedA = await userDataSource.findUserByTelegramId(userAId);
+    expect(refreshedA?.party.length).toBe(1);
+    expect(refreshedA?.party[0]?.name).toBe("charmander");
+    expect(refreshedA?.party[0]?.isInParty).toBe(true);
+  });
 });
