@@ -188,6 +188,8 @@ function applyRoom(room: ArenaRoomDto): void {
 
   if (room.status === "finished") {
     state.streamStatus = "off";
+    stopStream?.();
+    stopStream = null;
     if (!refreshedRooms.has(room.code)) {
       refreshedRooms.add(room.code);
       void refreshProfile();

@@ -116,4 +116,39 @@ describe("mini app EventSource subscriber", () => {
     expect(onFatal).toHaveBeenCalledTimes(1);
     stop();
   });
+
+  it("closes cleanly without invoking onFatal when snapshot arrives for a finished room", async () => {
+    const sources: FakeEventSource[] = [];
+    const onFatal = vi.fn();
+    const rooms: string[] = [];
+
+    const stop = subscribeToRoom({
+      code: "ABC123",
+      api: {
+        getStreamTicket: vi.fn(async () => ({ ticket: "signed-ticket-1" })),
+      },
+      onRoom: (room) => rooms.push(`${room.code}:${room.status}`),
+      onStatus: vi.fn(),
+      onFatal,
+      createEventSource: (url) => {
+        const source = new FakeEventSource(url);
+        sources.push(source);
+        return source as unknown as EventSource;
+      },
+    });
+
+    await vi.waitFor(() => expect(sources).toHaveLength(1));
+    sources[0]!.emitOpen();
+    sources[0]!.emitEvent("snapshot", {
+      code: "ABC123",
+      revision: 5,
+      status: "finished",
+    } as ArenaRoomDto);
+    sources[0]!.emitError(true);
+
+    expect(rooms).toEqual(["ABC123:finished"]);
+    expect(sources[0]?.closed).toBe(true);
+    expect(onFatal).not.toHaveBeenCalled();
+    stop();
+  });
 });

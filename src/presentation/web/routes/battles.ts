@@ -193,9 +193,11 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
       res.write(`id: ${revision}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
-    writeEvent("snapshot", serializeRoom(room), room.revision);
+    const snapshot = serializeRoom(room);
+    writeEvent("snapshot", snapshot, room.revision);
 
     if (room.status === "finished") {
+      writeEvent("finished", snapshot, room.revision);
       cleanup();
       res.end();
       return;
