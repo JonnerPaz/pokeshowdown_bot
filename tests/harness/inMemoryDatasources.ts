@@ -220,12 +220,19 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     targetA.pokemons.push(entityB);
     targetB.pokemons.push(entityA);
 
-    // Mirror the production datasource: a pokemon received in the party is moved
-    // to the box when the receiver's battle party is already full.
-    if (entityB.isInParty && targetA.pokemons.filter((p) => p.isInParty).length > MAX_PKMN_PARTY) {
+    // Mirror the production datasource: box overflow when the party is full, and
+    // promote the received pokemon if trading away the last party member.
+    const partyCountA = targetA.pokemons.filter((p) => p.isInParty).length;
+    if (partyCountA === 0) {
+      entityB.isInParty = true;
+    } else if (entityB.isInParty && partyCountA > MAX_PKMN_PARTY) {
       entityB.isInParty = false;
     }
-    if (entityA.isInParty && targetB.pokemons.filter((p) => p.isInParty).length > MAX_PKMN_PARTY) {
+
+    const partyCountB = targetB.pokemons.filter((p) => p.isInParty).length;
+    if (partyCountB === 0) {
+      entityA.isInParty = true;
+    } else if (entityA.isInParty && partyCountB > MAX_PKMN_PARTY) {
       entityA.isInParty = false;
     }
 

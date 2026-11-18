@@ -179,19 +179,23 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
         data: { userId: userA.id! },
       });
 
-      // Ownership already moved, so a pokemon received in the party keeps the
-      // receiver within the party limit by being stored in the box instead.
+      // Ownership already moved: keep the receiver within the party limit by boxing
+      // overflow, and promote the received pokemon if the receiver's party became empty.
       const receiverPartyA = await tx.pokemon.count({
         where: { userId: userA.id!, isInParty: true },
       });
-      if (pokemonB.isInParty && receiverPartyA > MAX_PKMN_PARTY) {
+      if (receiverPartyA === 0) {
+        await tx.pokemon.update({ where: { id: pokemonB.id! }, data: { isInParty: true } });
+      } else if (pokemonB.isInParty && receiverPartyA > MAX_PKMN_PARTY) {
         await tx.pokemon.update({ where: { id: pokemonB.id! }, data: { isInParty: false } });
       }
 
       const receiverPartyB = await tx.pokemon.count({
         where: { userId: userB.id!, isInParty: true },
       });
-      if (pokemonA.isInParty && receiverPartyB > MAX_PKMN_PARTY) {
+      if (receiverPartyB === 0) {
+        await tx.pokemon.update({ where: { id: pokemonA.id! }, data: { isInParty: true } });
+      } else if (pokemonA.isInParty && receiverPartyB > MAX_PKMN_PARTY) {
         await tx.pokemon.update({ where: { id: pokemonA.id! }, data: { isInParty: false } });
       }
 

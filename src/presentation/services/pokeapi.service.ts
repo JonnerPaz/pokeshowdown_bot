@@ -106,23 +106,26 @@ export class PokeApiService {
   }
 
   public async evolvePokemon(pokemon: PokemonEntity): Promise<PokemonEntity> {
-    const pokemonToEvolve = await this.api.getPokemonSpeciesByName(pokemon.name);
+    const pokemonToEvolve = await this.resolveSpecies(pokemon.name);
     if (!pokemonToEvolve.evolution_chain?.url) {
       return pokemon;
     }
 
     const evoQuery = +pokemonToEvolve.evolution_chain.url.split("/").at(-2)!;
     const { chain } = await this.evolution.getEvolutionChainById(evoQuery);
+    const currentSpeciesName = pokemonToEvolve.name;
 
     let nextSpeciesName: string | undefined;
 
-    if (pokemon.name === chain.species.name) {
+    if (currentSpeciesName === chain.species.name || pokemon.name === chain.species.name) {
       if (chain.evolves_to.length > 0) {
         const branch = chain.evolves_to[Math.floor(Math.random() * chain.evolves_to.length)];
         nextSpeciesName = branch?.species.name;
       }
     } else {
-      const currentBranch = chain.evolves_to.find((e) => e.species.name === pokemon.name);
+      const currentBranch = chain.evolves_to.find(
+        (e) => e.species.name === currentSpeciesName || e.species.name === pokemon.name,
+      );
       if (currentBranch && currentBranch.evolves_to.length > 0) {
         const nextBranch =
           currentBranch.evolves_to[Math.floor(Math.random() * currentBranch.evolves_to.length)];
@@ -134,7 +137,8 @@ export class PokeApiService {
       return pokemon;
     }
 
-    return await this.createPokemon(nextSpeciesName);
+    const targetPokemonName = await this.resolveDefaultVarietyName(nextSpeciesName);
+    return await this.createPokemon(targetPokemonName);
   }
 
   public async getPokemonBaseStats(name: string): Promise<BasePokemonStats> {
@@ -184,7 +188,8 @@ export class PokeApiService {
       let isMythical = false;
 
       try {
-        const species = await this.api.getPokemonSpeciesByName(pokemon.name);
+        const speciesName = pokemon.species?.name ?? pokemon.name;
+        const species = await this.api.getPokemonSpeciesByName(speciesName);
         isLegendary = species.is_legendary;
         isMythical = species.is_mythical;
         const enEntry = species.flavor_text_entries.find((entry) => entry.language.name === "en");
@@ -220,10 +225,29 @@ export class PokeApiService {
 
   public async getPokemonCaptureRate(name: string): Promise<number> {
     try {
-      const species = await this.api.getPokemonSpeciesByName(name.toLowerCase());
+      const species = await this.resolveSpecies(name.toLowerCase());
       return species.capture_rate ?? 120;
     } catch {
       return 120;
+    }
+  }
+
+  private async resolveSpecies(name: string) {
+    try {
+      return await this.api.getPokemonSpeciesByName(name);
+    } catch {
+      const apiPokemon = await this.api.getPokemonByName(name);
+      return await this.api.getPokemonSpeciesByName(apiPokemon.species.name);
+    }
+  }
+
+  private async resolveDefaultVarietyName(speciesName: string): Promise<string> {
+    try {
+      const species = await this.api.getPokemonSpeciesByName(speciesName);
+      const defaultVariety = species.varieties?.find((v) => v.is_default);
+      return defaultVariety?.pokemon.name ?? speciesName;
+    } catch {
+      return speciesName;
     }
   }
 
