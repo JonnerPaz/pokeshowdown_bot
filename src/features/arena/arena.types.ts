@@ -8,6 +8,8 @@ import type {
 
 export type ArenaRoomStatus = "open" | "battle" | "finished";
 
+export type ArenaRoomMode = "pvp" | "cpu" | "quick";
+
 export type ArenaFinishReason = "knockout" | "forfeit" | "abandoned" | "turn_limit";
 
 export interface ArenaParticipant {
@@ -41,6 +43,7 @@ export interface ArenaLogEntry {
 
 export interface ArenaRoom {
   code: string;
+  mode: ArenaRoomMode;
   format: BattleFormat;
   status: ArenaRoomStatus;
   revision: number;
@@ -48,6 +51,7 @@ export interface ArenaRoom {
   updatedAt: number;
   creatorTelegramId: number;
   participants: ArenaParticipant[];
+  spectatorIds: Set<number>;
   chatId: number | null;
   state: BattleState | null;
   /** Actions submitted in secret for the current round or forced-switch phase. */
@@ -78,7 +82,8 @@ export type ArenaErrorCode =
   | "invalid_action"
   | "invalid_switch"
   | "pokemon_not_owned"
-  | "pokemon_not_in_party";
+  | "pokemon_not_in_party"
+  | "spectator_limit";
 
 export class ArenaError extends Error {
   public readonly code: ArenaErrorCode;

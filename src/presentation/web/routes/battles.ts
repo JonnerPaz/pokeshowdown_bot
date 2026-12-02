@@ -69,7 +69,59 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
     }),
   );
 
-  // Keep this route above /:code so "current" is not read as a room code.
+  // Keep static paths above /:code so they are not parsed as a room code.
+  router.post(
+    "/cpu",
+    route((req, res) => {
+      const { user } = localsOf(res);
+      const rawFormat = bodyOf(req).format;
+      if (rawFormat !== undefined && !isBattleFormat(rawFormat)) {
+        sendApiError(res, 400, "invalid_format", "format must be 3v3 or 6v6");
+        return;
+      }
+      const room = arena.createCpuRoom(user, rawFormat ?? "3v3");
+      res.status(201).json({ room: serializeRoom(room) });
+    }),
+  );
+
+  router.post(
+    "/quick-match",
+    route((req, res) => {
+      const { user } = localsOf(res);
+      const rawFormat = bodyOf(req).format;
+      if (rawFormat !== undefined && !isBattleFormat(rawFormat)) {
+        sendApiError(res, 400, "invalid_format", "format must be 3v3 or 6v6");
+        return;
+      }
+      const result = arena.joinQuickMatch(user, rawFormat ?? "3v3");
+      if (result.status === "matched") {
+        res.status(200).json({ status: "matched", room: serializeRoom(result.room) });
+        return;
+      }
+      res.status(200).json(result);
+    }),
+  );
+
+  router.get(
+    "/quick-match",
+    route((_req, res) => {
+      const result = arena.getQuickMatchStatus(localsOf(res).telegramId);
+      if (result.status === "matched") {
+        res.status(200).json({ status: "matched", room: serializeRoom(result.room) });
+        return;
+      }
+      res.status(200).json(result);
+    }),
+  );
+
+  router.delete(
+    "/quick-match",
+    route((_req, res) => {
+      arena.leaveQuickMatch(localsOf(res).telegramId);
+      res.status(200).json({ status: "idle" });
+    }),
+  );
+
   router.get(
     "/current",
     route((_req, res) => {
@@ -82,6 +134,14 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
     "/:code/join",
     route((req, res) => {
       const room = arena.joinRoom(codeOf(req), localsOf(res).user);
+      res.status(200).json({ room: serializeRoom(room) });
+    }),
+  );
+
+  router.post(
+    "/:code/spectate",
+    route((req, res) => {
+      const room = arena.spectateRoom(codeOf(req), localsOf(res).user);
       res.status(200).json({ room: serializeRoom(room) });
     }),
   );
@@ -223,7 +283,7 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
     writeEvent("snapshot", snapshot, room.revision);
 
     unsubscribe = arena.subscribe(code, (event) => {
-      if (!event.room.participants.some((participant) => participant.telegramId === telegramId)) {
+      if (!arena.canWatchRoom(event.room, telegramId)) {
         cleanup();
         res.end();
         return;

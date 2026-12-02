@@ -321,4 +321,67 @@ describe("ArenaService (3v3 / 6v6 simultaneous singles)", () => {
     expect(rematchB.participants).toHaveLength(2);
     service.destroy();
   });
+
+  it("runs a solo Practice vs CPU battle immediately and keeps it unranked", async () => {
+    const port = createArenaPort();
+    const service = new ArenaService({ battleService: port, rng: () => 0.5, sweepIntervalMs: 0 });
+    const ash = makeTrainer(1, "ash");
+
+    const room = service.createCpuRoom(ash, "3v3");
+    expect(room.mode).toBe("cpu");
+    expect(room.participants).toHaveLength(2);
+
+    await service.pickTeam(room.code, ash, [11, 12]);
+    expect(room.status).toBe("battle");
+    expect(room.state?.trainerB.team).toHaveLength(2);
+
+    const turn = await service.submitAction(room.code, ash, { type: "move", moveIndex: 0 });
+    expect(turn.resolved).toBe(true);
+    expect(turn.events.length).toBeGreaterThan(0);
+
+    await service.leaveRoom(room.code, ash);
+    expect(room.status).toBe("finished");
+    expect(port.recordBattleOutcome).not.toHaveBeenCalled();
+    service.destroy();
+  });
+
+  it("matches two trainers via Quick Match queue and supports read-only spectators", async () => {
+    const service = new ArenaService({
+      battleService: createArenaPort(),
+      rng: () => 0.5,
+      sweepIntervalMs: 0,
+    });
+    const ash = makeTrainer(1, "ash");
+    const gary = makeTrainer(2, "gary");
+    const brock = makeTrainer(3, "brock");
+
+    const q1 = service.joinQuickMatch(ash, "3v3");
+    expect(q1).toEqual({ status: "queued", format: "3v3" });
+    expect(service.getQuickMatchStatus(1)).toEqual({ status: "queued", format: "3v3" });
+
+    const q2 = service.joinQuickMatch(gary, "3v3");
+    expect(q2.status).toBe("matched");
+    if (q2.status !== "matched") return;
+
+    const code = q2.room.code;
+    expect(q2.room.mode).toBe("quick");
+    expect(q2.room.participants).toHaveLength(2);
+    expect(service.getQuickMatchStatus(1).status).toBe("matched");
+
+    // Brock spectates the full room
+    const watched = service.spectateRoom(code, brock);
+    expect(watched.spectatorIds.has(3)).toBe(true);
+    expect(service.getRoomFor(code, 3).code).toBe(code);
+
+    // Spectator cannot submit battle actions
+    await expect(
+      service.submitAction(code, brock, { type: "move", moveIndex: 0 }),
+    ).rejects.toMatchObject({ code: "not_participant" });
+
+    // Spectator leaving does not affect the room
+    expect(await service.leaveRoom(code, brock)).toBeNull();
+    expect(watched.spectatorIds.has(3)).toBe(false);
+    expect(watched.status).toBe("open");
+    service.destroy();
+  });
 });

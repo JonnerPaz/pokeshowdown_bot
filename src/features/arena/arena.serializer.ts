@@ -13,6 +13,7 @@ import type {
   ArenaLogEventKey,
   ArenaParticipant,
   ArenaRoom,
+  ArenaRoomMode,
   ArenaRoomStatus,
 } from "./arena.types.js";
 
@@ -83,6 +84,7 @@ export interface ArenaResultDto {
 
 export interface ArenaRoomDto {
   code: string;
+  mode: ArenaRoomMode;
   format: BattleFormat;
   status: ArenaRoomStatus;
   revision: number;
@@ -90,6 +92,7 @@ export interface ArenaRoomDto {
   updatedAt: string;
   creatorTelegramId: string;
   participants: ArenaParticipantDto[];
+  spectatorCount: number;
   chatId: string | null;
   battle: ArenaBattleDto | null;
   turn: ArenaTurnDto | null;
@@ -101,6 +104,7 @@ export interface ArenaRoomDto {
 export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
   return {
     code: room.code,
+    mode: room.mode,
     format: room.format,
     status: room.status,
     revision: room.revision,
@@ -108,6 +112,7 @@ export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
     updatedAt: new Date(room.updatedAt).toISOString(),
     creatorTelegramId: String(room.creatorTelegramId),
     participants: room.participants.map(serializeParticipant),
+    spectatorCount: room.spectatorIds.size,
     chatId: room.chatId === null ? null : String(room.chatId),
     battle: room.state ? serializeBattle(room.state) : null,
     turn:

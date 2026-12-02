@@ -1,6 +1,12 @@
 import { randomInt } from "node:crypto";
 
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
+import {
+  buildCpuTeam,
+  chooseCpuAction,
+  CPU_TRAINER_TELEGRAM_ID,
+  CPU_TRAINER_USERNAME,
+} from "../../domain/battle/cpu.js";
 import type {
   BattleAction,
   BattleEvent,
@@ -20,6 +26,7 @@ import {
   type ArenaLogEventKey,
   type ArenaParticipant,
   type ArenaRoom,
+  type ArenaRoomMode,
 } from "./arena.types.js";
 
 /** Total rounds allowed before the battle is declared a draw. */
@@ -28,6 +35,19 @@ export const ARENA_DEFAULT_TURN_TIMEOUT_MS = 90_000;
 export const ARENA_LOBBY_TTL_MS = 15 * 60_000;
 export const ARENA_FINISHED_TTL_MS = 10 * 60_000;
 export const ARENA_SWEEP_INTERVAL_MS = 60_000;
+export const ARENA_QUEUE_TTL_MS = 5 * 60_000;
+export const MAX_SPECTATORS_PER_ROOM = 20;
+
+export type QuickMatchResult =
+  | { status: "queued"; format: BattleFormat }
+  | { status: "matched"; room: ArenaRoom }
+  | { status: "idle" };
+
+interface QuickMatchEntry {
+  telegramId: number;
+  user: UserEntity;
+  queuedAt: number;
+}
 
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LENGTH = 6;
@@ -78,6 +98,7 @@ export interface ArenaServiceOptions {
 export class ArenaService {
   private readonly store = new ArenaRoomStore();
   private readonly listeners = new Map<string, Set<ArenaListener>>();
+  private readonly quickMatchQueue = new Map<BattleFormat, QuickMatchEntry[]>();
   private readonly battleService: ArenaBattlePort;
   private readonly rng: () => number;
   private readonly now: () => number;
@@ -109,6 +130,7 @@ export class ArenaService {
     user: UserEntity,
     chatId: number | null = null,
     format: BattleFormat = "3v3",
+    mode: ArenaRoomMode = "pvp",
   ): ArenaRoom {
     const telegramId = this.requireTelegramId(user);
     if (!isBattleFormat(format)) {
@@ -121,9 +143,12 @@ export class ArenaService {
       throw new ArenaError("already_in_room", 409, "You are already in an active room");
     }
 
+    this.leaveQuickMatch(telegramId);
+
     const now = this.now();
     const room: ArenaRoom = {
       code: this.allocateCode(),
+      mode,
       format,
       status: "open",
       revision: 1,
@@ -131,6 +156,7 @@ export class ArenaService {
       updatedAt: now,
       creatorTelegramId: telegramId,
       participants: [this.toParticipant(user, now)],
+      spectatorIds: new Set(),
       chatId,
       state: null,
       pendingActions: new Map(),
@@ -146,6 +172,95 @@ export class ArenaService {
     this.store.create(room);
     this.store.markActive(telegramId, room.code);
     this.emit({ type: "room", room });
+    return room;
+  }
+
+  public createCpuRoom(user: UserEntity, format: BattleFormat = "3v3"): ArenaRoom {
+    const room = this.createRoom(user, null, format, "cpu");
+    room.participants.push({
+      telegramId: CPU_TRAINER_TELEGRAM_ID,
+      userId: null,
+      username: CPU_TRAINER_USERNAME,
+      joinedAt: this.now(),
+      pokemonIds: [],
+      team: null,
+      consecutiveMisses: 0,
+    });
+    this.touch(room);
+    this.emit({ type: "room", room });
+    return room;
+  }
+
+  public joinQuickMatch(user: UserEntity, format: BattleFormat = "3v3"): QuickMatchResult {
+    const telegramId = this.requireTelegramId(user);
+    if (!isBattleFormat(format)) {
+      throw new ArenaError("invalid_format", 400, "Format must be 3v3 or 6v6");
+    }
+    if (user.party.length === 0) {
+      throw new ArenaError("empty_party", 409, "Move at least one Pokemon to your party");
+    }
+    const existing = this.store.getActiveRoom(telegramId);
+    if (existing && existing.status !== "finished") {
+      return { status: "matched", room: existing };
+    }
+
+    this.leaveQuickMatch(telegramId);
+    const queue = this.quickMatchQueue.get(format) ?? [];
+
+    while (queue.length > 0) {
+      const rival = queue.shift()!;
+      if (rival.telegramId === telegramId) continue;
+      if (this.store.getActiveRoom(rival.telegramId)) continue;
+      if (this.now() - rival.queuedAt >= ARENA_QUEUE_TTL_MS) continue;
+
+      this.quickMatchQueue.set(format, queue);
+      const room = this.createRoom(rival.user, null, format, "quick");
+      this.joinRoom(room.code, user);
+      return { status: "matched", room };
+    }
+
+    queue.push({ telegramId, user, queuedAt: this.now() });
+    this.quickMatchQueue.set(format, queue);
+    return { status: "queued", format };
+  }
+
+  public leaveQuickMatch(telegramId: number): void {
+    for (const [format, queue] of this.quickMatchQueue) {
+      const filtered = queue.filter((entry) => entry.telegramId !== telegramId);
+      if (filtered.length === 0) this.quickMatchQueue.delete(format);
+      else this.quickMatchQueue.set(format, filtered);
+    }
+  }
+
+  public getQuickMatchStatus(telegramId: number): QuickMatchResult {
+    const active = this.getCurrentRoom(telegramId);
+    if (active) {
+      return { status: "matched", room: active };
+    }
+    for (const [format, queue] of this.quickMatchQueue) {
+      if (queue.some((entry) => entry.telegramId === telegramId)) {
+        return { status: "queued", format };
+      }
+    }
+    return { status: "idle" };
+  }
+
+  public spectateRoom(code: string, user: UserEntity): ArenaRoom {
+    const room = this.findRoom(code);
+    const telegramId = this.requireTelegramId(user);
+
+    if (room.participants.some((p) => p.telegramId === telegramId)) {
+      return room;
+    }
+
+    if (!room.spectatorIds.has(telegramId)) {
+      if (room.spectatorIds.size >= MAX_SPECTATORS_PER_ROOM) {
+        throw new ArenaError("spectator_limit", 429, "Too many spectators in this room");
+      }
+      room.spectatorIds.add(telegramId);
+      this.touch(room);
+      this.emit({ type: "room", room });
+    }
     return room;
   }
 
@@ -227,6 +342,21 @@ export class ArenaService {
 
     participant.pokemonIds = [...pokemonIds];
     participant.team = resolvedTeam;
+
+    // In CPU practice rooms, auto-generate a matched CPU team as soon as the trainer locks in.
+    if (room.mode === "cpu") {
+      const cpuParticipant = room.participants.find(
+        (candidate) => candidate.telegramId === CPU_TRAINER_TELEGRAM_ID,
+      );
+      if (cpuParticipant) {
+        const avgCatches =
+          resolvedTeam.reduce((sum, mon) => sum + mon.timesCaught, 0) / resolvedTeam.length;
+        const cpuTeam = buildCpuTeam(room.format, resolvedTeam.length, avgCatches, this.rng);
+        cpuParticipant.team = cpuTeam;
+        cpuParticipant.pokemonIds = cpuTeam.map((m) => m.id ?? -1);
+      }
+    }
+
     this.touch(room);
 
     if (
@@ -242,6 +372,16 @@ export class ArenaService {
   public async leaveRoom(code: string, user: UserEntity): Promise<ArenaRoom | null> {
     const room = this.findRoom(code);
     const telegramId = this.requireTelegramId(user);
+
+    if (room.spectatorIds.has(telegramId)) {
+      room.spectatorIds.delete(telegramId);
+      if (room.status !== "finished") {
+        this.touch(room);
+        this.emit({ type: "room", room });
+      }
+      return null;
+    }
+
     const participant = this.requireParticipant(room, telegramId);
 
     if (room.status === "battle") {
@@ -288,6 +428,13 @@ export class ArenaService {
           return this.joinRoom(existing.code, user);
         }
       }
+    }
+
+    if (finishedRoom.mode === "cpu") {
+      const cpuRematch = this.createCpuRoom(user, finishedRoom.format);
+      finishedRoom.rematchCode = cpuRematch.code;
+      this.touch(finishedRoom);
+      return cpuRematch;
     }
 
     const nextRoom = this.createRoom(user, finishedRoom.chatId, finishedRoom.format);
@@ -390,6 +537,19 @@ export class ArenaService {
     participant.consecutiveMisses = 0;
     room.pendingActions.set(participant.telegramId, rawAction);
 
+    // In CPU practice mode, immediately compute the AI's action for this phase.
+    if (room.mode === "cpu" && !room.pendingActions.has(CPU_TRAINER_TELEGRAM_ID)) {
+      const cpuMustAct =
+        !isForcedSwitchPhase ||
+        state.pendingSwitches.some((id) => Number(id) === CPU_TRAINER_TELEGRAM_ID);
+      if (cpuMustAct) {
+        room.pendingActions.set(
+          CPU_TRAINER_TELEGRAM_ID,
+          chooseCpuAction(state, CPU_TRAINER_TELEGRAM_ID, this.rng),
+        );
+      }
+    }
+
     const requiredIds = isForcedSwitchPhase
       ? state.pendingSwitches.map(Number)
       : room.participants.map((p) => p.telegramId);
@@ -402,6 +562,23 @@ export class ArenaService {
     }
 
     const events = await this.resolvePendingPhase(room, isForcedSwitchPhase);
+
+    // If only the CPU fainted after the round, resolve the CPU's forced switch immediately.
+    if (
+      room.mode === "cpu" &&
+      room.status === "battle" &&
+      room.state &&
+      room.state.pendingSwitches.length === 1 &&
+      Number(room.state.pendingSwitches[0]) === CPU_TRAINER_TELEGRAM_ID
+    ) {
+      room.pendingActions.set(
+        CPU_TRAINER_TELEGRAM_ID,
+        chooseCpuAction(room.state, CPU_TRAINER_TELEGRAM_ID, this.rng),
+      );
+      const switchEvents = await this.resolvePendingPhase(room, true);
+      events.push(...switchEvents);
+    }
+
     return { room, resolved: true, events };
   }
 
@@ -470,9 +647,18 @@ export class ArenaService {
   // Reads
   // ---------------------------------------------------------------------------
 
+  public canWatchRoom(room: ArenaRoom, telegramId: number): boolean {
+    return (
+      room.participants.some((entry) => entry.telegramId === telegramId) ||
+      room.spectatorIds.has(telegramId)
+    );
+  }
+
   public getRoomFor(code: string, telegramId: number): ArenaRoom {
     const room = this.findRoom(code);
-    this.requireParticipant(room, telegramId);
+    if (!this.canWatchRoom(room, telegramId)) {
+      throw new ArenaError("not_participant", 403, "You are not part of this room");
+    }
     return room;
   }
 
@@ -505,6 +691,7 @@ export class ArenaService {
       this.clearTurnTimer(room);
     }
     this.listeners.clear();
+    this.quickMatchQueue.clear();
     this.store.clear();
   }
 
@@ -625,7 +812,10 @@ export class ArenaService {
   ): Promise<void> {
     this.transitionToFinished(room, reason, winnerTelegramId);
 
-    if (ranked && winnerTelegramId !== null) {
+    // Practice matches against the CPU are never ranked.
+    const shouldRank = ranked && room.mode !== "cpu";
+
+    if (shouldRank && winnerTelegramId !== null) {
       const winner = room.participants.find(
         (participant) => participant.telegramId === winnerTelegramId,
       );
@@ -729,6 +919,12 @@ export class ArenaService {
       if (room.status === "open" && now - room.updatedAt >= ARENA_LOBBY_TTL_MS) {
         this.closeLobby(room);
       }
+    }
+
+    for (const [format, queue] of this.quickMatchQueue) {
+      const fresh = queue.filter((entry) => now - entry.queuedAt < ARENA_QUEUE_TTL_MS);
+      if (fresh.length === 0) this.quickMatchQueue.delete(format);
+      else this.quickMatchQueue.set(format, fresh);
     }
   }
 

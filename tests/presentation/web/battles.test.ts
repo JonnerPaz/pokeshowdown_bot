@@ -348,4 +348,64 @@ describe("battles api (BattleEngine v2)", () => {
     expect(bodyB.room.code).toBe(bodyA.room.code);
     expect(bodyB.room.participants).toHaveLength(2);
   });
+
+  it("supports CPU practice rooms, Quick Match queue, and Spectator SSE streams", async () => {
+    await startWebLayer();
+    seedTrainer(userDataSource, 1, "ash", [11, 12]);
+    seedTrainer(userDataSource, 2, "gary", [21, 22]);
+    seedTrainer(userDataSource, 3, "brock", [31]);
+
+    // 1. Solo CPU battle
+    const cpuRes = await call("/api/battles/cpu", {
+      method: "POST",
+      telegramId: 3,
+      body: { format: "3v3" },
+    });
+    expect(cpuRes.status).toBe(201);
+    const cpuRoom = ((await cpuRes.json()) as { room: ArenaRoomDto }).room;
+    expect(cpuRoom.mode).toBe("cpu");
+    await call(`/api/battles/${cpuRoom.code}/leave`, { method: "POST", telegramId: 3 });
+
+    // 2. Quick Match pairing
+    const q1 = await call("/api/battles/quick-match", {
+      method: "POST",
+      telegramId: 1,
+      body: { format: "3v3" },
+    });
+    expect(q1.status).toBe(200);
+    expect(((await q1.json()) as { status: string }).status).toBe("queued");
+
+    const q2 = await call("/api/battles/quick-match", {
+      method: "POST",
+      telegramId: 2,
+      body: { format: "3v3" },
+    });
+    expect(q2.status).toBe(200);
+    const matched = (await q2.json()) as { status: string; room: ArenaRoomDto };
+    expect(matched.status).toBe("matched");
+
+    // 3. Brock spectates and opens SSE stream
+    const specRes = await call(`/api/battles/${matched.room.code}/spectate`, {
+      method: "POST",
+      telegramId: 3,
+    });
+    expect(specRes.status).toBe(200);
+    expect(((await specRes.json()) as { room: ArenaRoomDto }).room.spectatorCount).toBe(1);
+
+    const specTicket = await getTicket(matched.room.code, 3);
+    const specStream = await fetch(
+      `${baseUrl}/api/battles/${matched.room.code}/events?ticket=${encodeURIComponent(specTicket)}`,
+    );
+    expect(specStream.status).toBe(200);
+    const reader = new SseReader(specStream);
+    const snap = await reader.next();
+    expect(snap.event).toBe("snapshot");
+
+    // Brock leaving spectate closes cleanly without hurting the room
+    const leaveSpec = await call(`/api/battles/${matched.room.code}/leave`, {
+      method: "POST",
+      telegramId: 3,
+    });
+    expect(leaveSpec.status).toBe(200);
+  });
 });
