@@ -112,25 +112,28 @@ describe("Inline Queries Feature", () => {
       id: string;
       type: string;
       title: string;
+      photo_url?: string;
       caption?: string;
     }>;
     expect(results[0]?.type).toBe("photo");
+    expect(results[0]?.photo_url).toBe("https://example.com/charizard-shiny.png");
     expect(results[0]?.title).toContain("Flamez");
     expect(results[0]?.caption).toContain("Ash's Companion Buddy");
     expect(results[0]?.caption).toContain("Wins: `10`");
     expect(results[0]?.caption).toContain("✨");
   });
 
-  it("handles team query and returns party roster", async () => {
-    const p1 = createMockPokemon("turtwig", "grass", { id: 1 });
-    const p2 = createMockPokemon("starly", "flying", { id: 2 });
+  it("handles team query and returns only active party without MarkdownV2 backslashes", async () => {
+    const boxed = createMockPokemon("snorlax", "normal", { id: 99, isInParty: false });
+    const p1 = createMockPokemon("turtwig", "grass", { id: 1, isInParty: true });
+    const p2 = createMockPokemon("starly", "flying", { id: 2, isInParty: true });
     const user = new UserEntity({
       id: 3,
       telegramId: 1004n,
       username: "Dawn",
       createdAt: new Date(),
       updatedAt: new Date(),
-      pokemons: [p1, p2],
+      pokemons: [boxed, p1, p2],
     });
     bot.userDataSource.seedUser(user);
 
@@ -145,19 +148,29 @@ describe("Inline Queries Feature", () => {
       title: string;
       input_message_content?: { message_text: string };
     }>;
+    const text = results[0]?.input_message_content?.message_text ?? "";
     expect(results[0]?.title).toContain("Dawn's Pokémon Party");
-    expect(results[0]?.input_message_content?.message_text).toContain("Turtwig");
-    expect(results[0]?.input_message_content?.message_text).toContain("Starly");
+    expect(text).toContain("Turtwig");
+    expect(text).toContain("Starly");
+    expect(text).not.toContain("Snorlax");
+    expect(text).not.toContain("\\.");
+    expect(text).not.toContain("\\(");
+    expect(text).toContain("1. *Turtwig* (Lv.");
   });
 
-  it("returns not found message when searching for non-existent pokemon", async () => {
+  it("returns escaped Markdown in not found message when searching with special characters", async () => {
     await bot.dispatchInlineQuery("unknown_fakemon", { fromId: 1001 });
 
     const call = bot.client.getLastCall("answerInlineQuery");
     expect(call).toBeDefined();
 
-    const results = call?.payload.results as Array<{ id: string; title: string }>;
+    const results = call?.payload.results as Array<{
+      id: string;
+      title: string;
+      input_message_content?: { message_text: string };
+    }>;
     expect(results[0]?.id).toBe("not_found");
     expect(results[0]?.title).toContain("No Pokémon found");
+    expect(results[0]?.input_message_content?.message_text).toContain("*unknown\\_fakemon*");
   });
 });

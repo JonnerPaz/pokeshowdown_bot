@@ -7,7 +7,11 @@ import {
   formatInlineBuddyCard,
   formatInlineTeamCard,
 } from "./inline.service.js";
-import { getPokemonLevel } from "../pokemon/pokemon.service.js";
+import { getPokemonFrontSprite, getPokemonLevel } from "../pokemon/pokemon.service.js";
+import { escapeMarkdown } from "../common/stringHelper.js";
+
+const FALLBACK_BUDDY_SPRITE =
+  "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png";
 
 export interface InlineFeatureDeps {
   pokeApi: PokeApiService;
@@ -60,9 +64,10 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       }
 
       const photoUrl =
+        getPokemonFrontSprite(buddy) ||
         buddy.sprites.frontDefault ||
         buddy.sprites.frontShiny ||
-        "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png";
+        FALLBACK_BUDDY_SPRITE;
 
       const cardText = formatInlineBuddyCard(user, buddy);
       const title = `⭐ ${buddy.nickname ?? buddy.name.toUpperCase()} (Lv. ${getPokemonLevel(buddy.timesCaught)})`;
@@ -162,7 +167,7 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
           InlineQueryResultBuilder.article("not_found", `🔍 No Pokémon found for "${rawQuery}"`, {
             description: "Try searching by exact name (e.g. 'pikachu') or national ID (e.g. '25').",
           }).text(
-            `Could not find a Pokémon matching "*${rawQuery}*".\nTry searching for names like \`pikachu\`, \`charizard\`, or ID numbers like \`25\`.`,
+            `Could not find a Pokémon matching "*${escapeMarkdown(rawQuery)}*".\nTry searching for names like \`pikachu\`, \`charizard\`, or ID numbers like \`25\`.`,
             { parse_mode: "Markdown" },
           ),
         ],
@@ -179,9 +184,10 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       const buddy = user.pokemons.find((p) => p.id === user.buddyPokemonId);
       if (buddy) {
         const photoUrl =
+          getPokemonFrontSprite(buddy) ||
           buddy.sprites.frontDefault ||
           buddy.sprites.frontShiny ||
-          "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png";
+          FALLBACK_BUDDY_SPRITE;
         results.push(
           InlineQueryResultBuilder.photo(`quick_buddy_${buddy.id}`, photoUrl, {
             title: `⭐ Share Companion: ${buddy.nickname ?? buddy.name.toUpperCase()}`,
