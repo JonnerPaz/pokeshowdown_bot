@@ -124,6 +124,7 @@ All routes below are under `/api`. Unless noted, they require the
 | `POST` | `/battles/:code/pokemon` | `{ "pokemonIds": [1, 2, 3] }`                      | `{ room }`                      |
 | `POST` | `/battles/:code/action`  | `{ "action": { "type": "move", "moveIndex": 0 } }` | `{ room, resolved, events }`    |
 | `POST` | `/battles/:code/leave`   | —                                                  | `{ room: Room \| null }`        |
+| `POST` | `/battles/:code/rematch` | —                                                  | `{ room }`                      |
 | `POST` | `/battles/:code/ticket`  | —                                                  | `{ ticket }`                    |
 | `GET`  | `/battles/:code`         | —                                                  | `{ room }`                      |
 | `GET`  | `/battles/:code/events`  | —                                                  | SSE stream; requires `?ticket=` |
@@ -171,6 +172,7 @@ fields:
 | `turn`         | Current trainer and ISO deadline, or `null`.                     |
 | `log`          | Ordered combat/system log entries.                               |
 | `result`       | Winner and finish reason when finished, or `null`.               |
+| `rematchCode`  | New open room code linked from a rematch request, or `null`.     |
 | `chatId`       | Group chat ID when the room came from a group; `null` otherwise. |
 
 Telegram IDs and chat IDs are serialized as strings. Room and result DTOs never

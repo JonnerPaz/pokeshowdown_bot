@@ -12,6 +12,7 @@ Start with the guide that matches your goal:
 | [Gameplay](gameplay.md)                   | Learn the game systems and player-facing mechanics                   |
 | [Commands](commands.md)                   | Look up a bot command in English or Spanish                          |
 | [Mini App Arena](mini-app-arena.md)       | Play, integrate with, or debug the web battle experience             |
+| [Arena roadmap](arena-roadmap.md)         | See what is planned next for the Battle Arena and Mini App           |
 | [Testing](testing.md)                     | Run or extend the test suite                                         |
 | [Operations](operations.md)               | Configure runtime modes, environment variables, health, and shutdown |
 | [Deployment](deployment.md)               | Deploy the application safely                                        |
