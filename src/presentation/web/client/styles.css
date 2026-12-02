@@ -1085,3 +1085,190 @@ ul {
     transition-duration: 1ms !important;
   }
 }
+
+/* BattleEngine v2 additions: format picker, team dots, moves, statuses, bench switch */
+.format-picker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.format-btn {
+  border: 1px solid var(--border);
+  background: transparent;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.format-btn.active {
+  border-color: var(--button);
+  background: rgba(36, 129, 204, 0.14);
+  color: var(--button);
+}
+
+.slot-team {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.slot-mini-sprite {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.party-level {
+  font-size: 0.72rem;
+  color: var(--hint);
+}
+
+.team-confirm-bar {
+  margin-top: 12px;
+}
+
+.team-dots {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  margin: 4px 0 6px;
+}
+
+.team-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+}
+
+.team-dot.alive {
+  background: var(--success);
+}
+
+.team-dot.active {
+  background: var(--button);
+  box-shadow: 0 0 0 2px rgba(36, 129, 204, 0.28);
+}
+
+.team-dot.fainted {
+  background: var(--border);
+  opacity: 0.45;
+}
+
+.status-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.status-brn {
+  background: #ea580c;
+}
+.status-par {
+  background: #ca8a04;
+}
+.status-psn {
+  background: #9333ea;
+}
+.status-slp {
+  background: #475569;
+}
+.status-frz {
+  background: #0284c7;
+}
+
+.stage-up {
+  color: var(--success);
+}
+.stage-down {
+  color: var(--danger);
+}
+
+.section-label {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hint);
+  margin-bottom: 10px;
+}
+
+.move-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.move-top,
+.move-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.eff-badge {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.eff-super {
+  background: rgba(22, 163, 74, 0.18);
+  color: var(--success);
+}
+.eff-resist {
+  background: rgba(217, 119, 6, 0.18);
+  color: var(--warning);
+}
+.eff-zero {
+  background: rgba(220, 38, 38, 0.18);
+  color: var(--danger);
+}
+
+.bench-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.bench-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  text-align: left;
+}
+
+.bench-btn.fainted {
+  opacity: 0.4;
+}
+
+.bench-sprite {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex: 0 0 auto;
+}
+
+.bench-info {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.78rem;
+  min-width: 0;
+}
+
+.forced-switch-card {
+  border-color: var(--warning);
+}

@@ -35,22 +35,31 @@ Rooms are created with a six-character code. The alphabet excludes `0`, `O`,
 
 ## Rules
 
-### Picks
+### Picks & Formats
 
+- Rooms use **Singles** rules (1 active Pokémon on field per trainer) in either
+  **`3v3`** (up to 3 party Pokémon) or **`6v6`** (up to 6 party Pokémon) format.
 - Both trainers must have at least one Pokémon in their active party.
-- Each trainer picks a party Pokémon. Picks are frozen when the battle starts.
-- The lobby shows a shared pick summary (name, sprite, types, shiny flag) before
-  the battle.
-- The battle starts as soon as both participants have picked.
+- Each trainer picks an ordered team from their party (the first pick leads the
+  battle). Stats, movesets, and abilities are derived strictly from persisted
+  database data with **zero PokeAPI calls** during battles.
+- The battle starts as soon as both participants have locked their teams.
 
-### Turn order and actions
+### Simultaneous rounds, moves, and switching
 
-- The faster Pokémon acts first.
-- A speed tie is resolved randomly inside `BattleEngine`.
-- The available actions are `attack`, `special`, `defend`, and `charge`.
-- Each turn has a deadline of **90 seconds** by default
+- Both trainers submit their choice in secret each round: either a **move**
+  (`{ type: "move", moveIndex: 0..3 }`) or a voluntary **switch**
+  (`{ type: "switch", targetIndex }`).
+- Once both lock in, `BattleEngine.resolveRound` resolves actions in
+  **Switch → Move Priority → Effective Speed → random tie-break** order,
+  including accuracy, PP (`Struggle` fallback), `Protect` decay, status
+  conditions (`burn`, `paralysis`, `poison`, `sleep`, `freeze`), stat stages
+  (`-6..+6`), and combat abilities.
+- When an active Pokémon faints and healthy teammates remain, the trainer must
+  perform a forced switch before the next round starts.
+- Each phase has a deadline of **90 seconds** by default
   (`ARENA_TURN_TIMEOUT_SEC`).
-- The battle is capped at **99 turns**. Exceeding the cap ends it as a draw.
+- The battle is capped at **99 rounds**. Exceeding the cap ends it as a draw.
 
 ### Absences and forfeits
 
@@ -105,19 +114,19 @@ returns `401`; an unregistered trainer returns `404`.
 All routes below are under `/api`. Unless noted, they require the
 `X-Telegram-Init-Data` header.
 
-| Method | Path                     | Body                     | Response                        |
-| :----- | :----------------------- | :----------------------- | :------------------------------ |
-| `GET`  | `/health`                | —                        | `{ "status": "ok" }`            |
-| `GET`  | `/me`                    | —                        | `{ user, party, botUsername }`  |
-| `POST` | `/battles`               | —                        | `201 { room }`                  |
-| `GET`  | `/battles/current`       | —                        | `{ room: Room \| null }`        |
-| `POST` | `/battles/:code/join`    | —                        | `{ room }`                      |
-| `POST` | `/battles/:code/pokemon` | `{ "pokemonId": 123 }`   | `{ room }`                      |
-| `POST` | `/battles/:code/action`  | `{ "action": "attack" }` | `{ room, result }`              |
-| `POST` | `/battles/:code/leave`   | —                        | `{ room: Room \| null }`        |
-| `POST` | `/battles/:code/ticket`  | —                        | `{ ticket }`                    |
-| `GET`  | `/battles/:code`         | —                        | `{ room }`                      |
-| `GET`  | `/battles/:code/events`  | —                        | SSE stream; requires `?ticket=` |
+| Method | Path                     | Body                                               | Response                        |
+| :----- | :----------------------- | :------------------------------------------------- | :------------------------------ |
+| `GET`  | `/health`                | —                                                  | `{ "status": "ok" }`            |
+| `GET`  | `/me`                    | —                                                  | `{ user, party, botUsername }`  |
+| `POST` | `/battles`               | `{ "format": "3v3" \| "6v6" }`                     | `201 { room }`                  |
+| `GET`  | `/battles/current`       | —                                                  | `{ room: Room \| null }`        |
+| `POST` | `/battles/:code/join`    | —                                                  | `{ room }`                      |
+| `POST` | `/battles/:code/pokemon` | `{ "pokemonIds": [1, 2, 3] }`                      | `{ room }`                      |
+| `POST` | `/battles/:code/action`  | `{ "action": { "type": "move", "moveIndex": 0 } }` | `{ room, resolved, events }`    |
+| `POST` | `/battles/:code/leave`   | —                                                  | `{ room: Room \| null }`        |
+| `POST` | `/battles/:code/ticket`  | —                                                  | `{ ticket }`                    |
+| `GET`  | `/battles/:code`         | —                                                  | `{ room }`                      |
+| `GET`  | `/battles/:code/events`  | —                                                  | SSE stream; requires `?ticket=` |
 
 `/health` is public. The SSE route is authenticated by its ticket instead of the
 init-data header.

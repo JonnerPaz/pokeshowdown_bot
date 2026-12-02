@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import type { BattleActionType } from "../../../domain/battle/types.js";
+import type { BattleAction, BattleEvent, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
 import type { SerializedProfile } from "../serialize.js";
 
@@ -23,15 +23,6 @@ export class ApiError extends Error {
   }
 }
 
-export interface TurnResultDto {
-  attackerTelegramId: string;
-  action: BattleActionType;
-  damageDealt: number;
-  typeMultiplier: number;
-  isCritical: boolean;
-  targetFainted: boolean;
-}
-
 interface RoomEnvelope {
   room: ArenaRoomDto;
 }
@@ -40,9 +31,10 @@ interface CurrentRoomEnvelope {
   room: ArenaRoomDto | null;
 }
 
-interface ActionEnvelope {
+export interface ActionEnvelope {
   room: ArenaRoomDto;
-  result: TurnResultDto;
+  resolved: boolean;
+  events: BattleEvent[];
 }
 
 interface TicketEnvelope {
@@ -65,9 +57,10 @@ export class ArenaApi {
     return body.room;
   }
 
-  public async createRoom(): Promise<ArenaRoomDto> {
+  public async createRoom(format: BattleFormat = "3v3"): Promise<ArenaRoomDto> {
     const body = await this.request<RoomEnvelope>("/battles", {
       method: "POST",
+      body: JSON.stringify({ format }),
     });
     return body.room;
   }
@@ -79,15 +72,15 @@ export class ArenaApi {
     return body.room;
   }
 
-  public async pickPokemon(code: string, pokemonId: number): Promise<ArenaRoomDto> {
+  public async pickTeam(code: string, pokemonIds: number[]): Promise<ArenaRoomDto> {
     const body = await this.request<RoomEnvelope>(`/battles/${encodeURIComponent(code)}/pokemon`, {
       method: "POST",
-      body: JSON.stringify({ pokemonId }),
+      body: JSON.stringify({ pokemonIds }),
     });
     return body.room;
   }
 
-  public submitAction(code: string, action: BattleActionType): Promise<ActionEnvelope> {
+  public submitAction(code: string, action: BattleAction): Promise<ActionEnvelope> {
     return this.request<ActionEnvelope>(`/battles/${encodeURIComponent(code)}/action`, {
       method: "POST",
       body: JSON.stringify({ action }),

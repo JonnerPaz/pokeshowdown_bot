@@ -1,5 +1,6 @@
 import "./styles.css";
 
+import type { BattleAction, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
 import { ApiError, ArenaApi } from "./api.js";
 import { createTranslator, detectLanguage, translateError } from "./i18n.js";
@@ -8,9 +9,6 @@ import { subscribeToRoom } from "./sse.js";
 import { getTelegramWebApp } from "./telegram.js";
 import type { TelegramThemeParams } from "./telegram.js";
 import type { AppState } from "./types.js";
-
-const BATTLE_ACTIONS = ["attack", "special", "defend", "charge"] as const;
-type BattleAction = (typeof BATTLE_ACTIONS)[number];
 
 const THEME_VARIABLES: Array<[string, keyof TelegramThemeParams]> = [
   ["--tg-bg", "bg_color"],
@@ -39,6 +37,8 @@ const state: AppState = {
   view: "home",
   profile: null,
   room: null,
+  selectedFormat: "3v3",
+  draftTeamIds: [],
   error: null,
   retryable: false,
   notice: null,
@@ -171,6 +171,9 @@ function enterRoom(room: ArenaRoomDto): void {
   state.room = room;
   state.view = "room";
   state.confirmLeave = false;
+  const myId = state.profile?.user.telegramId;
+  const me = room.participants.find((p) => p.telegramId === myId);
+  state.draftTeamIds = me?.pokemonIds.length ? [...me.pokemonIds] : [];
   updateClosingConfirmation(room);
   attachStream(room.code);
   render();
@@ -241,7 +244,7 @@ function attachStream(code: string): void {
 
 async function createRoom(): Promise<void> {
   refreshedRooms.clear();
-  const result = await withBusy(() => api.createRoom());
+  const result = await withBusy(() => api.createRoom(state.selectedFormat));
   if (!result.ok) return;
   enterRoom(result.value);
 }
@@ -274,10 +277,28 @@ async function syncCurrentRoom(): Promise<void> {
   }
 }
 
-async function pickPokemon(pokemonId: number): Promise<void> {
+function toggleDraftPokemon(pokemonId: number): void {
+  const room = state.room;
+  if (!room || room.status !== "open") return;
+  const maxSize = room.format === "6v6" ? 6 : 3;
+
+  const existingIndex = state.draftTeamIds.indexOf(pokemonId);
+  if (existingIndex !== -1) {
+    state.draftTeamIds = state.draftTeamIds.filter((id) => id !== pokemonId);
+  } else if (state.draftTeamIds.length < maxSize) {
+    state.draftTeamIds = [...state.draftTeamIds, pokemonId];
+  } else {
+    return;
+  }
+
+  haptic("selection");
+  render();
+}
+
+async function confirmTeam(): Promise<void> {
   const code = state.room?.code;
-  if (!code) return;
-  const result = await withBusy(() => api.pickPokemon(code, pokemonId));
+  if (!code || state.draftTeamIds.length === 0) return;
+  const result = await withBusy(() => api.pickTeam(code, state.draftTeamIds));
   if (result.ok) applyRoom(result.value);
 }
 
@@ -318,6 +339,7 @@ function goHome(): void {
   stopStream?.();
   stopStream = null;
   state.room = null;
+  state.draftTeamIds = [];
   state.view = "home";
   state.streamStatus = "off";
   state.notice = null;
@@ -356,10 +378,6 @@ function haptic(kind: "impact" | "success" | "selection" | "warning"): void {
   else feedback.notificationOccurred(kind);
 }
 
-function isBattleAction(value: string | undefined): value is BattleAction {
-  return value !== undefined && (BATTLE_ACTIONS as readonly string[]).includes(value);
-}
-
 function updateCountdowns(): void {
   const now = Date.now();
 
@@ -391,6 +409,15 @@ function handleCommand(command: string, element: HTMLElement): void {
     case "retry":
       void boot();
       break;
+    case "format": {
+      const fmt = element.dataset.format;
+      if (fmt === "3v3" || fmt === "6v6") {
+        state.selectedFormat = fmt as BattleFormat;
+        haptic("selection");
+        render();
+      }
+      break;
+    }
     case "create":
     case "play-again":
       void createRoom();
@@ -398,12 +425,15 @@ function handleCommand(command: string, element: HTMLElement): void {
     case "share":
       shareCode();
       break;
-    case "pick": {
+    case "toggle-pick": {
       const raw = element.dataset.pokemonId;
       const pokemonId = raw ? Number(raw) : Number.NaN;
-      if (Number.isInteger(pokemonId)) void pickPokemon(pokemonId);
+      if (Number.isInteger(pokemonId)) toggleDraftPokemon(pokemonId);
       break;
     }
+    case "confirm-team":
+      void confirmTeam();
+      break;
     case "leave":
       state.confirmLeave = true;
       render();
@@ -427,11 +457,19 @@ appRoot.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
 
-  const battleButton = target.closest<HTMLElement>("button[data-battle-action]");
-  if (battleButton) {
+  const moveButton = target.closest<HTMLElement>("button[data-move-index]");
+  if (moveButton) {
     event.preventDefault();
-    const action = battleButton.dataset.battleAction;
-    if (isBattleAction(action)) void submitAction(action);
+    const idx = Number(moveButton.dataset.moveIndex);
+    if (Number.isInteger(idx)) void submitAction({ type: "move", moveIndex: idx });
+    return;
+  }
+
+  const switchButton = target.closest<HTMLElement>("button[data-switch-index]");
+  if (switchButton) {
+    event.preventDefault();
+    const idx = Number(switchButton.dataset.switchIndex);
+    if (Number.isInteger(idx)) void submitAction({ type: "switch", targetIndex: idx });
     return;
   }
 
