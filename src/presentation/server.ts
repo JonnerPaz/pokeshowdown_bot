@@ -71,7 +71,15 @@ export class Server {
         throw error;
       }
 
-      this.app.use(
+      let webhookPath: string;
+      try {
+        webhookPath = new URL(this.webhookUrl).pathname || "/";
+      } catch {
+        webhookPath = "/";
+      }
+
+      this.app.post(
+        webhookPath,
         webhookCallback(this.bot, "express", {
           secretToken: this.webhookSecret,
           timeoutMilliseconds: 30_000,

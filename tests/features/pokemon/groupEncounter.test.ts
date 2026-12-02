@@ -475,4 +475,19 @@ describe("Group Spawns & Encounters Integration", () => {
       sent.some((m) => m.text?.includes("wild Pokémon appeared") || m.text?.includes("jumped out")),
     ).toBe(true);
   });
+
+  it("coalesces concurrent group spawns in the same chat into a single encounter", async () => {
+    const service = new GroupEncounterService();
+    const botCtx = await createTestBot({ groupEncounterService: service });
+    const groupChatId = -100777;
+
+    const [first, second] = await Promise.all([
+      service.spawnGroupPokemon(botCtx.mainBot.bot.api, groupChatId, { pokeApi: botCtx.pokeApi }),
+      service.spawnGroupPokemon(botCtx.mainBot.bot.api, groupChatId, { pokeApi: botCtx.pokeApi }),
+    ]);
+
+    expect(first.id).toBe(second.id);
+    expect(botCtx.client.getCalls("sendPhoto")).toHaveLength(1);
+    service.clearActiveEncounters();
+  });
 });

@@ -49,6 +49,18 @@ describe("Server", () => {
       url: "https://example.com/webhook",
       secret_token: "super-secret-token",
     });
+
+    // Unmatched GET requests must return 404 (not 401 from webhook middleware)
+    const missingAsset = await fetch(`http://127.0.0.1:${address.port}/favicon.ico`);
+    expect(missingAsset.status).toBe(404);
+
+    // POST to the configured webhook path without the secret header is still rejected with 401
+    const unauthenticatedWebhook = await fetch(`http://127.0.0.1:${address.port}/webhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ update_id: 1 }),
+    });
+    expect(unauthenticatedWebhook.status).toBe(401);
   });
 
   it("serves GET /health with status 200 without registering webhook in polling mode", async () => {

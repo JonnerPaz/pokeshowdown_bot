@@ -65,6 +65,7 @@ export class GroupEncounterService {
   private readonly chatActivity = new Map<string, ChatActivity>();
   private readonly activeEncounters = new Map<string, GroupEncounter>();
   private readonly encounterTimers = new Map<string, NodeJS.Timeout>();
+  private readonly pendingSpawns = new Map<number, Promise<GroupEncounter>>();
   private messageCount = 0;
 
   /** Number of chats currently tracked. Exposed for diagnostics/tests. */
@@ -144,22 +145,40 @@ export class GroupEncounterService {
     return false;
   }
 
-  public async spawnGroupPokemon(
+  public spawnGroupPokemon(
     api: Api,
     chatId: number | bigint,
     deps: { pokeApi: PokeApiService },
   ): Promise<GroupEncounter> {
     const numericChatId = Number(chatId);
-
-    // Expire any existing active encounter in the same chat
-    const existingEncounter = Array.from(this.activeEncounters.values()).find(
-      (e) => e.chatId === numericChatId && !e.isResolved,
-    );
-    if (existingEncounter) {
-      existingEncounter.isResolved = true;
-      this.clearTimer(existingEncounter.id);
-      this.activeEncounters.delete(existingEncounter.id);
+    const inFlight = this.pendingSpawns.get(numericChatId);
+    if (inFlight) {
+      return inFlight;
     }
+
+    const spawnPromise = this.executeGroupSpawn(api, numericChatId, deps).finally(() => {
+      this.pendingSpawns.delete(numericChatId);
+    });
+    this.pendingSpawns.set(numericChatId, spawnPromise);
+    return spawnPromise;
+  }
+
+  private expireChatEncounters(numericChatId: number): void {
+    for (const encounter of this.activeEncounters.values()) {
+      if (encounter.chatId === numericChatId && !encounter.isResolved) {
+        encounter.isResolved = true;
+        this.clearTimer(encounter.id);
+        this.activeEncounters.delete(encounter.id);
+      }
+    }
+  }
+
+  private async executeGroupSpawn(
+    api: Api,
+    numericChatId: number,
+    deps: { pokeApi: PokeApiService },
+  ): Promise<GroupEncounter> {
+    this.expireChatEncounters(numericChatId);
 
     const pokemon = await deps.pokeApi.createPokemon();
     const captureRate = await deps.pokeApi.getPokemonCaptureRate(pokemon.name);
@@ -224,6 +243,7 @@ export class GroupEncounterService {
       timer.unref();
     }
 
+    this.expireChatEncounters(numericChatId);
     this.encounterTimers.set(encounterId, timer);
     this.activeEncounters.set(encounterId, encounter);
     return encounter;
