@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { AppContext, AppConversation } from "../../presentation/data/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
@@ -37,8 +38,9 @@ export async function registerConversation(
 
   await ctx.reply("Welcome to ShowdownBot!. Please select your starter!");
 
+  const nonce = await conv.external(() => randomUUID().slice(0, 8));
   const starters = await conv.external(() => deps.pokeApi.createStarterPokemon());
-  const [photos, keyboard] = createStarterKeyboard(starters);
+  const [photos, keyboard] = createStarterKeyboard(starters, nonce);
 
   const media = await ctx.api.sendMediaGroup(ctx.chat!.id, photos);
   const promptMsg = await ctx.reply("Please select one of the following:", {
@@ -46,29 +48,29 @@ export async function registerConversation(
   });
 
   const startedSelected = await conv
-    .waitForCallbackQuery(/starter(?:0|1|2|Cancel)/, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
+    .waitForCallbackQuery(new RegExp(`^starter:${nonce}:(?:0|1|2|cancel)$`), {
+      maxMilliseconds: CONVERSATION_TIMEOUT_MS,
+    })
     .andFrom(ctx.from!);
+
+  await startedSelected.answerCallbackQuery();
 
   for (const photo of media) {
     await ctx.api.deleteMessage(ctx.chat!.id, photo.message_id).catch(() => {});
   }
   await ctx.api.deleteMessage(ctx.chat!.id, promptMsg.message_id).catch(() => {});
 
-  const selectedPokemon = keyboard.inline_keyboard.flat().find((_, idx) => {
-    const selectedIdx = Number(startedSelected.callbackQuery.data.at(-1));
-    return (
-      +idx === selectedIdx &&
-      selectedIdx >= 0 &&
-      selectedIdx <= keyboard.inline_keyboard.flat().length
-    );
-  });
+  const selection = startedSelected.callbackQuery.data.slice(`starter:${nonce}:`.length);
+  const selectedIndex = selection === "cancel" ? -1 : Number(selection);
+  const selectedStarter =
+    Number.isInteger(selectedIndex) && selectedIndex >= 0 ? starters[selectedIndex] : undefined;
 
-  if (!selectedPokemon) {
+  if (!selectedStarter) {
     await ctx.reply("Registration cancelled!");
     return;
   }
 
-  const pokemonName = selectedPokemon.text;
+  const pokemonName = selectedStarter.name;
   const starter = await conv.external(() => deps.pokeApi.createPokemon(pokemonName));
 
   const createdUser = await conv.external(() =>
@@ -109,18 +111,23 @@ export async function deleteAccountConversation(
     return;
   }
 
-  const keyboard = createDeleteAccountKeyboard();
+  const nonce = await conv.external(() => randomUUID().slice(0, 8));
+  const keyboard = createDeleteAccountKeyboard(nonce);
   const choice = await ctx.reply("Are you sure you want to delete your account?", {
     reply_markup: keyboard,
   });
 
   const data = await conv
-    .waitForCallbackQuery(/delete-\w+/, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
+    .waitForCallbackQuery(new RegExp(`^delete-(?:account|cancelled):${nonce}$`), {
+      maxMilliseconds: CONVERSATION_TIMEOUT_MS,
+    })
     .andFrom(ctx.from!);
 
-  if (data.callbackQuery.data === "delete-cancelled") {
+  await data.answerCallbackQuery();
+
+  if (data.callbackQuery.data !== `delete-account:${nonce}`) {
     const msg = "Account was not deleted";
-    await ctx.api.deleteMessage(choice.chat.id, choice.message_id);
+    await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
     await ctx.reply(msg);
     return;
   }
@@ -128,6 +135,6 @@ export async function deleteAccountConversation(
   await conv.external(() => deps.userDataSource.deleteUserByTelegramId(userId));
 
   const msg = "Your account was deleted";
-  await ctx.api.deleteMessage(choice.chat.id, choice.message_id);
+  await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
   return await data.reply(msg);
 }

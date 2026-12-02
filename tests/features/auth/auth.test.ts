@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createTestBot } from "../../harness/testHarness.js";
 import { UserEntity } from "../../../src/domain/entities/users.entity.js";
+
+function getCallbackButtonData(replyMarkup: unknown, buttonIndex: number): string | undefined {
+  const markup = replyMarkup as
+    { inline_keyboard?: Array<Array<{ callback_data?: string }>> } | undefined;
+  return markup?.inline_keyboard?.flat()[buttonIndex]?.callback_data;
+}
 
 describe("Auth & Registration Integration (/register, /delete_account)", () => {
   it("rejects registration when user has no telegram username", async () => {
@@ -13,7 +19,7 @@ describe("Auth & Registration Integration (/register, /delete_account)", () => {
     expect(sent.some((m) => m.text?.includes("need to have a Telegram username"))).toBe(true);
   });
 
-  it("completes full registration flow with starter selection and persistence", async () => {
+  it("completes full registration flow with nonced starter selection and ignores stale callbacks", async () => {
     const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
 
     const userId = 501;
@@ -25,8 +31,19 @@ describe("Auth & Registration Integration (/register, /delete_account)", () => {
     // Let the conversation render starters
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    // 2. Click starter 0 (Bulbasaur)
+    // Stale unnamespaced / wrong-nonce callbacks must be ignored
     await dispatchCallback("starter0", { fromId: userId, username });
+    await dispatchCallback("starter:deadbeef:2", { fromId: userId, username });
+    expect(await userDataSource.findUserByTelegramId(userId)).toBeNull();
+
+    // 2. Click starter 0 (Bulbasaur) using the prompt's actual nonced callback data
+    const promptMsg = client
+      .getSentMessages()
+      .find((m) => m.text?.includes("Please select one of the following"));
+    const starter0Data = getCallbackButtonData(promptMsg?.reply_markup, 0);
+    expect(starter0Data).toMatch(/^starter:[a-f0-9-]+:0$/);
+
+    await dispatchCallback(starter0Data!, { fromId: userId, username });
     await registerPromise;
 
     // 3. Verify user was created in datasource
@@ -64,8 +81,9 @@ describe("Auth & Registration Integration (/register, /delete_account)", () => {
     expect(sent.some((m) => m.text?.includes("already registered"))).toBe(true);
   });
 
-  it("deletes user account when confirmed via /delete_account", async () => {
-    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot();
+  it("deletes user account when confirmed via nonced /delete_account even if deleteMessage fails", async () => {
+    const { mainBot, dispatchCommand, dispatchCallback, client, userDataSource } =
+      await createTestBot();
 
     const userId = 701;
     userDataSource.seedUser(
@@ -79,16 +97,32 @@ describe("Auth & Registration Integration (/register, /delete_account)", () => {
       }),
     );
 
+    vi.spyOn(mainBot.bot.api, "deleteMessage").mockRejectedValue(
+      new Error("Bad Request: message to delete not found"),
+    );
+
     // Initiate deletion
     const deletePromise = dispatchCommand("/delete_account", { fromId: userId });
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    // Confirm deletion
+    // Stale/wrong-nonce callback must NOT delete the account
     await dispatchCallback("delete-account", { fromId: userId });
+    await dispatchCallback("delete-account:deadbeef", { fromId: userId });
+    expect(await userDataSource.findUserByTelegramId(userId)).not.toBeNull();
+
+    // Confirm deletion using the rendered nonced button
+    const confirmMsg = client
+      .getSentMessages()
+      .find((m) => m.text?.includes("Are you sure you want to delete your account"));
+    const confirmData = getCallbackButtonData(confirmMsg?.reply_markup, 0);
+    expect(confirmData).toMatch(/^delete-account:[a-f0-9-]+$/);
+
+    await dispatchCallback(confirmData!, { fromId: userId });
     await deletePromise;
 
-    // Verify user is deleted
+    // Verify user is deleted and confirmation reply succeeded despite deleteMessage throwing
     const deletedUser = await userDataSource.findUserByTelegramId(userId);
     expect(deletedUser).toBeNull();
+    expect(client.getSentMessages().some((m) => m.text === "Your account was deleted")).toBe(true);
   });
 });
