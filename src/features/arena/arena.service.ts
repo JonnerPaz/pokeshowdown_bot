@@ -264,11 +264,18 @@ export class ArenaService {
     const { state, result } = BattleEngine.executeTurn(room.state, action, this.rng);
     room.state = state;
     this.clearTurnTimer(room);
-    room.turnDeadline = null;
+    const isTerminal = state.isFinished || state.turnCount > ARENA_MAX_TURNS;
+    if (isTerminal) {
+      room.turnDeadline = null;
+    } else {
+      this.armTurnTimer(room);
+    }
     this.touch(room);
     this.appendResultLog(room, result, result.action);
     this.emit({ type: "turn", room, result });
-    await this.afterTurn(room);
+    if (isTerminal) {
+      await this.afterTurn(room);
+    }
     return { room, result };
   }
 
@@ -337,8 +344,6 @@ export class ArenaService {
       await this.finishBattle(room, "turn_limit", null, false);
       return;
     }
-
-    this.armTurnTimer(room);
   }
 
   private async handleTurnTimeout(code: string, deadline: number): Promise<void> {
@@ -371,11 +376,18 @@ export class ArenaService {
     const { state, result } = BattleEngine.executeTurn(room.state, "defend", this.rng);
     room.state = state;
     this.clearTurnTimer(room);
-    room.turnDeadline = null;
+    const isTerminal = state.isFinished || state.turnCount > ARENA_MAX_TURNS;
+    if (isTerminal) {
+      room.turnDeadline = null;
+    } else {
+      this.armTurnTimer(room);
+    }
     this.touch(room);
     this.appendTimeoutLog(room, active);
     this.emit({ type: "turn", room, result });
-    await this.afterTurn(room);
+    if (isTerminal) {
+      await this.afterTurn(room);
+    }
   }
 
   private async finishBattle(

@@ -387,6 +387,31 @@ describe("ArenaService turns and absences", () => {
     expect(room.participants[0]?.consecutiveMisses).toBe(0);
   });
 
+  it("includes a fresh turnDeadline when emitting non-terminal turn events", async () => {
+    vi.useFakeTimers();
+    const { service } = setup({ rng: () => 0.1 });
+    track(service);
+    const ash = makeAsh();
+    const gary = makeGary();
+    const room = await createDuel(service, ash, gary);
+
+    const emittedDeadlines: Array<number | null> = [];
+    service.subscribe(room.code, (event) => {
+      if (event.type === "turn") {
+        emittedDeadlines.push(event.room.turnDeadline);
+      }
+    });
+
+    await service.submitAction(room.code, ash, "attack");
+    expect(emittedDeadlines[0]).toEqual(expect.any(Number));
+    expect(emittedDeadlines[0]).toBeGreaterThan(Date.now());
+
+    // Timeout turn should also emit with the next turn's deadline already armed.
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(emittedDeadlines[1]).toEqual(expect.any(Number));
+    expect(emittedDeadlines[1]).toBeGreaterThan(Date.now());
+  });
+
   it("declares no contest when both trainers are absent", async () => {
     vi.useFakeTimers();
     const { service, battleService } = setup({ rng: () => 0.1 });
