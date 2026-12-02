@@ -60,6 +60,7 @@ services:
       ARENA_TURN_TIMEOUT_SEC: ${ARENA_TURN_TIMEOUT_SEC:-}
       SHINY_ODDS: ${SHINY_ODDS:-}
       SPAWN_POOL_SIZE: ${SPAWN_POOL_SIZE:-}
+      GENERATE_ALLOWED_USERNAME: ${GENERATE_ALLOWED_USERNAME:-}
     depends_on:
       db:
         condition: service_healthy
