@@ -106,7 +106,8 @@ export class PokeApiService {
   }
 
   public async evolvePokemon(pokemon: PokemonEntity): Promise<PokemonEntity> {
-    const pokemonToEvolve = await this.api.getPokemonSpeciesByName(pokemon.name);
+    const speciesName = await this.resolveSpeciesName(pokemon.name);
+    const pokemonToEvolve = await this.api.getPokemonSpeciesByName(speciesName);
     if (!pokemonToEvolve.evolution_chain?.url) {
       return pokemon;
     }
@@ -116,13 +117,13 @@ export class PokeApiService {
 
     let nextSpeciesName: string | undefined;
 
-    if (pokemon.name === chain.species.name) {
+    if (speciesName === chain.species.name) {
       if (chain.evolves_to.length > 0) {
         const branch = chain.evolves_to[Math.floor(Math.random() * chain.evolves_to.length)];
         nextSpeciesName = branch?.species.name;
       }
     } else {
-      const currentBranch = chain.evolves_to.find((e) => e.species.name === pokemon.name);
+      const currentBranch = chain.evolves_to.find((e) => e.species.name === speciesName);
       if (currentBranch && currentBranch.evolves_to.length > 0) {
         const nextBranch =
           currentBranch.evolves_to[Math.floor(Math.random() * currentBranch.evolves_to.length)];
@@ -134,7 +135,8 @@ export class PokeApiService {
       return pokemon;
     }
 
-    return await this.createPokemon(nextSpeciesName);
+    const targetVarietyName = await this.resolveDefaultVarietyName(nextSpeciesName);
+    return await this.createPokemon(targetVarietyName);
   }
 
   public async getPokemonBaseStats(name: string): Promise<BasePokemonStats> {
@@ -173,10 +175,17 @@ export class PokeApiService {
         typeof pokemonNameOrId === "string"
           ? pokemonNameOrId.trim().toLowerCase()
           : pokemonNameOrId;
-      const pokemon =
-        typeof query === "string"
-          ? await this.api.getPokemonByName(query)
-          : await this.api.getPokemonById(query);
+      let pokemon: Pokemon;
+      if (typeof query === "string") {
+        try {
+          pokemon = await this.api.getPokemonByName(query);
+        } catch {
+          const defaultVariety = await this.resolveDefaultVarietyName(query);
+          pokemon = await this.api.getPokemonByName(defaultVariety);
+        }
+      } else {
+        pokemon = await this.api.getPokemonById(query);
+      }
       const stats = await this.getPokemonBaseStats(pokemon.name);
 
       let flavorText = "No Pokédex data recorded.";
@@ -184,7 +193,8 @@ export class PokeApiService {
       let isMythical = false;
 
       try {
-        const species = await this.api.getPokemonSpeciesByName(pokemon.name);
+        const speciesName = pokemon.species?.name ?? pokemon.name;
+        const species = await this.api.getPokemonSpeciesByName(speciesName);
         isLegendary = species.is_legendary;
         isMythical = species.is_mythical;
         const enEntry = species.flavor_text_entries.find((entry) => entry.language.name === "en");
@@ -220,10 +230,31 @@ export class PokeApiService {
 
   public async getPokemonCaptureRate(name: string): Promise<number> {
     try {
-      const species = await this.api.getPokemonSpeciesByName(name.toLowerCase());
+      const speciesName = await this.resolveSpeciesName(name);
+      const species = await this.api.getPokemonSpeciesByName(speciesName);
       return species.capture_rate ?? 120;
     } catch {
       return 120;
+    }
+  }
+
+  private async resolveSpeciesName(pokemonName: string): Promise<string> {
+    const normalized = pokemonName.trim().toLowerCase();
+    try {
+      const pokemon = await this.api.getPokemonByName(normalized);
+      return pokemon.species?.name ?? normalized;
+    } catch {
+      return normalized;
+    }
+  }
+
+  private async resolveDefaultVarietyName(speciesName: string): Promise<string> {
+    const normalized = speciesName.trim().toLowerCase();
+    try {
+      const species = await this.api.getPokemonSpeciesByName(normalized);
+      return species.varieties?.find((v) => v.is_default)?.pokemon?.name ?? normalized;
+    } catch {
+      return normalized;
     }
   }
 
