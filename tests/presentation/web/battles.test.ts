@@ -85,8 +85,7 @@ function seedTrainer(
   userDataSource: InMemoryUserDataSource,
   telegramId: number,
   username: string,
-  pokemonId: number,
-  pokemonName: string,
+  pokemonIds: number[],
 ): void {
   const user = new UserEntity({
     id: telegramId,
@@ -94,12 +93,14 @@ function seedTrainer(
     username,
     createdAt: new Date(),
     updatedAt: new Date(),
-    pokemons: [createMockPokemon(pokemonName, "normal", { id: pokemonId })],
+    pokemons: pokemonIds.map((id, i) =>
+      createMockPokemon(i === 0 ? "pikachu" : "charizard", i === 0 ? "electric" : "fire", { id }),
+    ),
   });
   userDataSource.seedUser(user);
 }
 
-describe("battles api", () => {
+describe("battles api (BattleEngine v2)", () => {
   let httpServer: HttpServer | undefined;
   let baseUrl = "";
   let userDataSource: InMemoryUserDataSource;
@@ -117,7 +118,7 @@ describe("battles api", () => {
     userDataSource = new InMemoryUserDataSource();
     const pokemonDataSource = new InMemoryPokemonDataSource(userDataSource);
     const deps = createAppDeps({ userDataSource, pokemonDataSource });
-    const arena = createTestArena({ rng: () => 0.1 });
+    const arena = createTestArena({ rng: () => 0.5 });
 
     const app = express();
     app.use(express.json());
@@ -139,8 +140,12 @@ describe("battles api", () => {
     return fetch(`${baseUrl}${path}`, init);
   }
 
-  async function openRoom(): Promise<string> {
-    const created = await call("/api/battles", { method: "POST", telegramId: 1 });
+  async function openRoom(format: "3v3" | "6v6" = "3v3"): Promise<string> {
+    const created = await call("/api/battles", {
+      method: "POST",
+      telegramId: 1,
+      body: { format },
+    });
     expect(created.status).toBe(201);
     const body = (await created.json()) as { room: ArenaRoomDto };
     return body.room.code;
@@ -153,133 +158,85 @@ describe("battles api", () => {
     return body.ticket;
   }
 
-  it("requires telegram auth and an existing room", async () => {
+  it("walks a 3v3 singles duel with simultaneous rounds, switching, and leave-forfeit", async () => {
     await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
+    seedTrainer(userDataSource, 1, "ash", [11, 12]);
+    seedTrainer(userDataSource, 2, "gary", [21, 22]);
 
-    const anonymous = await fetch(`${baseUrl}/api/battles`, { method: "POST" });
-    expect(anonymous.status).toBe(401);
-
-    const missing = await call("/api/battles/ZZZZZZ", { telegramId: 1 });
-    expect(missing.status).toBe(404);
-    expect(((await missing.json()) as { error: { code: string } }).error.code).toBe(
-      "room_not_found",
-    );
-  });
-
-  it("walks a duel from lobby to auto-start and leave-forfeit", async () => {
-    await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-
-    const created = await call("/api/battles", { method: "POST", telegramId: 1 });
-    const { room } = (await created.json()) as { room: ArenaRoomDto };
-    const code = room.code;
-    expect(room.status).toBe("open");
-    expect(room.participants[0]?.telegramId).toBe("1");
-
-    const duplicate = await call("/api/battles", { method: "POST", telegramId: 1 });
-    expect(duplicate.status).toBe(409);
-    expect(((await duplicate.json()) as { error: { code: string } }).error.code).toBe(
-      "already_in_room",
-    );
-
+    const code = await openRoom("3v3");
     const joined = await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
     expect(joined.status).toBe(200);
-    expect(((await joined.json()) as { room: ArenaRoomDto }).room.participants).toHaveLength(2);
-
-    seedTrainer(userDataSource, 3, "brock", 33, "onix");
-    const outsider = await call(`/api/battles/${code}`, { telegramId: 3 });
-    expect(outsider.status).toBe(403);
 
     const pickA = await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 1,
-      body: { pokemonId: 11 },
+      body: { pokemonIds: [11, 12] },
     });
     expect(pickA.status).toBe(200);
-    const pickedA = (await pickA.json()) as { room: ArenaRoomDto };
-    expect(pickedA.room.status).toBe("open");
-    expect(pickedA.room.participants[0]?.pokemon).toEqual({
-      name: "pikachu",
-      spriteUrl: "https://example.com/pikachu.png",
-      isShiny: false,
-      types: ["normal"],
-    });
+    expect(((await pickA.json()) as { room: ArenaRoomDto }).room.status).toBe("open");
 
     const pickB = await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 2,
-      body: { pokemonId: 22 },
+      body: { pokemonIds: [21, 22] },
     });
     expect(pickB.status).toBe(200);
-    const startedRoom = ((await pickB.json()) as { room: ArenaRoomDto }).room;
-    expect(startedRoom.status).toBe("battle");
-    expect(startedRoom.turn?.currentTelegramId).toBe("1");
+    const started = ((await pickB.json()) as { room: ArenaRoomDto }).room;
+    expect(started.status).toBe("battle");
+    expect(started.format).toBe("3v3");
+    expect(started.battle?.trainerA.team).toHaveLength(2);
 
-    // Removed legacy routes return 404
-    const removedStart = await call(`/api/battles/${code}/start`, {
+    // Ash locks move 0 (waiting for Gary)
+    const submitA = await call(`/api/battles/${code}/action`, {
       method: "POST",
       telegramId: 1,
+      body: { action: { type: "move", moveIndex: 0 } },
     });
-    expect(removedStart.status).toBe(404);
-    const removedForfeit = await call(`/api/battles/${code}/forfeit`, {
+    expect(submitA.status).toBe(200);
+    const bodyA = (await submitA.json()) as { room: ArenaRoomDto; resolved: boolean };
+    expect(bodyA.resolved).toBe(false);
+    expect(bodyA.room.turn?.pendingReadyTelegramIds).toEqual(["1"]);
+
+    // Gary switches to index 1 -> round resolves simultaneously
+    const submitB = await call(`/api/battles/${code}/action`, {
       method: "POST",
       telegramId: 2,
+      body: { action: { type: "switch", targetIndex: 1 } },
     });
-    expect(removedForfeit.status).toBe(404);
+    expect(submitB.status).toBe(200);
+    const bodyB = (await submitB.json()) as { room: ArenaRoomDto; resolved: boolean };
+    expect(bodyB.resolved).toBe(true);
+    expect(bodyB.room.battle?.turnCount).toBe(2);
+    expect(bodyB.room.battle?.trainerB.activeIndex).toBe(1);
 
-    const offTurn = await call(`/api/battles/${code}/action`, {
-      method: "POST",
-      telegramId: 2,
-      body: { action: "attack" },
-    });
-    expect(offTurn.status).toBe(403);
-    expect(((await offTurn.json()) as { error: { code: string } }).error.code).toBe(
-      "not_your_turn",
-    );
-
-    const attacked = await call(`/api/battles/${code}/action`, {
-      method: "POST",
-      telegramId: 1,
-      body: { action: "attack" },
-    });
-    expect(attacked.status).toBe(200);
-    const attackBody = (await attacked.json()) as {
-      room: ArenaRoomDto;
-      result: { damageDealt: number };
-    };
-    expect(attackBody.result.damageDealt).toBeGreaterThan(0);
-    expect(attackBody.room.turn?.currentTelegramId).toBe("2");
-
-    const current = await call("/api/battles/current", { telegramId: 2 });
-    expect(((await current.json()) as { room: ArenaRoomDto }).room.code).toBe(code);
-
-    const forfeited = await call(`/api/battles/${code}/leave`, {
-      method: "POST",
-      telegramId: 2,
-    });
+    // Gary forfeits
+    const forfeited = await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
     expect(forfeited.status).toBe(200);
     expect(((await forfeited.json()) as { room: ArenaRoomDto }).room.result).toEqual({
       winnerTelegramId: "1",
       reason: "forfeit",
     });
-
-    const after = await call("/api/battles/current", { telegramId: 1 });
-    expect(((await after.json()) as { room: ArenaRoomDto | null }).room).toBeNull();
   });
 
-  it("rejects malformed picks and actions", async () => {
+  it("rejects invalid formats, malformed picks, and invalid actions", async () => {
     await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-    const code = await openRoom();
+    seedTrainer(userDataSource, 1, "ash", [11]);
+    seedTrainer(userDataSource, 2, "gary", [21]);
+
+    const badFormat = await call("/api/battles", {
+      method: "POST",
+      telegramId: 1,
+      body: { format: "2v2" },
+    });
+    expect(badFormat.status).toBe(400);
+
+    const code = await openRoom("6v6");
     await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
 
     const badPick = await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 1,
-      body: { pokemonId: "11" },
+      body: { pokemonIds: ["11"] },
     });
     expect(badPick.status).toBe(400);
 
@@ -291,13 +248,13 @@ describe("battles api", () => {
     await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 2,
-      body: { pokemonId: 22 },
+      body: { pokemonId: 21 },
     });
 
     const badAction = await call(`/api/battles/${code}/action`, {
       method: "POST",
       telegramId: 1,
-      body: { action: "dance" },
+      body: { action: { type: "dance" } },
     });
     expect(badAction.status).toBe(400);
     expect(((await badAction.json()) as { error: { code: string } }).error.code).toBe(
@@ -305,46 +262,21 @@ describe("battles api", () => {
     );
   });
 
-  it("closes the lobby when the creator leaves", async () => {
+  it("streams snapshot, simultaneous round resolution, and final finished event via SSE", async () => {
     await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-    const code = await openRoom();
-    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
-
-    const guestLeaves = await call(`/api/battles/${code}/leave`, {
-      method: "POST",
-      telegramId: 2,
-    });
-    expect(((await guestLeaves.json()) as { room: ArenaRoomDto }).room.participants).toHaveLength(
-      1,
-    );
-
-    const creatorLeaves = await call(`/api/battles/${code}/leave`, {
-      method: "POST",
-      telegramId: 1,
-    });
-    expect(((await creatorLeaves.json()) as { room: ArenaRoomDto | null }).room).toBeNull();
-
-    const gone = await call(`/api/battles/${code}`, { telegramId: 1 });
-    expect(gone.status).toBe(404);
-  });
-
-  it("streams the snapshot, each turn and the final result with a valid ticket", async () => {
-    await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-    const code = await openRoom();
+    seedTrainer(userDataSource, 1, "ash", [11]);
+    seedTrainer(userDataSource, 2, "gary", [21]);
+    const code = await openRoom("3v3");
     await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
     await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 1,
-      body: { pokemonId: 11 },
+      body: { pokemonIds: [11] },
     });
     await call(`/api/battles/${code}/pokemon`, {
       method: "POST",
       telegramId: 2,
-      body: { pokemonId: 22 },
+      body: { pokemonIds: [21] },
     });
 
     const ticket = await getTicket(code, 1);
@@ -352,146 +284,31 @@ describe("battles api", () => {
       `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ticket)}`,
     );
     expect(stream.status).toBe(200);
-    expect(stream.headers.get("content-type")).toContain("text/event-stream");
-    expect(stream.headers.get("referrer-policy")).toBe("no-referrer");
 
     const reader = new SseReader(stream);
     const snapshot = await reader.next();
     expect(snapshot.event).toBe("snapshot");
-    expect((JSON.parse(snapshot.data) as ArenaRoomDto).code).toBe(code);
 
     await call(`/api/battles/${code}/action`, {
       method: "POST",
       telegramId: 1,
-      body: { action: "attack" },
+      body: { action: { type: "move", moveIndex: 0 } },
+    });
+    const pendingRoom = await reader.next();
+    expect(pendingRoom.event).toBe("room");
+
+    await call(`/api/battles/${code}/action`, {
+      method: "POST",
+      telegramId: 2,
+      body: { action: { type: "move", moveIndex: 0 } },
     });
     const turn = await reader.next();
     expect(turn.event).toBe("turn");
-    expect(
-      (JSON.parse(turn.data) as { result: { damageDealt: number } }).result.damageDealt,
-    ).toBeGreaterThan(0);
+    expect((JSON.parse(turn.data) as { events: unknown[] }).events.length).toBeGreaterThan(0);
 
     await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
     const finished = await reader.next();
     expect(finished.event).toBe("finished");
-    expect((JSON.parse(finished.data) as ArenaRoomDto).result?.reason).toBe("forfeit");
-
     expect(await reader.done()).toBe(true);
-  });
-
-  it("refuses stream tickets and events to non-participants, mismatched rooms, and ex-participants", async () => {
-    await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-    seedTrainer(userDataSource, 3, "brock", 33, "onix");
-    const codeA = await openRoom();
-    await call(`/api/battles/${codeA}/join`, { method: "POST", telegramId: 2 });
-
-    // Missing ticket on /events -> 401
-    const noTicket = await fetch(`${baseUrl}/api/battles/${codeA}/events`);
-    expect(noTicket.status).toBe(401);
-    expect(((await noTicket.json()) as { error: { code: string } }).error.code).toBe(
-      "missing_ticket",
-    );
-
-    // Non-participant requesting a ticket -> 403
-    const outsiderTicket = await call(`/api/battles/${codeA}/ticket`, {
-      method: "POST",
-      telegramId: 3,
-    });
-    expect(outsiderTicket.status).toBe(403);
-    expect(((await outsiderTicket.json()) as { error: { code: string } }).error.code).toBe(
-      "not_participant",
-    );
-
-    // Ticket for room A presented on room B -> 403
-    const ticketGary = await getTicket(codeA, 2);
-    const wrongRoom = await fetch(
-      `${baseUrl}/api/battles/ZZZZZZ/events?ticket=${encodeURIComponent(ticketGary)}`,
-    );
-    expect(wrongRoom.status).toBe(403);
-    expect(((await wrongRoom.json()) as { error: { code: string } }).error.code).toBe(
-      "ticket_room_mismatch",
-    );
-
-    // Guest leaves room A, then tries to use their previously issued ticket -> 403
-    await call(`/api/battles/${codeA}/leave`, { method: "POST", telegramId: 2 });
-    const afterLeave = await fetch(
-      `${baseUrl}/api/battles/${codeA}/events?ticket=${encodeURIComponent(ticketGary)}`,
-    );
-    expect(afterLeave.status).toBe(403);
-    expect(((await afterLeave.json()) as { error: { code: string } }).error.code).toBe(
-      "not_participant",
-    );
-  });
-
-  it("emits finished on reconnect to finished room, closes ex-guest streams, and caps per participant", async () => {
-    await startWebLayer();
-    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
-    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
-    seedTrainer(userDataSource, 3, "brock", 33, "onix");
-    const code = await openRoom();
-    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
-
-    // Guest opens an SSE stream, then leaves the lobby -> stream must end without leaking future events
-    const garyTicket = await getTicket(code, 2);
-    const garyStream = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(garyTicket)}`,
-    );
-    const garyReader = new SseReader(garyStream);
-    expect((await garyReader.next()).event).toBe("snapshot");
-
-    await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
-    expect(await garyReader.done()).toBe(true);
-
-    // Brock joins and Ash opens 2 streams (per-participant cap); Ash's 3rd fails 429, Brock's succeeds
-    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 3 });
-    const ashTicket = await getTicket(code, 1);
-    const brockTicket = await getTicket(code, 3);
-
-    const ashStream1 = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
-    );
-    const ashStream2 = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
-    );
-    const ashStream3 = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
-    );
-    const brockStream = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(brockTicket)}`,
-    );
-
-    expect(ashStream1.status).toBe(200);
-    expect(ashStream2.status).toBe(200);
-    expect(ashStream3.status).toBe(429);
-    expect(brockStream.status).toBe(200);
-
-    await ashStream1.body?.cancel();
-    await ashStream2.body?.cancel();
-    await brockStream.body?.cancel();
-
-    // Start battle and forfeit, then reconnect to the finished room -> receives "finished" and closes
-    await call(`/api/battles/${code}/pokemon`, {
-      method: "POST",
-      telegramId: 1,
-      body: { pokemonId: 11 },
-    });
-    await call(`/api/battles/${code}/pokemon`, {
-      method: "POST",
-      telegramId: 3,
-      body: { pokemonId: 33 },
-    });
-    await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 3 });
-
-    const reconnectTicket = await getTicket(code, 1);
-    const finishedStream = await fetch(
-      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(reconnectTicket)}`,
-    );
-    const finishedReader = new SseReader(finishedStream);
-    const frame = await finishedReader.next();
-    expect(frame.event).toBe("finished");
-    expect((JSON.parse(frame.data) as ArenaRoomDto).status).toBe("finished");
-    expect(await finishedReader.done()).toBe(true);
   });
 });

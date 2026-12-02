@@ -1,4 +1,7 @@
+import { BattleEngine } from "../../domain/battle/battleEngine.js";
 import type {
+  BattleEvent,
+  BattleFormat,
   BattlePokemonStats,
   BattleState,
   TrainerBattleProfile,
@@ -13,7 +16,9 @@ import type {
 } from "./arena.types.js";
 
 export interface ArenaParticipantPokemonDto {
+  id: number | null;
   name: string;
+  level: number;
   spriteUrl: string | null;
   isShiny: boolean;
   types: string[];
@@ -23,30 +28,38 @@ export interface ArenaParticipantDto {
   telegramId: string;
   username: string;
   joinedAt: string;
-  pokemonId: number | null;
+  pokemonIds: number[];
   hasPicked: boolean;
   consecutiveMisses: number;
-  /** Public summary of the pick, safe to show in the lobby before the battle. */
-  pokemon: ArenaParticipantPokemonDto | null;
+  /** Public summary of the picked team (lead first), safe to show in the lobby. */
+  team: ArenaParticipantPokemonDto[];
 }
 
 export interface ArenaBattleTrainerDto {
   telegramId: string;
   name: string;
+  activeIndex: number;
   pokemon: BattlePokemonStats;
+  team: BattlePokemonStats[];
 }
 
 export interface ArenaBattleDto {
   battleId: string;
+  format: BattleFormat;
   turnCount: number;
   isFinished: boolean;
   winnerTelegramId: string | null;
   trainerA: ArenaBattleTrainerDto;
   trainerB: ArenaBattleTrainerDto;
+  lastRoundEvents: BattleEvent[];
 }
 
 export interface ArenaTurnDto {
-  currentTelegramId: string;
+  phase: "action" | "switch";
+  /** Trainers who have already locked in their choice for the current phase (choices stay hidden). */
+  pendingReadyTelegramIds: string[];
+  /** Trainers who must choose a replacement Pokemon before the next round starts. */
+  requiredSwitchTelegramIds: string[];
   deadline: string | null;
 }
 
@@ -57,10 +70,6 @@ export interface ArenaLogDto {
   telegramId: string | null;
   action: ArenaLogAction;
   message: string;
-  damage: number;
-  typeMultiplier: number;
-  isCritical: boolean;
-  targetFainted: boolean;
 }
 
 export interface ArenaResultDto {
@@ -70,6 +79,7 @@ export interface ArenaResultDto {
 
 export interface ArenaRoomDto {
   code: string;
+  format: BattleFormat;
   status: ArenaRoomStatus;
   revision: number;
   createdAt: string;
@@ -86,6 +96,7 @@ export interface ArenaRoomDto {
 export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
   return {
     code: room.code,
+    format: room.format,
     status: room.status,
     revision: room.revision,
     createdAt: new Date(room.createdAt).toISOString(),
@@ -97,7 +108,9 @@ export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
     turn:
       room.status === "battle" && room.state
         ? {
-            currentTelegramId: String(room.state.currentTurnTrainerId),
+            phase: room.state.pendingSwitches.length > 0 ? "switch" : "action",
+            pendingReadyTelegramIds: [...room.pendingActions.keys()].map(String),
+            requiredSwitchTelegramIds: room.state.pendingSwitches.map(String),
             deadline: room.turnDeadline === null ? null : new Date(room.turnDeadline).toISOString(),
           }
         : null,
@@ -117,34 +130,44 @@ function serializeParticipant(participant: ArenaParticipant): ArenaParticipantDt
     telegramId: String(participant.telegramId),
     username: participant.username,
     joinedAt: new Date(participant.joinedAt).toISOString(),
-    pokemonId: participant.pokemonId,
-    hasPicked: participant.pokemon !== null,
+    pokemonIds: [...participant.pokemonIds],
+    hasPicked: participant.team !== null && participant.team.length > 0,
     consecutiveMisses: participant.consecutiveMisses,
-    pokemon: participant.pokemon
-      ? {
-          name: participant.pokemon.name,
-          spriteUrl: participant.pokemon.spriteUrl ?? null,
-          isShiny: participant.pokemon.isShiny,
-          types: [...participant.pokemon.types],
-        }
-      : null,
+    team: (participant.team ?? []).map((mon) => ({
+      id: mon.id ?? null,
+      name: mon.name,
+      level: mon.level,
+      spriteUrl: mon.spriteUrl ?? null,
+      isShiny: mon.isShiny,
+      types: [...mon.types],
+    })),
+  };
+}
+
+function cloneStatsForDto(mon: BattlePokemonStats): BattlePokemonStats {
+  return {
+    ...mon,
+    types: [...mon.types],
+    stages: { ...mon.stages },
+    moves: mon.moves.map((move) => ({ ...move })),
   };
 }
 
 function serializeTrainer(trainer: TrainerBattleProfile): ArenaBattleTrainerDto {
+  const active = BattleEngine.getActivePokemon(trainer);
   return {
     telegramId: String(trainer.telegramId ?? trainer.id),
     name: trainer.name,
-    pokemon: {
-      ...trainer.pokemon,
-      types: [...trainer.pokemon.types],
-    },
+    activeIndex: trainer.activeIndex,
+    pokemon: cloneStatsForDto(active),
+    team: trainer.team.map(cloneStatsForDto),
   };
 }
 
 export function serializeBattle(state: BattleState): ArenaBattleDto {
   return {
     battleId: state.battleId,
+    format: state.format,
     turnCount: state.turnCount,
     isFinished: state.isFinished,
     winnerTelegramId:
@@ -153,6 +176,7 @@ export function serializeBattle(state: BattleState): ArenaBattleDto {
         : String(state.winnerTrainerId),
     trainerA: serializeTrainer(state.trainerA),
     trainerB: serializeTrainer(state.trainerB),
+    lastRoundEvents: state.lastRoundEvents.map((event) => ({ ...event })),
   };
 }
 
@@ -164,9 +188,5 @@ function serializeLogEntry(entry: ArenaLogEntry): ArenaLogDto {
     telegramId: entry.telegramId === null ? null : String(entry.telegramId),
     action: entry.action,
     message: entry.message,
-    damage: entry.damage,
-    typeMultiplier: entry.typeMultiplier,
-    isCritical: entry.isCritical,
-    targetFainted: entry.targetFainted,
   };
 }

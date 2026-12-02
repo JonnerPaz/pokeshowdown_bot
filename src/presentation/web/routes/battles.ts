@@ -1,9 +1,8 @@
 import { Router } from "express";
 import type { Request, RequestHandler, Response } from "express";
 
-import type { TurnActionResult } from "../../../domain/battle/types.js";
 import { serializeRoom } from "../../../features/arena/arena.serializer.js";
-import type { ArenaService } from "../../../features/arena/arena.service.js";
+import { isBattleFormat, type ArenaService } from "../../../features/arena/arena.service.js";
 import { ArenaError } from "../../../features/arena/arena.types.js";
 import { sendApiError } from "../errors.js";
 import type { AuthenticatedLocals } from "../middleware/auth.js";
@@ -52,26 +51,20 @@ function bodyOf(req: Request): Record<string, unknown> {
   return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
 }
 
-function serializeTurnResult(result: TurnActionResult): Record<string, unknown> {
-  return {
-    attackerTelegramId: String(result.attackerTrainerId),
-    action: result.action,
-    damageDealt: result.damageDealt,
-    typeMultiplier: result.typeMultiplier,
-    isCritical: result.isCritical,
-    targetFainted: result.targetFainted,
-  };
-}
-
 export function createBattlesRouter(options: BattlesRouterOptions): Router {
   const router = Router();
   const { arena, ticketKey } = options;
 
   router.post(
     "/",
-    route((_req, res) => {
+    route((req, res) => {
       const { user } = localsOf(res);
-      const room = arena.createRoom(user);
+      const rawFormat = bodyOf(req).format;
+      if (rawFormat !== undefined && !isBattleFormat(rawFormat)) {
+        sendApiError(res, 400, "invalid_format", "format must be 3v3 or 6v6");
+        return;
+      }
+      const room = arena.createRoom(user, null, rawFormat ?? "3v3");
       res.status(201).json({ room: serializeRoom(room) });
     }),
   );
@@ -96,13 +89,28 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
   router.post(
     "/:code/pokemon",
     route(async (req, res) => {
-      const pokemonId = bodyOf(req).pokemonId;
-      if (typeof pokemonId !== "number" || !Number.isInteger(pokemonId)) {
-        sendApiError(res, 400, "invalid_pokemon", "pokemonId must be an integer");
+      const body = bodyOf(req);
+      let pokemonIds: number[] | null = null;
+
+      if (Array.isArray(body.pokemonIds)) {
+        if (body.pokemonIds.every((id) => typeof id === "number" && Number.isInteger(id))) {
+          pokemonIds = body.pokemonIds as number[];
+        }
+      } else if (typeof body.pokemonId === "number" && Number.isInteger(body.pokemonId)) {
+        pokemonIds = [body.pokemonId];
+      }
+
+      if (!pokemonIds || pokemonIds.length === 0) {
+        sendApiError(
+          res,
+          400,
+          "invalid_pokemon",
+          "pokemonIds must be a non-empty array of integers",
+        );
         return;
       }
 
-      const room = await arena.pickPokemon(codeOf(req), localsOf(res).user, pokemonId);
+      const room = await arena.pickTeam(codeOf(req), localsOf(res).user, pokemonIds);
       res.status(200).json({ room: serializeRoom(room) });
     }),
   );
@@ -110,12 +118,14 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
   router.post(
     "/:code/action",
     route(async (req, res) => {
-      const { room, result } = await arena.submitAction(
+      const body = bodyOf(req);
+      const rawAction = body.action ?? body;
+      const { room, resolved, events } = await arena.submitAction(
         codeOf(req),
         localsOf(res).user,
-        bodyOf(req).action,
+        rawAction,
       );
-      res.status(200).json({ room: serializeRoom(room), result: serializeTurnResult(result) });
+      res.status(200).json({ room: serializeRoom(room), resolved, events });
     }),
   );
 
@@ -220,7 +230,7 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
             "turn",
             {
               room: serializeRoom(event.room),
-              result: serializeTurnResult(event.result),
+              events: event.events,
             },
             event.room.revision,
           );

@@ -2,10 +2,11 @@ import { randomInt } from "node:crypto";
 
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
 import type {
-  BattleActionType,
+  BattleAction,
+  BattleEvent,
+  BattleFormat,
   BattlePokemonStats,
   TrainerBattleProfile,
-  TurnActionResult,
 } from "../../domain/battle/types.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
@@ -20,7 +21,7 @@ import {
   type ArenaRoom,
 } from "./arena.types.js";
 
-/** Total actions allowed before the battle is declared a draw (v1 uses 50). */
+/** Total rounds allowed before the battle is declared a draw. */
 export const ARENA_MAX_TURNS = 99;
 export const ARENA_DEFAULT_TURN_TIMEOUT_MS = 90_000;
 export const ARENA_LOBBY_TTL_MS = 15 * 60_000;
@@ -29,10 +30,30 @@ export const ARENA_SWEEP_INTERVAL_MS = 60_000;
 
 const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LENGTH = 6;
-const BATTLE_ACTIONS: readonly BattleActionType[] = ["attack", "special", "defend", "charge"];
+const VALID_FORMATS: readonly BattleFormat[] = ["3v3", "6v6"];
+
+export function isBattleFormat(value: unknown): value is BattleFormat {
+  return typeof value === "string" && (VALID_FORMATS as readonly string[]).includes(value);
+}
+
+export function maxTeamSizeForFormat(format: BattleFormat): number {
+  return format === "6v6" ? 6 : 3;
+}
+
+export function isBattleAction(value: unknown): value is BattleAction {
+  if (typeof value !== "object" || value === null) return false;
+  const candidate = value as Record<string, unknown>;
+  if (candidate.type === "move") {
+    return typeof candidate.moveIndex === "number" && Number.isInteger(candidate.moveIndex);
+  }
+  if (candidate.type === "switch") {
+    return typeof candidate.targetIndex === "number" && Number.isInteger(candidate.targetIndex);
+  }
+  return false;
+}
 
 export interface ArenaBattlePort {
-  resolveBattlePokemon(pokemon: PokemonEntity): Promise<BattlePokemonStats>;
+  resolveBattlePokemon(pokemon: PokemonEntity): BattlePokemonStats | Promise<BattlePokemonStats>;
   recordBattleOutcome(
     winnerTelegramId: number | bigint,
     loserTelegramId: number | bigint,
@@ -42,7 +63,7 @@ export interface ArenaBattlePort {
 
 export interface ArenaServiceOptions {
   battleService: ArenaBattlePort;
-  /** Used only to break speed ties and roll damage. Injectable for tests. */
+  /** Used only to break speed ties, roll accuracy/crits/damage. Injectable for tests. */
   rng?: (() => number) | undefined;
   now?: (() => number) | undefined;
   turnTimeoutMs?: number | undefined;
@@ -51,10 +72,6 @@ export interface ArenaServiceOptions {
   logger?: Pick<Console, "error" | "warn"> | undefined;
   /** Invoked once after a running battle transitions to finished. */
   onFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
-}
-
-export function isBattleAction(value: unknown): value is BattleActionType {
-  return typeof value === "string" && (BATTLE_ACTIONS as readonly string[]).includes(value);
 }
 
 export class ArenaService {
@@ -87,8 +104,15 @@ export class ArenaService {
   // Lobby
   // ---------------------------------------------------------------------------
 
-  public createRoom(user: UserEntity, chatId: number | null = null): ArenaRoom {
+  public createRoom(
+    user: UserEntity,
+    chatId: number | null = null,
+    format: BattleFormat = "3v3",
+  ): ArenaRoom {
     const telegramId = this.requireTelegramId(user);
+    if (!isBattleFormat(format)) {
+      throw new ArenaError("invalid_format", 400, "Format must be 3v3 or 6v6");
+    }
     if (user.party.length === 0) {
       throw new ArenaError("empty_party", 409, "Move at least one Pokemon to your party");
     }
@@ -99,6 +123,7 @@ export class ArenaService {
     const now = this.now();
     const room: ArenaRoom = {
       code: this.allocateCode(),
+      format,
       status: "open",
       revision: 1,
       createdAt: now,
@@ -107,6 +132,7 @@ export class ArenaService {
       participants: [this.toParticipant(user, now)],
       chatId,
       state: null,
+      pendingActions: new Map(),
       turnDeadline: null,
       log: [],
       finishReason: null,
@@ -148,7 +174,7 @@ export class ArenaService {
     return room;
   }
 
-  public async pickPokemon(code: string, user: UserEntity, pokemonId: number): Promise<ArenaRoom> {
+  public async pickTeam(code: string, user: UserEntity, pokemonIds: number[]): Promise<ArenaRoom> {
     const room = this.findRoom(code);
     const participant = this.requireParticipant(room, this.requireTelegramId(user));
 
@@ -156,17 +182,39 @@ export class ArenaService {
       throw new ArenaError("invalid_state", 409, "The battle already started");
     }
 
-    const pokemon = user.pokemons.find((candidate) => candidate.id === pokemonId);
-    if (!pokemon) {
-      throw new ArenaError("pokemon_not_owned", 403, "You do not own that Pokemon");
-    }
-    if (!pokemon.isInParty) {
-      throw new ArenaError("pokemon_not_in_party", 409, "Move that Pokemon to your party first");
+    const maxSize = maxTeamSizeForFormat(room.format);
+    const uniqueIds = [...new Set(pokemonIds)];
+    if (
+      pokemonIds.length === 0 ||
+      uniqueIds.length !== pokemonIds.length ||
+      pokemonIds.length > maxSize
+    ) {
+      throw new ArenaError(
+        "invalid_team",
+        400,
+        `Select between 1 and ${maxSize} unique party Pokemon for ${room.format}`,
+      );
     }
 
-    const stats = await this.battleService.resolveBattlePokemon(pokemon);
-    // The pick awaits PokeAPI; the room may have started, closed or lost this
-    // trainer while the request was in flight.
+    const selectedEntities: PokemonEntity[] = [];
+    for (const pokemonId of pokemonIds) {
+      const pokemon = user.pokemons.find((candidate) => candidate.id === pokemonId);
+      if (!pokemon) {
+        throw new ArenaError("pokemon_not_owned", 403, "You do not own that Pokemon");
+      }
+      if (!pokemon.isInParty) {
+        throw new ArenaError("pokemon_not_in_party", 409, "Move that Pokemon to your party first");
+      }
+      selectedEntities.push(pokemon);
+    }
+
+    const resolvedTeam: BattlePokemonStats[] = [];
+    for (const pokemon of selectedEntities) {
+      const stats = await this.battleService.resolveBattlePokemon(pokemon);
+      // resolveBattlePokemon escapes the name for Markdown; the web API wants it raw.
+      resolvedTeam.push({ ...stats, name: pokemon.nickname ?? pokemon.name });
+    }
+
     if (
       room.status !== "open" ||
       !room.participants.includes(participant) ||
@@ -175,13 +223,13 @@ export class ArenaService {
       throw new ArenaError("invalid_state", 409, "The room is no longer available");
     }
 
-    participant.pokemonId = pokemonId;
-    // resolveBattlePokemon escapes the name for Markdown; the web API wants it raw.
-    participant.pokemon = { ...stats, name: pokemon.nickname ?? pokemon.name };
+    participant.pokemonIds = [...pokemonIds];
+    participant.team = resolvedTeam;
     this.touch(room);
+
     if (
       room.participants.length === 2 &&
-      room.participants.every((candidate) => candidate.pokemon !== null)
+      room.participants.every((candidate) => candidate.team !== null && candidate.team.length > 0)
     ) {
       this.beginBattle(room);
     }
@@ -217,7 +265,7 @@ export class ArenaService {
   }
 
   // ---------------------------------------------------------------------------
-  // Battle
+  // Battle (simultaneous singles rounds + forced switches)
   // ---------------------------------------------------------------------------
 
   private beginBattle(room: ArenaRoom): void {
@@ -228,12 +276,19 @@ export class ArenaService {
       room.code,
       this.toBattleProfile(first),
       this.toBattleProfile(second),
+      room.format,
       this.rng,
     );
     room.status = "battle";
-    this.appendSystemLog(
+    room.pendingActions.clear();
+
+    const leadA = BattleEngine.getActivePokemon(room.state.trainerA);
+    const leadB = BattleEngine.getActivePokemon(room.state.trainerB);
+    this.appendLog(
       room,
-      `Battle started: ${first.username} (${first.pokemon?.name}) vs ${second.username} (${second.pokemon?.name}).`,
+      "system",
+      null,
+      `Battle started (${room.format}): ${first.username} (${leadA.name}) vs ${second.username} (${leadB.name}).`,
     );
     this.armTurnTimer(room);
   }
@@ -241,42 +296,124 @@ export class ArenaService {
   public async submitAction(
     code: string,
     user: UserEntity,
-    action: unknown,
-  ): Promise<{ room: ArenaRoom; result: TurnActionResult }> {
+    rawAction: unknown,
+  ): Promise<{ room: ArenaRoom; resolved: boolean; events: BattleEvent[] }> {
     const room = this.findRoom(code);
     const participant = this.requireParticipant(room, this.requireTelegramId(user));
 
     if (room.status !== "battle" || !room.state) {
       throw new ArenaError("invalid_state", 409, "This room is not in battle");
     }
-    if (!isBattleAction(action)) {
+    if (!isBattleAction(rawAction)) {
       throw new ArenaError(
         "invalid_action",
         400,
-        "Action must be attack, special, defend or charge",
+        "Action must be { type: 'move', moveIndex } or { type: 'switch', targetIndex }",
       );
     }
-    if (Number(room.state.currentTurnTrainerId) !== participant.telegramId) {
-      throw new ArenaError("not_your_turn", 403, "It is not your turn");
+
+    const state = room.state;
+    const trainer = this.trainerProfileOf(state, participant.telegramId);
+    if (!trainer) {
+      throw new ArenaError("not_participant", 403, "You are not part of this battle");
+    }
+
+    const isForcedSwitchPhase = state.pendingSwitches.length > 0;
+
+    if (isForcedSwitchPhase) {
+      const mustSwitch = state.pendingSwitches.some((id) => Number(id) === participant.telegramId);
+      if (!mustSwitch) {
+        throw new ArenaError("not_your_turn", 403, "Waiting for your rival to send out a Pokemon");
+      }
+      if (rawAction.type !== "switch") {
+        throw new ArenaError("invalid_switch", 400, "You must switch to a healthy Pokemon");
+      }
+      const validIndices = BattleEngine.getAvailableSwitchIndices(trainer);
+      if (!validIndices.includes(rawAction.targetIndex)) {
+        throw new ArenaError("invalid_switch", 400, "Selected Pokemon cannot be switched in");
+      }
+    } else {
+      this.validateRoundAction(trainer, rawAction);
+    }
+
+    if (room.pendingActions.has(participant.telegramId)) {
+      throw new ArenaError(
+        "already_submitted",
+        409,
+        "You already locked in your action this round",
+      );
     }
 
     participant.consecutiveMisses = 0;
-    const { state, result } = BattleEngine.executeTurn(room.state, action, this.rng);
-    room.state = state;
-    this.clearTurnTimer(room);
-    const isTerminal = state.isFinished || state.turnCount > ARENA_MAX_TURNS;
-    if (isTerminal) {
-      room.turnDeadline = null;
+    room.pendingActions.set(participant.telegramId, rawAction);
+
+    const requiredIds = isForcedSwitchPhase
+      ? state.pendingSwitches.map(Number)
+      : room.participants.map((p) => p.telegramId);
+
+    const allReady = requiredIds.every((id) => room.pendingActions.has(id));
+    if (!allReady) {
+      this.touch(room);
+      this.emit({ type: "room", room });
+      return { room, resolved: false, events: [] };
+    }
+
+    const events = await this.resolvePendingPhase(room, isForcedSwitchPhase);
+    return { room, resolved: true, events };
+  }
+
+  private validateRoundAction(trainer: TrainerBattleProfile, action: BattleAction): void {
+    if (action.type === "switch") {
+      const validIndices = BattleEngine.getAvailableSwitchIndices(trainer);
+      if (!validIndices.includes(action.targetIndex)) {
+        throw new ArenaError("invalid_switch", 400, "Selected Pokemon cannot be switched in");
+      }
+      return;
+    }
+
+    const active = BattleEngine.getActivePokemon(trainer);
+    if (action.moveIndex < 0 || action.moveIndex >= active.moves.length) {
+      throw new ArenaError("invalid_action", 400, "Invalid move index");
+    }
+  }
+
+  private async resolvePendingPhase(
+    room: ArenaRoom,
+    isForcedSwitchPhase: boolean,
+  ): Promise<BattleEvent[]> {
+    const state = room.state!;
+    let resolution;
+
+    if (isForcedSwitchPhase) {
+      const switches = state.pendingSwitches.map((id) => {
+        const action = room.pendingActions.get(Number(id));
+        if (!action || action.type !== "switch") {
+          throw new ArenaError("invalid_switch", 400, "Missing switch target");
+        }
+        return { trainerId: id, targetIndex: action.targetIndex };
+      });
+      resolution = BattleEngine.resolveForcedSwitches(state, switches, this.rng);
     } else {
-      this.armTurnTimer(room);
+      const idA = Number(state.trainerA.telegramId ?? state.trainerA.id);
+      const idB = Number(state.trainerB.telegramId ?? state.trainerB.id);
+      const actionA = room.pendingActions.get(idA)!;
+      const actionB = room.pendingActions.get(idB)!;
+      resolution = BattleEngine.resolveRound(state, actionA, actionB, this.rng);
     }
+
+    room.pendingActions.clear();
+    room.state = resolution.state;
+    this.clearTurnTimer(room);
+    room.turnDeadline = null;
     this.touch(room);
-    this.appendResultLog(room, result, result.action);
-    this.emit({ type: "turn", room, result });
-    if (isTerminal) {
-      await this.afterTurn(room);
+
+    const logKind: ArenaLogAction = isForcedSwitchPhase ? "switch" : "round";
+    for (const msg of resolution.logMessages) {
+      this.appendLog(room, logKind, null, msg);
     }
-    return { room, result };
+
+    await this.afterPhase(room, resolution.events);
+    return resolution.events;
   }
 
   private async forfeit(room: ArenaRoom, participant: ArenaParticipant): Promise<ArenaRoom> {
@@ -328,66 +465,105 @@ export class ArenaService {
   }
 
   // ---------------------------------------------------------------------------
-  // Turn resolution
+  // Phase resolution & timeouts
   // ---------------------------------------------------------------------------
 
-  private async afterTurn(room: ArenaRoom): Promise<void> {
+  private async afterPhase(room: ArenaRoom, events: BattleEvent[]): Promise<void> {
     if (!room.state) return;
 
+    const battleEnded = room.state.isFinished || room.state.turnCount > ARENA_MAX_TURNS;
+    if (!battleEnded) {
+      this.armTurnTimer(room);
+    }
+    this.emit({ type: "turn", room, events });
+
     if (room.state.isFinished) {
-      const winnerId = Number(room.state.winnerTrainerId);
-      await this.finishBattle(room, "knockout", Number.isFinite(winnerId) ? winnerId : null, true);
+      const winnerId =
+        room.state.winnerTrainerId !== undefined ? Number(room.state.winnerTrainerId) : null;
+      await this.finishBattle(
+        room,
+        "knockout",
+        winnerId !== null && Number.isFinite(winnerId) ? winnerId : null,
+        winnerId !== null && Number.isFinite(winnerId),
+      );
       return;
     }
 
     if (room.state.turnCount > ARENA_MAX_TURNS) {
       await this.finishBattle(room, "turn_limit", null, false);
-      return;
     }
   }
 
   private async handleTurnTimeout(code: string, deadline: number): Promise<void> {
     const room = this.store.get(code);
-    if (!room || room.status !== "battle" || room.turnDeadline !== deadline) return;
+    if (!room || room.status !== "battle" || !room.state || room.turnDeadline !== deadline) return;
 
-    const active = this.activeParticipant(room);
-    if (!active) return;
+    const state = room.state;
+    const isForcedSwitchPhase = state.pendingSwitches.length > 0;
+    const requiredIds = isForcedSwitchPhase
+      ? state.pendingSwitches.map(Number)
+      : room.participants.map((p) => p.telegramId);
 
-    active.consecutiveMisses += 1;
+    const missingParticipants = requiredIds
+      .filter((id) => !room.pendingActions.has(id))
+      .map((id) => room.participants.find((p) => p.telegramId === id))
+      .filter((p): p is ArenaParticipant => p !== undefined);
+
+    for (const missing of missingParticipants) {
+      missing.consecutiveMisses += 1;
+    }
     room.updatedAt = this.now();
 
-    if (active.consecutiveMisses >= 2) {
-      const opponent = this.opponentOf(room, active.telegramId);
-      const opponentPresent = (opponent?.consecutiveMisses ?? 0) === 0;
-      const winner = opponentPresent ? opponent : null;
+    const abandoned = missingParticipants.filter((p) => p.consecutiveMisses >= 2);
+    if (abandoned.length > 0) {
+      const presentWinner =
+        abandoned.length === 1
+          ? (() => {
+              const opp = this.opponentOf(room, abandoned[0]!.telegramId);
+              return opp && opp.consecutiveMisses === 0 ? opp : null;
+            })()
+          : null;
 
       this.touch(room);
-      this.appendSystemLog(
+      this.appendLog(
         room,
-        winner
-          ? `${active.username} missed two turns in a row. ${winner.username} wins by abandonment.`
-          : `${active.username} missed two turns in a row and so did their rival. No contest.`,
+        "system",
+        null,
+        presentWinner
+          ? `${abandoned[0]!.username} missed two turns in a row. ${presentWinner.username} wins by abandonment.`
+          : `Both trainers timed out. No contest.`,
       );
-      await this.finishBattle(room, "abandoned", winner?.telegramId ?? null, winner !== null);
+      await this.finishBattle(
+        room,
+        "abandoned",
+        presentWinner?.telegramId ?? null,
+        presentWinner !== null,
+      );
       return;
     }
 
-    if (!room.state) return;
-    const { state, result } = BattleEngine.executeTurn(room.state, "defend", this.rng);
-    room.state = state;
-    this.clearTurnTimer(room);
-    const isTerminal = state.isFinished || state.turnCount > ARENA_MAX_TURNS;
-    if (isTerminal) {
-      room.turnDeadline = null;
-    } else {
-      this.armTurnTimer(room);
+    // Fill default action for timed-out trainer(s) and resolve the phase.
+    for (const missing of missingParticipants) {
+      const trainer = this.trainerProfileOf(state, missing.telegramId);
+      if (!trainer) continue;
+
+      if (isForcedSwitchPhase) {
+        const nextIdx = BattleEngine.getAvailableSwitchIndices(trainer)[0];
+        if (nextIdx !== undefined) {
+          room.pendingActions.set(missing.telegramId, { type: "switch", targetIndex: nextIdx });
+        }
+      } else {
+        room.pendingActions.set(missing.telegramId, BattleEngine.getDefaultAction(trainer));
+      }
+      this.appendLog(
+        room,
+        "timeout",
+        missing.telegramId,
+        `${missing.username} timed out and acted automatically.`,
+      );
     }
-    this.touch(room);
-    this.appendTimeoutLog(room, active);
-    this.emit({ type: "turn", room, result });
-    if (isTerminal) {
-      await this.afterTurn(room);
-    }
+
+    await this.resolvePendingPhase(room, isForcedSwitchPhase);
   }
 
   private async finishBattle(
@@ -396,8 +572,6 @@ export class ArenaService {
     winnerTelegramId: number | null,
     ranked: boolean,
   ): Promise<void> {
-    // Flip the status before any await so the room stops accepting actions while
-    // the ranking write is in flight.
     this.transitionToFinished(room, reason, winnerTelegramId);
 
     if (ranked && winnerTelegramId !== null) {
@@ -409,15 +583,21 @@ export class ArenaService {
       );
 
       if (winner && loser) {
+        const winningTrainer = room.state
+          ? this.trainerProfileOf(room.state, winner.telegramId)
+          : null;
+        const activePokemonId = winningTrainer
+          ? (BattleEngine.getActivePokemon(winningTrainer).id ?? winner.pokemonIds[0])
+          : winner.pokemonIds[0];
+
         try {
           await this.battleService.recordBattleOutcome(
             winner.telegramId,
             loser.telegramId,
-            winner.pokemonId ?? undefined,
+            activePokemonId ?? undefined,
           );
           room.rankingRecorded = true;
         } catch (error) {
-          // Never lose the battle because Prisma is down; the result is still final.
           this.logger.error("arena ranking update failed", { error, code: room.code });
         }
       }
@@ -440,6 +620,7 @@ export class ArenaService {
     winnerTelegramId: number | null,
   ): void {
     this.clearTurnTimer(room);
+    room.pendingActions.clear();
     room.status = "finished";
     room.finishReason = reason;
     room.winnerTelegramId = winnerTelegramId;
@@ -532,10 +713,17 @@ export class ArenaService {
     return room.participants.find((entry) => entry.telegramId !== telegramId) ?? null;
   }
 
-  private activeParticipant(room: ArenaRoom): ArenaParticipant | null {
-    if (!room.state) return null;
-    const telegramId = Number(room.state.currentTurnTrainerId);
-    return room.participants.find((entry) => entry.telegramId === telegramId) ?? null;
+  private trainerProfileOf(
+    state: NonNullable<ArenaRoom["state"]>,
+    telegramId: number,
+  ): TrainerBattleProfile | null {
+    if (Number(state.trainerA.telegramId ?? state.trainerA.id) === telegramId) {
+      return state.trainerA;
+    }
+    if (Number(state.trainerB.telegramId ?? state.trainerB.id) === telegramId) {
+      return state.trainerB;
+    }
+    return null;
   }
 
   private toParticipant(user: UserEntity, now: number): ArenaParticipant {
@@ -544,21 +732,22 @@ export class ArenaService {
       userId: user.id,
       username: user.username,
       joinedAt: now,
-      pokemonId: null,
-      pokemon: null,
+      pokemonIds: [],
+      team: null,
       consecutiveMisses: 0,
     };
   }
 
   private toBattleProfile(participant: ArenaParticipant): TrainerBattleProfile {
-    if (!participant.pokemon) {
-      throw new ArenaError("not_ready", 409, "Trainer has no battle Pokemon");
+    if (!participant.team || participant.team.length === 0) {
+      throw new ArenaError("not_ready", 409, "Trainer has no battle team");
     }
     return {
       id: participant.telegramId,
       telegramId: participant.telegramId,
       name: participant.username,
-      pokemon: { ...participant.pokemon },
+      team: participant.team.map((mon) => ({ ...mon })),
+      activeIndex: 0,
     };
   }
 
@@ -578,68 +767,20 @@ export class ArenaService {
     room.updatedAt = this.now();
   }
 
-  private appendSystemLog(room: ArenaRoom, message: string): void {
+  private appendLog(
+    room: ArenaRoom,
+    action: ArenaLogAction,
+    telegramId: number | null,
+    message: string,
+  ): void {
     room.log.push({
       revision: room.revision,
       at: this.now(),
       turn: room.state?.turnCount ?? 0,
-      telegramId: null,
-      action: "system",
-      message,
-      damage: 0,
-      typeMultiplier: 1,
-      isCritical: false,
-      targetFainted: false,
-    });
-  }
-
-  private appendTimeoutLog(room: ArenaRoom, participant: ArenaParticipant): void {
-    room.log.push({
-      revision: room.revision,
-      at: this.now(),
-      turn: room.state?.turnCount ?? 0,
-      telegramId: participant.telegramId,
-      action: "timeout",
-      message: `${participant.username} did not answer in time and defended.`,
-      damage: 0,
-      typeMultiplier: 1,
-      isCritical: false,
-      targetFainted: false,
-    });
-  }
-
-  private appendResultLog(room: ArenaRoom, result: TurnActionResult, action: ArenaLogAction): void {
-    room.log.push({
-      revision: room.revision,
-      at: this.now(),
-      turn: room.state?.turnCount ?? 0,
-      telegramId: Number(result.attackerTrainerId),
+      telegramId,
       action,
-      message: this.describeResult(result),
-      damage: result.damageDealt,
-      typeMultiplier: result.typeMultiplier,
-      isCritical: result.isCritical,
-      targetFainted: result.targetFainted,
+      message,
     });
-  }
-
-  private describeResult(result: TurnActionResult): string {
-    if (result.action === "defend") {
-      return `${result.attackerName} adopted a defensive stance.`;
-    }
-    if (result.action === "charge") {
-      return `${result.attackerName} gathered energy.`;
-    }
-
-    const effects: string[] = [];
-    if (result.isCritical) effects.push("critical hit");
-    if (result.typeMultiplier === 0) effects.push("no effect");
-    else if (result.typeMultiplier > 1) effects.push("super effective");
-    else if (result.typeMultiplier < 1) effects.push("not very effective");
-
-    const suffix = effects.length > 0 ? ` (${effects.join(", ")})` : "";
-    const move = result.action === "special" ? "a special attack" : "a physical strike";
-    return `${result.attackerName} used ${move} for ${result.damageDealt} damage${suffix}.`;
   }
 
   private emit(event: ArenaEvent): void {

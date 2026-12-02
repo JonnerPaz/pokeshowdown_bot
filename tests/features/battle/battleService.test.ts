@@ -24,16 +24,9 @@ const makePokemon = (overrides: Partial<PokemonEntity> = {}): PokemonEntity =>
   });
 
 describe("BattleService", () => {
-  it("resolves battle pokemon stats using PokeApi base stats and timesCaught scaling", async () => {
+  it("resolves battle pokemon stats and moves strictly from DB data with zero PokeAPI calls", () => {
     const mockPokeApi = {
-      getPokemonBaseStats: vi.fn().mockResolvedValue({
-        hp: 78,
-        attack: 84,
-        defense: 78,
-        specialAttack: 109,
-        specialDefense: 85,
-        speed: 100,
-      }),
+      getPokemonBaseStats: vi.fn(),
     } as unknown as PokeApiService;
 
     const mockUserDataSource = {} as unknown as UserDataSource;
@@ -41,11 +34,14 @@ describe("BattleService", () => {
     const battleService = new BattleService(mockPokeApi, mockUserDataSource, mockPokemonDataSource);
 
     const pokemon = makePokemon({ timesCaught: 2, nickname: "Ignis" });
-    const battlePokemon = await battleService.resolveBattlePokemon(pokemon);
+    const battlePokemon = battleService.resolveBattlePokemon(pokemon);
 
-    expect(mockPokeApi.getPokemonBaseStats).toHaveBeenCalledWith("charizard");
+    expect(mockPokeApi.getPokemonBaseStats).not.toHaveBeenCalled();
     expect(battlePokemon.name).toBe("Ignis");
     expect(battlePokemon.primaryType).toBe("fire");
+    expect(battlePokemon.ability).toBe("blaze");
+    expect(battlePokemon.level).toBe(30);
+    expect(battlePokemon.moves).toHaveLength(4);
     expect(battlePokemon.currentHp).toBe(battlePokemon.maxHp);
     expect(battlePokemon.maxHp).toBeGreaterThan(50);
     expect(battlePokemon.attack).toBeGreaterThan(0);
@@ -53,16 +49,9 @@ describe("BattleService", () => {
     expect(battlePokemon.spriteUrl).toBe("https://example.com/charizard.png");
   });
 
-  it("escapes Markdown characters in the battle display name", async () => {
+  it("escapes Markdown characters in the battle display name", () => {
     const mockPokeApi = {
-      getPokemonBaseStats: vi.fn().mockResolvedValue({
-        hp: 60,
-        attack: 60,
-        defense: 60,
-        specialAttack: 60,
-        specialDefense: 60,
-        speed: 60,
-      }),
+      getPokemonBaseStats: vi.fn(),
     } as unknown as PokeApiService;
 
     const battleService = new BattleService(
@@ -72,8 +61,9 @@ describe("BattleService", () => {
     );
 
     const pokemon = makePokemon({ nickname: "Mr_Mime*" });
-    const battlePokemon = await battleService.resolveBattlePokemon(pokemon);
+    const battlePokemon = battleService.resolveBattlePokemon(pokemon);
 
+    expect(mockPokeApi.getPokemonBaseStats).not.toHaveBeenCalled();
     expect(battlePokemon.name).toBe("Mr\\_Mime\\*");
   });
 

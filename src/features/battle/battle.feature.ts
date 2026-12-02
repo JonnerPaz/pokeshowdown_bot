@@ -1,6 +1,7 @@
 import { CommandGroup } from "@grammyjs/commands";
 import { Composer, InlineKeyboard } from "grammy";
 
+import { BattleEngine } from "../../domain/battle/battleEngine.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { ArenaService } from "../arena/arena.service.js";
@@ -19,14 +20,17 @@ export function formatArenaBattleResult(room: ArenaRoom): string | null {
   if (!room.state) return null;
 
   const { trainerA, trainerB } = room.state;
+  const activeA = BattleEngine.getActivePokemon(trainerA);
+  const activeB = BattleEngine.getActivePokemon(trainerB);
+
   if (room.winnerTelegramId !== null) {
     const winner =
       Number(trainerA.telegramId ?? trainerA.id) === room.winnerTelegramId ? trainerA : trainerB;
     const loser = winner === trainerA ? trainerB : trainerA;
     const winnerName = escapeMarkdown(winner.name);
-    const winnerPokemon = escapeMarkdown(winner.pokemon.name);
+    const winnerPokemon = escapeMarkdown(BattleEngine.getActivePokemon(winner).name);
     const loserName = escapeMarkdown(loser.name);
-    const loserPokemon = escapeMarkdown(loser.pokemon.name);
+    const loserPokemon = escapeMarkdown(BattleEngine.getActivePokemon(loser).name);
 
     if (room.finishReason === "forfeit") {
       return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) by forfeit in Arena \`#${room.code}\`!`;
@@ -38,9 +42,9 @@ export function formatArenaBattleResult(room: ArenaRoom): string | null {
   }
 
   const nameA = escapeMarkdown(trainerA.name);
-  const pokemonA = escapeMarkdown(trainerA.pokemon.name);
+  const pokemonA = escapeMarkdown(activeA.name);
   const nameB = escapeMarkdown(trainerB.name);
-  const pokemonB = escapeMarkdown(trainerB.pokemon.name);
+  const pokemonB = escapeMarkdown(activeB.name);
   return `🤝 The Arena battle (\`#${room.code}\`) between *${nameA}* (${pokemonA}) and *${nameB}* (${pokemonB}) ended in a draw!`;
 }
 

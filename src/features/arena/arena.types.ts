@@ -1,8 +1,9 @@
 import type {
-  BattleActionType,
+  BattleAction,
+  BattleEvent,
+  BattleFormat,
   BattlePokemonStats,
   BattleState,
-  TurnActionResult,
 } from "../../domain/battle/types.js";
 
 export type ArenaRoomStatus = "open" | "battle" | "finished";
@@ -14,14 +15,14 @@ export interface ArenaParticipant {
   userId: number | null;
   username: string;
   joinedAt: number;
-  pokemonId: number | null;
-  /** Stats resolved when the trainer picked, frozen for the whole battle. */
-  pokemon: BattlePokemonStats | null;
-  /** Consecutive own turns that expired without an action. */
+  pokemonIds: number[];
+  /** Team stats and moves resolved from DB when picked, frozen for the whole battle. */
+  team: BattlePokemonStats[] | null;
+  /** Consecutive rounds that expired without an action from this trainer. */
   consecutiveMisses: number;
 }
 
-export type ArenaLogAction = BattleActionType | "timeout" | "system";
+export type ArenaLogAction = "round" | "switch" | "timeout" | "system";
 
 export interface ArenaLogEntry {
   revision: number;
@@ -30,14 +31,11 @@ export interface ArenaLogEntry {
   telegramId: number | null;
   action: ArenaLogAction;
   message: string;
-  damage: number;
-  typeMultiplier: number;
-  isCritical: boolean;
-  targetFainted: boolean;
 }
 
 export interface ArenaRoom {
   code: string;
+  format: BattleFormat;
   status: ArenaRoomStatus;
   revision: number;
   createdAt: number;
@@ -46,6 +44,8 @@ export interface ArenaRoom {
   participants: ArenaParticipant[];
   chatId: number | null;
   state: BattleState | null;
+  /** Actions submitted in secret for the current round or forced-switch phase. */
+  pendingActions: Map<number, BattleAction>;
   turnDeadline: number | null;
   log: ArenaLogEntry[];
   finishReason: ArenaFinishReason | null;
@@ -63,9 +63,13 @@ export type ArenaErrorCode =
   | "already_in_room"
   | "not_participant"
   | "invalid_state"
+  | "invalid_format"
+  | "invalid_team"
   | "not_ready"
   | "not_your_turn"
+  | "already_submitted"
   | "invalid_action"
+  | "invalid_switch"
   | "pokemon_not_owned"
   | "pokemon_not_in_party";
 
@@ -83,7 +87,7 @@ export class ArenaError extends Error {
 
 export type ArenaEvent =
   | { type: "room"; room: ArenaRoom }
-  | { type: "turn"; room: ArenaRoom; result: TurnActionResult }
+  | { type: "turn"; room: ArenaRoom; events: BattleEvent[] }
   | { type: "finished"; room: ArenaRoom };
 
 export type ArenaListener = (event: ArenaEvent) => void;
