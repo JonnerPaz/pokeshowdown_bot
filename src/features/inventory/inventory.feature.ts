@@ -3,7 +3,7 @@ import { CommandGroup } from "@grammyjs/commands";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
-import { formatBagMessage, processDailyClaim } from "./inventory.service.js";
+import { DAILY_COOLDOWN_MS, formatBagMessage, processDailyClaim } from "./inventory.service.js";
 
 export interface InventoryFeatureDeps {
   userDataSource: UserDataSource;
@@ -33,7 +33,8 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
       return;
     }
 
-    const result = processDailyClaim(user);
+    const now = new Date();
+    const result = processDailyClaim(user, now);
     if (!result.claimed) {
       await ctx.reply(
         `⏳ You've already claimed your daily bonus today! Next claim available in ${result.formattedRemaining}.`,
@@ -41,7 +42,22 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
       return;
     }
 
-    await deps.userDataSource.updateUser(user, result.updatedFields);
+    const claimed = await deps.userDataSource.claimDaily(ctx.from.id, {
+      now,
+      cooldownMs: DAILY_COOLDOWN_MS,
+      newStreak: result.newStreak,
+      rewards: result.rewards,
+    });
+    if (!claimed) {
+      const latest = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
+      const latestResult = latest ? processDailyClaim(latest, now) : null;
+      const remaining =
+        latestResult && !latestResult.claimed ? latestResult.formattedRemaining : "later";
+      await ctx.reply(
+        `⏳ You've already claimed your daily bonus today! Next claim available in ${remaining}.`,
+      );
+      return;
+    }
 
     const { rewards, newStreak } = result;
     const bonusLines: string[] = [];

@@ -188,4 +188,43 @@ describe("Inventory Bot Commands Integration", () => {
     const cooldownMsgs = botCtx.client.getSentMessages();
     expect(cooldownMsgs[0]?.text).toContain("You've already claimed your daily bonus");
   });
+
+  it("/daily rejects concurrent duplicate claims and preserves concurrent ball decrements", async () => {
+    const user = new UserEntity({
+      id: 2,
+      telegramId: 103,
+      username: "concurrent_trainer",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      pokemons: [],
+      pokeballs: 10,
+      greatballs: 2,
+      ultraballs: 0,
+      masterballs: 0,
+      lastDailyAt: null,
+      dailyStreak: 0,
+    });
+    botCtx.userDataSource.seedUser(user);
+
+    // Fire two /daily claims concurrently along with a ball throw
+    await Promise.all([
+      botCtx.dispatchCommand("/daily", { fromId: 103, username: "concurrent_trainer" }),
+      botCtx.dispatchCommand("/daily", { fromId: 103, username: "concurrent_trainer" }),
+      botCtx.userDataSource.decrementBall(user, "pokeball"),
+    ]);
+
+    const msgs = botCtx.client.getSentMessages();
+    const claimedCount = msgs.filter((m) => m.text?.includes("Daily Reward Claimed!")).length;
+    const blockedCount = msgs.filter((m) =>
+      m.text?.includes("already claimed your daily bonus"),
+    ).length;
+    expect(claimedCount).toBe(1);
+    expect(blockedCount).toBe(1);
+
+    // 10 initial + 5 daily - 1 thrown = 14 (no lost update, no double claim)
+    const refreshed = await botCtx.userDataSource.findUserByTelegramId(103);
+    expect(refreshed?.pokeballs).toBe(14);
+    expect(refreshed?.greatballs).toBe(4);
+    expect(refreshed?.dailyStreak).toBe(1);
+  });
 });

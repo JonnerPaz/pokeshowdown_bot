@@ -1,6 +1,18 @@
 import type { UserEntity } from "../entities/users.entity.js";
 import type { BallType } from "../items/ballTypes.js";
 
+export interface DailyClaimParams {
+  now: Date;
+  cooldownMs: number;
+  newStreak: number;
+  rewards: {
+    pokeballs: number;
+    greatballs: number;
+    ultraballs: number;
+    masterballs: number;
+  };
+}
+
 export abstract class UserDataSource {
   abstract findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null>;
   abstract findUserByUsername(username: string): Promise<UserEntity | null>;
@@ -25,6 +37,12 @@ export abstract class UserDataSource {
       masterballs?: number;
     },
   ): Promise<UserEntity>;
+  /**
+   * Atomically claims a daily reward when `lastDailyAt` is null or past the cooldown
+   * cutoff, incrementing ball counts instead of overwriting them.
+   * Returns `false` if a concurrent claim already consumed the cooldown window.
+   */
+  abstract claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean>;
   abstract getLeaderboard(limit?: number): Promise<UserEntity[]>;
   abstract deleteUserByTelegramId(telegramId: number | bigint): Promise<void>;
 }

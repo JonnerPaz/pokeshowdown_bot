@@ -1,5 +1,5 @@
 import { prisma } from "../../data/postgres/index.js";
-import { UserDataSource } from "../../domain/datasource/user.datasource.js";
+import { type DailyClaimParams, UserDataSource } from "../../domain/datasource/user.datasource.js";
 import { UserEntity } from "../../domain/entities/users.entity.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../domain/items/ballTypes.js";
@@ -242,6 +242,27 @@ export class UserDataSourceImpl implements UserDataSource {
       telegramId: updatedUser.telegramId !== null ? Number(updatedUser.telegramId) : null,
       pokemons,
     });
+  }
+
+  public async claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean> {
+    const cutoff = new Date(params.now.getTime() - params.cooldownMs);
+    const result = await prisma.user.updateMany({
+      where: {
+        telegramId: BigInt(telegramId),
+        OR: [{ lastDailyAt: null }, { lastDailyAt: { lte: cutoff } }],
+      },
+      data: {
+        pokeballs: { increment: params.rewards.pokeballs },
+        greatballs: { increment: params.rewards.greatballs },
+        ultraballs: { increment: params.rewards.ultraballs },
+        masterballs: { increment: params.rewards.masterballs },
+        lastDailyAt: params.now,
+        dailyStreak: params.newStreak,
+        updatedAt: params.now,
+      },
+    });
+
+    return result.count > 0;
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {

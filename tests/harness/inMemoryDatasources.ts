@@ -1,4 +1,7 @@
-import type { UserDataSource } from "../../src/domain/datasource/user.datasource.js";
+import type {
+  DailyClaimParams,
+  UserDataSource,
+} from "../../src/domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
@@ -112,6 +115,48 @@ export class InMemoryUserDataSource implements UserDataSource {
       ultraballs: existing.ultraballs + (delta.ultraballs ?? 0),
       masterballs: existing.masterballs + (delta.masterballs ?? 0),
     });
+  }
+
+  public async claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean> {
+    const targetBigInt = BigInt(telegramId);
+    let existing: UserEntity | undefined;
+    for (const user of this.users.values()) {
+      if (user.telegramId !== null && BigInt(user.telegramId) === targetBigInt) {
+        existing = user;
+        break;
+      }
+    }
+    if (!existing || existing.id === null) {
+      return false;
+    }
+    if (existing.lastDailyAt) {
+      const elapsed = params.now.getTime() - new Date(existing.lastDailyAt).getTime();
+      if (elapsed < params.cooldownMs) {
+        return false;
+      }
+    }
+
+    // Mutate synchronously before returning so concurrent callers observe the claim
+    // atomically, matching PostgreSQL's single conditional UPDATE statement.
+    const updated = new UserEntity({
+      id: existing.id,
+      telegramId: existing.telegramId,
+      username: existing.username,
+      createdAt: existing.createdAt,
+      updatedAt: params.now,
+      pokemons: existing.pokemons,
+      pokeballs: existing.pokeballs + params.rewards.pokeballs,
+      greatballs: existing.greatballs + params.rewards.greatballs,
+      ultraballs: existing.ultraballs + params.rewards.ultraballs,
+      masterballs: existing.masterballs + params.rewards.masterballs,
+      lastDailyAt: params.now,
+      dailyStreak: params.newStreak,
+      wins: existing.wins,
+      losses: existing.losses,
+      buddyPokemonId: existing.buddyPokemonId,
+    });
+    this.users.set(existing.id, updated);
+    return true;
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
