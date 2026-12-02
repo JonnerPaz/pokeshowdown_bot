@@ -9,7 +9,7 @@ export class UserDataSourceImpl implements UserDataSource {
   public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
     const user = await prisma.user.findUnique({
       where: { telegramId: BigInt(telegramId) },
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     if (!user) return null;
@@ -36,7 +36,7 @@ export class UserDataSourceImpl implements UserDataSource {
 
     const user = await prisma.user.findFirst({
       where: { username: { equals: normalized, mode: "insensitive" } },
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     if (!user) return null;
@@ -102,7 +102,7 @@ export class UserDataSourceImpl implements UserDataSource {
           create: pokemonData,
         },
       },
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     const createdPokemons = createdUser.pokemons.map((pokemon) => {
@@ -155,7 +155,7 @@ export class UserDataSourceImpl implements UserDataSource {
     const updatedUser = await prisma.user.update({
       where: { telegramId: BigInt(user.telegramId) },
       data: updateData,
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     const pokemons = updatedUser.pokemons.map((pokemon) => {
@@ -224,7 +224,7 @@ export class UserDataSourceImpl implements UserDataSource {
     const updatedUser = await prisma.user.update({
       where: { telegramId: BigInt(telegramId) },
       data,
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     const pokemons = updatedUser.pokemons.map((pokemon) => {
@@ -251,7 +251,7 @@ export class UserDataSourceImpl implements UserDataSource {
       },
       orderBy: [{ wins: "desc" }, { losses: "asc" }],
       take: limit,
-      include: { pokemons: true },
+      include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
     return users.map((user) => {

@@ -319,13 +319,14 @@ export async function generatePokemonConversation(
       } else {
         const userPokemons = user.pokemons ?? [];
         const party = userPokemons.filter((p) => p.isInParty !== false);
-        const goesToParty = party.length < MAX_PKMN_PARTY;
-        currentPokemon.isInParty = goesToParty;
-        await conv.external(() => deps.pokemonDataSource.createPokemon(currentPokemon, user));
+        currentPokemon.isInParty = party.length < MAX_PKMN_PARTY;
+        const created = await conv.external(() =>
+          deps.pokemonDataSource.createPokemon(currentPokemon, user),
+        );
 
-        if (goesToParty) {
+        if (created.isInParty) {
           await ctx.reply(
-            `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! Added to your battle party (${party.length + 1}/${MAX_PKMN_PARTY})! ✨`,
+            `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! Added to your battle party (${Math.min(MAX_PKMN_PARTY, party.length + 1)}/${MAX_PKMN_PARTY})! ✨`,
           );
         } else {
           await ctx.reply(

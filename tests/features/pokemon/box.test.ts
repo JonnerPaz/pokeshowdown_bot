@@ -389,4 +389,87 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
     expect(refreshed?.pokemons.length).toBe(2);
     expect(refreshed?.pokeballs).toBe(5); // Only awarded once (+3)
   });
+
+  it("rejects deposit, withdraw, and swap callbacks referencing another trainer's pokemon", async () => {
+    const aliceId = 914;
+    const bobId = 915;
+    const alice1 = createMockPokemon("pikachu", "electric", { id: 201, isInParty: true });
+    const alice2 = createMockPokemon("eevee", "normal", { id: 202, isInParty: true });
+    const bobParty = createMockPokemon("mewtwo", "psychic", { id: 203, isInParty: true });
+    const bobBox = createMockPokemon("snorlax", "normal", { id: 204, isInParty: false });
+
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 14,
+        telegramId: BigInt(aliceId),
+        username: "alice_box",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [alice1, alice2],
+      }),
+    );
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 15,
+        telegramId: BigInt(bobId),
+        username: "bob_box",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [bobParty, bobBox],
+      }),
+    );
+
+    // Alice tries to deposit Bob's Mewtwo, withdraw Bob's Snorlax, or swap with Bob's pokemon
+    await bot.dispatchCallback(`pkmn:deposit:203:${aliceId}`, { fromId: aliceId });
+    await bot.dispatchCallback(`pkmn:withdraw:204:${aliceId}`, { fromId: aliceId });
+    await bot.dispatchCallback(`pkmn:swap:do:204:201:${aliceId}`, { fromId: aliceId });
+
+    const refreshedBob = await bot.userDataSource.findUserByTelegramId(bobId);
+    expect(refreshedBob?.party.map((p) => p.id)).toEqual([203]);
+    expect(refreshedBob?.box.map((p) => p.id)).toEqual([204]);
+  });
+
+  it("enforces ownership, buddy cleanup, and party lower-bound promotion in tradePokemon", async () => {
+    const userA = new UserEntity({
+      id: 20,
+      telegramId: 920n,
+      username: "trader_a",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      pokemons: [createMockPokemon("pikachu", "electric", { id: 301, isInParty: true })],
+      buddyPokemonId: 301,
+    });
+    const userB = new UserEntity({
+      id: 21,
+      telegramId: 921n,
+      username: "trader_b",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      pokemons: [
+        createMockPokemon("bulbasaur", "grass", { id: 302, isInParty: true }),
+        createMockPokemon("snorlax", "normal", { id: 303, isInParty: false }),
+      ],
+    });
+    bot.userDataSource.seedUser(userA);
+    bot.userDataSource.seedUser(userB);
+
+    // User A trades their sole party Pikachu for User B's boxed Snorlax -> Snorlax promoted to party
+    await bot.pokemonDataSource.tradePokemon(userA, userA.pokemons[0]!, userB, userB.pokemons[1]!);
+
+    const refreshedA = await bot.userDataSource.findUserByTelegramId(920);
+    const refreshedB = await bot.userDataSource.findUserByTelegramId(921);
+    expect(refreshedA?.party.map((p) => p.id)).toEqual([303]);
+    expect(refreshedA?.buddyPokemonId).toBeNull();
+    expect(refreshedB?.pokemons.some((p) => p.id === 301)).toBe(true);
+
+    // Stale ownership check: attempting to trade Pikachu (id 301) from User A again must fail
+    await expect(
+      bot.pokemonDataSource.tradePokemon(
+        userA,
+        createMockPokemon("pikachu", "electric", { id: 301 }),
+        userB,
+        refreshedB!.pokemons[0]!,
+      ),
+    ).rejects.toThrow("no longer owned");
+  });
 });

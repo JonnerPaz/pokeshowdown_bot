@@ -251,7 +251,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
-    if (!user) return;
+    if (!user || user.id === null) return;
+
+    if (!user.party.some((p) => p.id === pokemonId)) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon not found in your battle party!",
+        show_alert: true,
+      });
+      return;
+    }
 
     if (user.party.length <= 1) {
       await ctx.answerCallbackQuery({
@@ -261,7 +269,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    await effectiveDeps.pokemonDataSource.setPokemonPartyStatus(pokemonId, false);
+    await effectiveDeps.pokemonDataSource.setPokemonPartyStatus(pokemonId, false, user.id);
     const refreshed = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!refreshed || refreshed.party.length === 0) return;
 
@@ -303,7 +311,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
-    if (!user) return;
+    if (!user || user.id === null) return;
+
+    if (!user.box.some((p) => p.id === pokemonId)) {
+      await ctx.answerCallbackQuery({
+        text: "Boxed Pokémon not found!",
+        show_alert: true,
+      });
+      return;
+    }
 
     if (user.party.length >= MAX_PKMN_PARTY) {
       await ctx.answerCallbackQuery({
@@ -313,7 +329,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    await effectiveDeps.pokemonDataSource.setPokemonPartyStatus(pokemonId, true);
+    await effectiveDeps.pokemonDataSource.setPokemonPartyStatus(pokemonId, true, user.id);
     const refreshed = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!refreshed) return;
 
@@ -402,7 +418,25 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    await effectiveDeps.pokemonDataSource.swapPokemonPartyStatus(boxPokemonId, partyPokemonId);
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user || user.id === null) return;
+
+    if (
+      !user.box.some((p) => p.id === boxPokemonId) ||
+      !user.party.some((p) => p.id === partyPokemonId)
+    ) {
+      await ctx.answerCallbackQuery({
+        text: "Selected Pokémon are no longer in the expected party/box slots!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await effectiveDeps.pokemonDataSource.swapPokemonPartyStatus(
+      boxPokemonId,
+      partyPokemonId,
+      user.id,
+    );
     const refreshed = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!refreshed || refreshed.party.length === 0) return;
 

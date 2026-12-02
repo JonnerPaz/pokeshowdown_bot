@@ -114,6 +114,16 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
     } = pokemon;
 
     const createdPokemon = await prisma.$transaction(async (tx) => {
+      let effectiveIsInParty = isInParty;
+      if (user?.id && effectiveIsInParty) {
+        const partyCount = await tx.pokemon.count({
+          where: { userId: user.id, isInParty: true },
+        });
+        if (partyCount >= MAX_PKMN_PARTY) {
+          effectiveIsInParty = false;
+        }
+      }
+
       const created = await tx.pokemon.create({
         data: {
           name,
@@ -123,7 +133,7 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
           timesCaught,
           isShiny,
           nickname: nickname ?? null,
-          isInParty,
+          isInParty: effectiveIsInParty,
           ...(user?.id && { userId: user.id }),
         },
       });
@@ -212,53 +222,140 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
   ): Promise<void> {
     if (!userA.id || !userB.id) throw new Error("User ID is missing for trade");
     if (!pokemonA.id || !pokemonB.id) throw new Error("Pokemon ID is missing for trade");
+    if (userA.id === userB.id || pokemonA.id === pokemonB.id) {
+      throw new Error("Cannot trade with yourself or trade the same pokemon");
+    }
+
+    const userAId = userA.id;
+    const userBId = userB.id;
+    const pokemonAId = pokemonA.id;
+    const pokemonBId = pokemonB.id;
 
     await prisma.$transaction(async (tx) => {
-      await tx.pokemon.update({
-        where: { id: pokemonA.id! },
-        data: { userId: userB.id! },
+      const liveA = await tx.pokemon.findFirst({
+        where: { id: pokemonAId, userId: userAId },
+        select: { id: true, name: true, isShiny: true, isInParty: true, timesCaught: true },
       });
-      await tx.pokemon.update({
-        where: { id: pokemonB.id! },
-        data: { userId: userA.id! },
+      const liveB = await tx.pokemon.findFirst({
+        where: { id: pokemonBId, userId: userBId },
+        select: { id: true, name: true, isShiny: true, isInParty: true, timesCaught: true },
       });
-
-      // Ownership already moved, so a pokemon received in the party keeps the
-      // receiver within the party limit by being stored in the box instead.
-      const receiverPartyA = await tx.pokemon.count({
-        where: { userId: userA.id!, isInParty: true },
-      });
-      if (pokemonB.isInParty && receiverPartyA > MAX_PKMN_PARTY) {
-        await tx.pokemon.update({ where: { id: pokemonB.id! }, data: { isInParty: false } });
+      if (!liveA || !liveB) {
+        throw new Error("One of the traded Pokémon is no longer owned by its trainer");
       }
 
-      const receiverPartyB = await tx.pokemon.count({
-        where: { userId: userB.id!, isInParty: true },
+      const movedA = await tx.pokemon.updateMany({
+        where: { id: pokemonAId, userId: userAId },
+        data: { userId: userBId },
       });
-      if (pokemonA.isInParty && receiverPartyB > MAX_PKMN_PARTY) {
-        await tx.pokemon.update({ where: { id: pokemonA.id! }, data: { isInParty: false } });
+      const movedB = await tx.pokemon.updateMany({
+        where: { id: pokemonBId, userId: userBId },
+        data: { userId: userAId },
+      });
+      if (movedA.count !== 1 || movedB.count !== 1) {
+        throw new Error("Trade ownership verification failed");
       }
 
-      if (userA.buddyPokemonId === pokemonA.id) {
-        await tx.user.update({
-          where: { id: userA.id! },
-          data: { buddyPokemonId: null },
+      await tx.user.updateMany({
+        where: { id: userAId, buddyPokemonId: pokemonAId },
+        data: { buddyPokemonId: null },
+      });
+      await tx.user.updateMany({
+        where: { id: userBId, buddyPokemonId: pokemonBId },
+        data: { buddyPokemonId: null },
+      });
+
+      const reconcileReceiver = async (
+        receiverId: number,
+        received: {
+          id: number;
+          name: string;
+          isShiny: boolean;
+          isInParty: boolean;
+          timesCaught: number;
+        },
+      ) => {
+        const duplicate = await tx.pokemon.findFirst({
+          where: {
+            userId: receiverId,
+            id: { not: received.id },
+            name: { equals: received.name, mode: "insensitive" },
+            isShiny: received.isShiny,
+          },
+          select: { id: true, timesCaught: true },
         });
-      }
-      if (userB.buddyPokemonId === pokemonB.id) {
-        await tx.user.update({
-          where: { id: userB.id! },
-          data: { buddyPokemonId: null },
+
+        let keptId: number | null = received.id;
+        if (duplicate) {
+          await tx.pokemon.update({
+            where: { id: duplicate.id },
+            data: { timesCaught: duplicate.timesCaught + received.timesCaught },
+          });
+          await tx.pokemon.delete({ where: { id: received.id } });
+          keptId = null;
+        }
+
+        const partyCount = await tx.pokemon.count({
+          where: { userId: receiverId, isInParty: true },
         });
-      }
+
+        if (keptId !== null && received.isInParty && partyCount > MAX_PKMN_PARTY) {
+          await tx.pokemon.update({ where: { id: keptId }, data: { isInParty: false } });
+        } else if (partyCount === 0) {
+          const promoteId =
+            keptId ??
+            (
+              await tx.pokemon.findFirst({
+                where: { userId: receiverId, isInParty: false },
+                orderBy: { id: "asc" },
+                select: { id: true },
+              })
+            )?.id;
+          if (promoteId) {
+            await tx.pokemon.update({ where: { id: promoteId }, data: { isInParty: true } });
+          }
+        }
+      };
+
+      await reconcileReceiver(userAId, liveB);
+      await reconcileReceiver(userBId, liveA);
     });
   }
 
-  async setPokemonPartyStatus(pokemonId: number, isInParty: boolean): Promise<PokemonEntity> {
-    const updated = await prisma.pokemon.update({
-      where: { id: pokemonId },
-      data: { isInParty },
+  async setPokemonPartyStatus(
+    pokemonId: number,
+    isInParty: boolean,
+    userId?: number,
+  ): Promise<PokemonEntity> {
+    const updated = await prisma.$transaction(async (tx) => {
+      const target = await tx.pokemon.findFirst({
+        where: { id: pokemonId, ...(userId !== undefined ? { userId } : {}) },
+      });
+      if (!target) {
+        throw new Error("Pokemon not found for trainer");
+      }
+      if (target.isInParty === isInParty) {
+        return target;
+      }
+
+      if (target.userId !== null) {
+        const partyCount = await tx.pokemon.count({
+          where: { userId: target.userId, isInParty: true },
+        });
+        if (!isInParty && partyCount <= 1) {
+          throw new Error("Cannot deposit the last party pokemon");
+        }
+        if (isInParty && partyCount >= MAX_PKMN_PARTY) {
+          throw new Error("Battle party is already full");
+        }
+      }
+
+      return tx.pokemon.update({
+        where: { id: pokemonId },
+        data: { isInParty },
+      });
     });
+
     const { nickname: updatedNickname, ...updatedData } = updated;
     const sprites = JSON.parse(JSON.stringify(updated.sprites));
     return PokemonEntity.fromObject({
@@ -268,16 +365,39 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
     });
   }
 
-  async swapPokemonPartyStatus(boxPokemonId: number, partyPokemonId: number): Promise<void> {
-    await prisma.$transaction([
-      prisma.pokemon.update({
+  async swapPokemonPartyStatus(
+    boxPokemonId: number,
+    partyPokemonId: number,
+    userId?: number,
+  ): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const boxPokemon = await tx.pokemon.findFirst({
+        where: { id: boxPokemonId, ...(userId !== undefined ? { userId } : {}) },
+        select: { id: true, userId: true, isInParty: true },
+      });
+      const partyPokemon = await tx.pokemon.findFirst({
+        where: { id: partyPokemonId, ...(userId !== undefined ? { userId } : {}) },
+        select: { id: true, userId: true, isInParty: true },
+      });
+
+      if (!boxPokemon || !partyPokemon) {
+        throw new Error("Pokemon not found for swap");
+      }
+      if (boxPokemon.userId !== partyPokemon.userId) {
+        throw new Error("Cannot swap pokemon across different trainers");
+      }
+      if (boxPokemon.isInParty || !partyPokemon.isInParty) {
+        throw new Error("Invalid party status for swap");
+      }
+
+      await tx.pokemon.update({
         where: { id: boxPokemonId },
         data: { isInParty: true },
-      }),
-      prisma.pokemon.update({
+      });
+      await tx.pokemon.update({
         where: { id: partyPokemonId },
         data: { isInParty: false },
-      }),
-    ]);
+      });
+    });
   }
 }

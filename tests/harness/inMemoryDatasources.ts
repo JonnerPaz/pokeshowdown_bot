@@ -164,14 +164,23 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
 
   public async createPokemon(pokemon: PokemonEntity, user?: UserEntity): Promise<PokemonEntity> {
     const id = pokemon.id ?? this.nextPokemonId++;
+    let effectiveIsInParty = pokemon.isInParty ?? true;
+    const storedUser =
+      user && user.id !== null && user.id !== undefined
+        ? this.userDataSource.users.get(user.id)
+        : undefined;
+    if (storedUser && effectiveIsInParty && storedUser.party.length >= MAX_PKMN_PARTY) {
+      effectiveIsInParty = false;
+    }
+
     const created = PokemonEntity.fromObject({
       ...pokemon,
       id,
+      isInParty: effectiveIsInParty,
     });
 
     if (user && user.id !== null && user.id !== undefined) {
       this.pokemons.set(id, { pokemon: created, userId: user.id });
-      const storedUser = this.userDataSource.users.get(user.id);
       if (storedUser) {
         storedUser.pokemons.push(created);
       } else {
@@ -259,28 +268,26 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     userB: UserEntity,
     pokemonB: PokemonEntity,
   ): Promise<void> {
-    const entityA = PokemonEntity.fromObject(pokemonA);
-    const entityB = PokemonEntity.fromObject(pokemonB);
+    if (userA.id === userB.id || pokemonA.id === pokemonB.id) {
+      throw new Error("Cannot trade with yourself or trade the same pokemon");
+    }
 
     const targetA =
       (userA.id !== null ? this.userDataSource.users.get(userA.id) : undefined) ?? userA;
     const targetB =
       (userB.id !== null ? this.userDataSource.users.get(userB.id) : undefined) ?? userB;
 
+    const liveA = targetA.pokemons.find((p) => p.id === pokemonA.id);
+    const liveB = targetB.pokemons.find((p) => p.id === pokemonB.id);
+    if (!liveA || !liveB) {
+      throw new Error("One of the traded Pokémon is no longer owned by its trainer");
+    }
+
+    const entityA = PokemonEntity.fromObject(liveA);
+    const entityB = PokemonEntity.fromObject(liveB);
+
     targetA.pokemons = targetA.pokemons.filter((p) => p.id !== entityA.id);
     targetB.pokemons = targetB.pokemons.filter((p) => p.id !== entityB.id);
-
-    targetA.pokemons.push(entityB);
-    targetB.pokemons.push(entityA);
-
-    // Mirror the production datasource: a pokemon received in the party is moved
-    // to the box when the receiver's battle party is already full.
-    if (entityB.isInParty && targetA.pokemons.filter((p) => p.isInParty).length > MAX_PKMN_PARTY) {
-      entityB.isInParty = false;
-    }
-    if (entityA.isInParty && targetB.pokemons.filter((p) => p.isInParty).length > MAX_PKMN_PARTY) {
-      entityA.isInParty = false;
-    }
 
     if (targetA.buddyPokemonId === entityA.id) {
       targetA.buddyPokemonId = null;
@@ -289,41 +296,101 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
       targetB.buddyPokemonId = null;
     }
 
-    if (entityA.id !== null && targetB.id !== null) {
-      this.pokemons.set(entityA.id, { pokemon: entityA, userId: targetB.id });
-    }
-    if (entityB.id !== null && targetA.id !== null) {
-      this.pokemons.set(entityB.id, { pokemon: entityB, userId: targetA.id });
-    }
+    const reconcile = (receiver: UserEntity, received: PokemonEntity) => {
+      const duplicate = receiver.pokemons.find(
+        (p) =>
+          p.name.toLowerCase() === received.name.toLowerCase() && p.isShiny === received.isShiny,
+      );
+      if (duplicate) {
+        duplicate.timesCaught += received.timesCaught;
+        if (received.id !== null) this.pokemons.delete(received.id);
+      } else {
+        receiver.pokemons.push(received);
+        if (received.id !== null && receiver.id !== null) {
+          this.pokemons.set(received.id, { pokemon: received, userId: receiver.id });
+        }
+        if (received.isInParty && receiver.party.length > MAX_PKMN_PARTY) {
+          received.isInParty = false;
+        }
+      }
+
+      if (receiver.party.length === 0 && receiver.box.length > 0) {
+        receiver.box[0]!.isInParty = true;
+      }
+    };
+
+    reconcile(targetA, entityB);
+    reconcile(targetB, entityA);
   }
 
   public async setPokemonPartyStatus(
     pokemonId: number,
     isInParty: boolean,
+    userId?: number,
   ): Promise<PokemonEntity> {
-    const entry = this.pokemons.get(pokemonId);
-    let target = entry?.pokemon;
+    let owner: UserEntity | undefined;
+    let target: PokemonEntity | undefined;
 
-    if (!target) {
-      for (const user of this.userDataSource.users.values()) {
-        const found = user.pokemons.find((p) => p.id === pokemonId);
-        if (found) {
-          target = found;
-          break;
-        }
+    for (const user of this.userDataSource.users.values()) {
+      if (userId !== undefined && user.id !== userId) continue;
+      const found = user.pokemons.find((p) => p.id === pokemonId);
+      if (found) {
+        owner = user;
+        target = found;
+        break;
       }
     }
 
     if (!target) {
-      throw new Error("Pokemon not found");
+      throw new Error("Pokemon not found for trainer");
+    }
+
+    if (target.isInParty === isInParty) {
+      return target;
+    }
+
+    if (owner) {
+      if (!isInParty && owner.party.length <= 1) {
+        throw new Error("Cannot deposit the last party pokemon");
+      }
+      if (isInParty && owner.party.length >= MAX_PKMN_PARTY) {
+        throw new Error("Battle party is already full");
+      }
     }
 
     return this.updatePokemon(target, { isInParty });
   }
 
-  public async swapPokemonPartyStatus(boxPokemonId: number, partyPokemonId: number): Promise<void> {
-    await this.setPokemonPartyStatus(boxPokemonId, true);
-    await this.setPokemonPartyStatus(partyPokemonId, false);
+  public async swapPokemonPartyStatus(
+    boxPokemonId: number,
+    partyPokemonId: number,
+    userId?: number,
+  ): Promise<void> {
+    let owner: UserEntity | undefined;
+    let boxMon: PokemonEntity | undefined;
+    let partyMon: PokemonEntity | undefined;
+
+    for (const user of this.userDataSource.users.values()) {
+      if (userId !== undefined && user.id !== userId) continue;
+      const b = user.pokemons.find((p) => p.id === boxPokemonId);
+      const p = user.pokemons.find((pk) => pk.id === partyPokemonId);
+      if (b && p) {
+        owner = user;
+        boxMon = b;
+        partyMon = p;
+        break;
+      }
+    }
+
+    if (!owner || !boxMon || !partyMon) {
+      throw new Error("Pokemon not found for swap");
+    }
+    if (boxMon.isInParty || !partyMon.isInParty) {
+      throw new Error("Invalid party status for swap");
+    }
+
+    await this.updatePokemon(boxMon, { isInParty: true });
+    await this.updatePokemon(partyMon, { isInParty: false });
   }
 
   public clear(): void {
