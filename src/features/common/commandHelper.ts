@@ -42,7 +42,7 @@ export function registerFeatureConversationCommand<T extends AppContext>(
  * trainers' ongoing trades or battles: only the conversation being restarted is
  * exited.
  */
-async function exitActiveConversations<T extends AppContext>(
+export async function exitActiveConversations<T extends AppContext>(
   ctx: T,
   conversationName: string,
 ): Promise<void> {

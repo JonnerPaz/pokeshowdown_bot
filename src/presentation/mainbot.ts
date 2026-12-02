@@ -33,6 +33,7 @@ export interface MainBotOptions {
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
+  generateAllowedUsername?: string | null | undefined;
 }
 
 export class MainBot {
@@ -64,6 +65,7 @@ export class MainBot {
       arena: options.arena,
       webAppUrl: options.webAppUrl,
       turnTimeoutMs: options.turnTimeoutMs,
+      generateAllowedUsername: options.generateAllowedUsername,
       onBattleFinished: async (room) => {
         if (room.chatId === null) return;
         const text = formatArenaBattleResult(room);
@@ -74,7 +76,7 @@ export class MainBot {
     this.deps = deps;
 
     // Setup features
-    this.bot.use(createSystemFeature());
+    this.bot.use(createSystemFeature({ generateAllowedUsername: deps.generateAllowedUsername }));
     this.bot.use(createAuthFeature({ userDataSource: deps.userDataSource, pokeApi: deps.pokeApi }));
     this.bot.use(
       createBattleFeature({
@@ -90,6 +92,7 @@ export class MainBot {
         pokeApi: deps.pokeApi,
         rateLimiter: deps.rateLimiter,
         groupEncounterService: deps.groupEncounterService,
+        generateAllowedUsername: deps.generateAllowedUsername,
       }),
     );
     this.bot.use(
@@ -146,11 +149,36 @@ export class MainBot {
         .catch(() => {});
     }
 
-    for (const registration of getCommandRegistrations()) {
-      await this.bot.api.setMyCommands(registration.commands, {
+    let developerChatId: number | null = null;
+    if (this.deps.generateAllowedUsername) {
+      const devUser = await this.deps.userDataSource
+        .findUserByUsername(this.deps.generateAllowedUsername)
+        .catch(() => null);
+      if (devUser?.telegramId !== null && devUser?.telegramId !== undefined) {
+        const numericId = Number(devUser.telegramId);
+        if (Number.isInteger(numericId) && numericId > 0) {
+          developerChatId = numericId;
+        }
+      }
+    }
+
+    for (const registration of getCommandRegistrations({ developerChatId })) {
+      const call = this.bot.api.setMyCommands(registration.commands, {
         scope: registration.scope,
         ...(registration.language_code ? { language_code: registration.language_code } : {}),
       });
+      if (registration.scope.type === "chat") {
+        // The developer may not have opened a private chat with the bot yet;
+        // never fail bot startup over a chat-scoped menu registration.
+        await call.catch((error) => {
+          console.warn("failed to register developer private command menu", {
+            chatId: registration.scope.type === "chat" ? registration.scope.chat_id : undefined,
+            error,
+          });
+        });
+      } else {
+        await call;
+      }
     }
   }
 }

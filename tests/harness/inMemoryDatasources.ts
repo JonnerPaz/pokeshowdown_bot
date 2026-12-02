@@ -4,6 +4,7 @@ import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../src/domain/items/ballTypes.js";
 import { MAX_PKMN_PARTY } from "../../src/domain/data/constants.js";
+import { normalizeTelegramUsername } from "../../src/features/common/stringHelper.js";
 
 export class InMemoryUserDataSource implements UserDataSource {
   public users = new Map<number, UserEntity>();
@@ -13,6 +14,17 @@ export class InMemoryUserDataSource implements UserDataSource {
     const targetBigInt = BigInt(telegramId);
     for (const user of this.users.values()) {
       if (user.telegramId !== null && BigInt(user.telegramId) === targetBigInt) {
+        return user;
+      }
+    }
+    return null;
+  }
+
+  public async findUserByUsername(username: string): Promise<UserEntity | null> {
+    const target = normalizeTelegramUsername(username);
+    if (!target) return null;
+    for (const user of this.users.values()) {
+      if (normalizeTelegramUsername(user.username) === target) {
         return user;
       }
     }

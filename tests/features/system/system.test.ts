@@ -31,6 +31,26 @@ describe("System Commands Integration (/start, /help)", () => {
     expect(helpText).toContain("/battle");
     expect(helpText).toContain("/pokemons");
     expect(helpText).toContain("/evolve");
+    expect(helpText).not.toContain("/generate_pokemon");
+    expect(helpText).not.toContain("/generar_pokemon");
+  });
+
+  it("shows /generate_pokemon in /help only for the configured developer username", async () => {
+    const { dispatchCommand, client } = await createTestBot({
+      generateAllowedUsername: "@DevOwner",
+    });
+
+    await dispatchCommand("/help", { fromId: 202, username: "regular_user" });
+    const regularHelp = client.getSentMessages()[0]?.text ?? "";
+    expect(regularHelp).not.toContain("/generate_pokemon");
+    expect(regularHelp).not.toContain("/generar_pokemon");
+
+    client.clear();
+
+    await dispatchCommand("/help", { fromId: 203, username: "devowner" });
+    const devHelp = client.getSentMessages()[0]?.text ?? "";
+    expect(devHelp).toContain("/generate_pokemon");
+    expect(devHelp).toContain("/generar_pokemon");
   });
 
   it("handles commands in both private chats and group chats", async () => {

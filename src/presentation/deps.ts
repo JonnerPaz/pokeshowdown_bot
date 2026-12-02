@@ -6,6 +6,7 @@ import { BattleService } from "../features/battle/battle.service.js";
 import { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
 import { PokemonDataSourceImpl } from "../infrastructure/datasource/pokemon.datasource.impl.js";
 import { UserDataSourceImpl } from "../infrastructure/datasource/user.datasource.impl.js";
+import { normalizeTelegramUsername } from "../features/common/stringHelper.js";
 import { PokeApiService } from "./services/pokeapi.service.js";
 import { RateLimiterService } from "./services/rateLimiter.service.js";
 
@@ -23,6 +24,7 @@ export interface AppDeps {
   groupEncounterService: GroupEncounterService;
   arena: ArenaService | null;
   webAppUrl: string | undefined;
+  generateAllowedUsername: string | null;
 }
 
 export interface AppDepsOverrides {
@@ -35,6 +37,7 @@ export interface AppDepsOverrides {
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
+  generateAllowedUsername?: string | null | undefined;
   onBattleFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
 }
 
@@ -47,6 +50,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     overrides.battleService ?? new BattleService(pokeApi, userDataSource, pokemonDataSource);
   const groupEncounterService = overrides.groupEncounterService ?? new GroupEncounterService();
   const webAppUrl = overrides.webAppUrl;
+  const generateAllowedUsername = normalizeTelegramUsername(overrides.generateAllowedUsername);
   const arena =
     overrides.arena !== undefined
       ? overrides.arena
@@ -69,5 +73,6 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     groupEncounterService,
     arena,
     webAppUrl,
+    generateAllowedUsername,
   };
 }

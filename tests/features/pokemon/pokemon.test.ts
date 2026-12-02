@@ -298,8 +298,95 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     expect(client.getSentMessages().some((m) => m.text?.includes("group chat"))).toBe(true);
   });
 
+  it("rejects /generate_pokemon and /generar_pokemon fail-closed when GENERATE_ALLOWED_USERNAME is unset", async () => {
+    const { dispatchCommand, client, userDataSource } = await createTestBot();
+    const userId = 800;
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 19,
+        telegramId: BigInt(userId),
+        username: "anyone",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+      }),
+    );
+
+    await dispatchCommand("/generate_pokemon", { fromId: userId, username: "anyone" });
+    expect(
+      client
+        .getSentMessages()
+        .some(
+          (m) => m.text === "This command is only available for developers. Please avoid using it",
+        ),
+    ).toBe(true);
+
+    client.clear();
+
+    await dispatchCommand("/generar_pokemon", { fromId: userId, username: "anyone" });
+    expect(
+      client
+        .getSentMessages()
+        .some(
+          (m) => m.text === "This command is only available for developers. Please avoid using it",
+        ),
+    ).toBe(true);
+  });
+
+  it("allows only the configured developer username (case-insensitive, optional @) to use /generate_pokemon", async () => {
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "@Dev_Trainer",
+    });
+
+    const devId = 898;
+    const otherId = 899;
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 98,
+        telegramId: BigInt(devId),
+        username: "dev_trainer",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+      }),
+    );
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 99,
+        telegramId: BigInt(otherId),
+        username: "other_trainer",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+      }),
+    );
+
+    await dispatchCommand("/generate_pokemon", { fromId: otherId, username: "other_trainer" });
+    expect(
+      client
+        .getSentMessages()
+        .some(
+          (m) => m.text === "This command is only available for developers. Please avoid using it",
+        ),
+    ).toBe(true);
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
+
+    client.clear();
+
+    const spawnPromise = dispatchCommand("/generar_pokemon", {
+      fromId: devId,
+      username: "dev_trainer",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(client.getCalls("sendPhoto")).toHaveLength(1);
+    await dispatchCallback("catch:run", { fromId: devId, username: "dev_trainer" });
+    await spawnPromise;
+  });
+
   it("completes wild encounter and catch flow successfully", async () => {
-    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_804",
+    });
 
     const userId = 804;
     const starter = createMockPokemon("squirtle", "water");
@@ -334,7 +421,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("enforces rate limits when generating pokemon too rapidly", async () => {
-    const { dispatchCommand, client, userDataSource } = await createTestBot();
+    const { dispatchCommand, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_805",
+    });
 
     const userId = 805;
     userDataSource.seedUser(
@@ -362,7 +451,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("deducts the correct ball type when catching with a Great Ball", async () => {
-    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_806",
+    });
 
     const userId = 806;
     userDataSource.seedUser(
@@ -398,7 +489,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("handles 0-ball selection gracefully and allows subsequent valid throw", async () => {
-    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_807",
+    });
 
     const userId = 807;
     userDataSource.seedUser(
@@ -437,7 +530,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("routes caught pokemon to PC storage box when party is full", async () => {
-    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_810",
+    });
 
     const userId = 810;
     const party = Array.from({ length: 6 }, (_, i) =>
@@ -472,7 +567,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
 
   it("keeps the encounter alive when a throw is rate-limited instead of stranding messages", async () => {
     const { dispatchCommand, dispatchCallback, client, userDataSource, pokeApi } =
-      await createTestBot();
+      await createTestBot({ generateAllowedUsername: "user_811" });
 
     const userId = 811;
     userDataSource.seedUser(
@@ -606,7 +701,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("allows trainer to run away from wild encounter", async () => {
-    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "user_808",
+    });
 
     const userId = 808;
     userDataSource.seedUser(
@@ -660,6 +757,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     try {
       const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
         pokeApiService: { getPokemonCaptureRate: async () => 100 },
+        generateAllowedUsername: "user_811",
       });
 
       const userId = 811;

@@ -14,7 +14,7 @@ import {
   MAX_PKMN_PARTY,
   SHINY_CAP,
 } from "../../domain/data/constants.js";
-import { escapeMarkdown } from "../common/stringHelper.js";
+import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
   buildPokemonSummaryCaption,
@@ -36,12 +36,16 @@ import {
   rollFlee,
 } from "../../domain/items/ballTypes.js";
 
+export const GENERATE_RESTRICTED_MESSAGE =
+  "This command is only available for developers. Please avoid using it";
+
 export interface PokemonConversationDeps {
   userDataSource: UserDataSource;
   pokemonDataSource: PokemonDataSource;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
   groupEncounterService?: GroupEncounterService;
+  generateAllowedUsername?: string | null | undefined;
 }
 
 export { getPokemonFrontSprite };
@@ -173,6 +177,11 @@ export async function generatePokemonConversation(
   ctx: AppContext,
   deps: PokemonConversationDeps,
 ) {
+  if (!isAllowedDeveloperUsername(ctx.from?.username, deps.generateAllowedUsername)) {
+    await ctx.reply(GENERATE_RESTRICTED_MESSAGE);
+    return;
+  }
+
   const userId = ctx.from!.id;
   const canSpawn = await conv.external(() => {
     if (!deps.rateLimiter.isAllowed(userId, "spawn")) return false;

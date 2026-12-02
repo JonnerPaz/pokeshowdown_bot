@@ -6,6 +6,7 @@ import type { PokemonConversationDeps } from "./pokemon.conversations.js";
 import type { BallType } from "../../domain/items/ballTypes.js";
 import { GroupEncounterService } from "./groupEncounter.service.js";
 import {
+  GENERATE_RESTRICTED_MESSAGE,
   pokemonSummaryConversation,
   generatePokemonConversation,
   evolvePokemonConversation,
@@ -31,9 +32,12 @@ import {
 } from "./pokemon.keyboards.js";
 import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
 import {
+  exitActiveConversations,
   registerFeatureCommand,
   registerFeatureConversationCommand,
 } from "../common/commandHelper.js";
+import { displayCommandError } from "../common/errorHandler.js";
+import { isAllowedDeveloperUsername } from "../common/stringHelper.js";
 
 export function createPokemonFeature(deps: PokemonConversationDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
@@ -765,7 +769,18 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Mount conversation commands
   registerFeatureConversationCommand(commandGroup, "POKEMON_SUMMARY", "pokemonSummary");
-  registerFeatureConversationCommand(commandGroup, "POKEMON_GENERATE", "generatePokemon");
+  registerFeatureCommand(commandGroup, "POKEMON_GENERATE", async (ctx) => {
+    if (!isAllowedDeveloperUsername(ctx.from?.username, effectiveDeps.generateAllowedUsername)) {
+      await ctx.reply(GENERATE_RESTRICTED_MESSAGE);
+      return;
+    }
+    try {
+      await exitActiveConversations(ctx, "generatePokemon");
+      await ctx.conversation.enter("generatePokemon");
+    } catch (error) {
+      await displayCommandError(error as Error, ctx);
+    }
+  });
   registerFeatureConversationCommand(commandGroup, "EVOLVE", "evolvePokemon");
   registerFeatureConversationCommand(commandGroup, "SHINY", "shinyPokemon");
   registerFeatureConversationCommand(commandGroup, "TRADE", "trade");

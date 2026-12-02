@@ -3,11 +3,39 @@ import { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import { UserEntity } from "../../domain/entities/users.entity.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../domain/items/ballTypes.js";
+import { normalizeTelegramUsername } from "../../features/common/stringHelper.js";
 
 export class UserDataSourceImpl implements UserDataSource {
   public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
     const user = await prisma.user.findUnique({
       where: { telegramId: BigInt(telegramId) },
+      include: { pokemons: true },
+    });
+
+    if (!user) return null;
+
+    const pokemons = user.pokemons.map((pokemon) => {
+      const { nickname, ...pokemonData } = pokemon;
+      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
+      return PokemonEntity.fromObject({
+        ...pokemonData,
+        sprites,
+        ...(nickname && { nickname }),
+      });
+    });
+    return new UserEntity({
+      ...user,
+      telegramId: user.telegramId !== null ? Number(user.telegramId) : null,
+      pokemons,
+    });
+  }
+
+  public async findUserByUsername(username: string): Promise<UserEntity | null> {
+    const normalized = normalizeTelegramUsername(username);
+    if (!normalized) return null;
+
+    const user = await prisma.user.findFirst({
+      where: { username: { equals: normalized, mode: "insensitive" } },
       include: { pokemons: true },
     });
 

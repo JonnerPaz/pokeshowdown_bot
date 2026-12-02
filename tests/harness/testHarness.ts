@@ -69,6 +69,7 @@ export async function createTestBot(options?: {
   groupEncounterService?: GroupEncounterService;
   arena?: ArenaService | null;
   webAppUrl?: string;
+  generateAllowedUsername?: string | null;
 }): Promise<TestBotContext> {
   const client = new MockTelegramClient();
   const userDataSource = new InMemoryUserDataSource();
@@ -167,6 +168,7 @@ export async function createTestBot(options?: {
     groupEncounterService: options?.groupEncounterService,
     arena: options?.arena,
     webAppUrl: options?.webAppUrl,
+    generateAllowedUsername: options?.generateAllowedUsername,
   });
 
   await mainBot.registerControllers();

@@ -419,7 +419,7 @@ describe("Group Spawns & Encounters Integration", () => {
   });
 
   it("spawns a group encounter when /generate_pokemon is used in a group", async () => {
-    const botCtx = await createTestBot();
+    const botCtx = await createTestBot({ generateAllowedUsername: "group_host" });
     const userId = 5001;
 
     botCtx.userDataSource.seedUser(
@@ -436,6 +436,7 @@ describe("Group Spawns & Encounters Integration", () => {
     const groupChatId = -100999;
     await botCtx.dispatchCommand("/generate_pokemon", {
       fromId: userId,
+      username: "group_host",
       chatId: groupChatId,
       isGroup: true,
     });

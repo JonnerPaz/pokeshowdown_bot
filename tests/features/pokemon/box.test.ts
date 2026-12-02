@@ -63,6 +63,7 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
 
   it("automatically routes 7th caught Pokemon to PC Storage Box when party has 6", async () => {
     const userId = 903;
+    bot = await createTestBot({ generateAllowedUsername: "full_trainer" });
     const party = [
       createMockPokemon("bulbasaur", "grass", { id: 10, isInParty: true }),
       createMockPokemon("charmander", "fire", { id: 11, isInParty: true }),
@@ -85,11 +86,14 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
     );
 
     // Trigger wild spawn (defaultPokeApi spawns pikachu)
-    const spawnPromise = bot.dispatchCommand("/generate_pokemon", { fromId: userId });
+    const spawnPromise = bot.dispatchCommand("/generate_pokemon", {
+      fromId: userId,
+      username: "full_trainer",
+    });
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     // Throw ball
-    await bot.dispatchCallback("catch", { fromId: userId });
+    await bot.dispatchCallback("catch", { fromId: userId, username: "full_trainer" });
     await spawnPromise;
 
     const refreshed = await bot.userDataSource.findUserByTelegramId(userId);

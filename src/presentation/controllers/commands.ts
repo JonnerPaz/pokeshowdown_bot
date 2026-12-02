@@ -219,39 +219,70 @@ export function getDescription(command: CommandKeys, language: Languages = "en")
   return commands[command][language].description;
 }
 
-export function getAllCommands(language: Languages = "en") {
-  return Object.values(commands).map((command) => {
-    return {
-      command: command[language].command,
-      description: command[language].description,
-    };
-  });
+const RESTRICTED_COMMANDS = new Set<CommandKeys>(["POKEMON_GENERATE"]);
+
+export function getAllCommands(
+  language: Languages = "en",
+  options: { includeRestricted?: boolean } = {},
+) {
+  const includeRestricted = options.includeRestricted ?? false;
+  return (Object.entries(commands) as Array<[CommandKeys, (typeof commands)[CommandKeys]]>)
+    .filter(([key]) => includeRestricted || !RESTRICTED_COMMANDS.has(key))
+    .map(([, command]) => {
+      return {
+        command: command[language].command,
+        description: command[language].description,
+      };
+    });
 }
 
 export interface CommandRegistration {
-  scope: { type: "default" | "all_group_chats" };
+  scope: { type: "default" | "all_group_chats" } | { type: "chat"; chat_id: number };
   language_code?: LanguageCode;
   commands: Array<{ command: string; description: string }>;
 }
 
 /**
- * Builds the full list of `setMyCommands` payloads: every supported scope
- * (default + group chats) for every supported language.
+ * Builds the full list of `setMyCommands` payloads: public scopes
+ * (default + group chats) exclude restricted developer commands, while an
+ * optional private developer chat scope receives the complete list.
  */
-export function getCommandRegistrations(): CommandRegistration[] {
-  const scopes: CommandRegistration["scope"][] = [{ type: "default" }, { type: "all_group_chats" }];
+export function getCommandRegistrations(
+  options: { developerChatId?: number | null } = {},
+): CommandRegistration[] {
+  const publicScopes: Array<{ type: "default" | "all_group_chats" }> = [
+    { type: "default" },
+    { type: "all_group_chats" },
+  ];
   const languages: Array<{ key: Languages; language_code?: LanguageCode }> = [
     { key: LanguageCodes.English },
     { key: LanguageCodes.Spanish, language_code: LanguageCodes.Spanish },
   ];
 
-  return scopes.flatMap((scope) =>
+  const registrations: CommandRegistration[] = publicScopes.flatMap((scope) =>
     languages.map((language) => ({
       scope,
       ...(language.language_code ? { language_code: language.language_code } : {}),
-      commands: getAllCommands(language.key),
+      commands: getAllCommands(language.key, { includeRestricted: false }),
     })),
   );
+
+  const developerChatId = options.developerChatId;
+  if (
+    typeof developerChatId === "number" &&
+    Number.isInteger(developerChatId) &&
+    developerChatId > 0
+  ) {
+    for (const language of languages) {
+      registrations.push({
+        scope: { type: "chat", chat_id: developerChatId },
+        ...(language.language_code ? { language_code: language.language_code } : {}),
+        commands: getAllCommands(language.key, { includeRestricted: true }),
+      });
+    }
+  }
+
+  return registrations;
 }
 
 export default commands;

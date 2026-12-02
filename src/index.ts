@@ -2,6 +2,7 @@ import "dotenv/config";
 import type { Bot } from "grammy";
 import { prisma } from "./data/postgres/index.js";
 import { ARENA_DEFAULT_TURN_TIMEOUT_MS } from "./features/arena/arena.service.js";
+import { normalizeTelegramUsername } from "./features/common/stringHelper.js";
 import type { AppContext } from "./presentation/data/types.js";
 import { MainBot } from "./presentation/mainbot.js";
 import { Server } from "./presentation/server.js";
@@ -75,8 +76,9 @@ async function startup() {
     process.env.ARENA_TURN_TIMEOUT_SEC,
     ARENA_DEFAULT_TURN_TIMEOUT_MS,
   );
+  const generateAllowedUsername = normalizeTelegramUsername(process.env.GENERATE_ALLOWED_USERNAME);
 
-  const botInstance = new MainBot(apiKey, { webAppUrl, turnTimeoutMs });
+  const botInstance = new MainBot(apiKey, { webAppUrl, turnTimeoutMs, generateAllowedUsername });
   await botInstance.registerControllers();
 
   const arena = botInstance.deps.arena;
