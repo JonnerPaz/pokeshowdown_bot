@@ -1400,3 +1400,28 @@ ul {
     transform: translateY(-18px) scale(0.95);
   }
 }
+
+/* Part 2: Home mode buttons & Quick Match queue box */
+.home-mode-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.btn-secondary {
+  background: rgba(36, 129, 204, 0.14);
+  color: var(--button);
+  border: 1px solid rgba(36, 129, 204, 0.3);
+}
+
+.queue-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  text-align: center;
+}

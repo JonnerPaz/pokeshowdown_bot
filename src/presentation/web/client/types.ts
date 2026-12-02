@@ -32,5 +32,6 @@ export interface AppState {
   streamStatus: StreamState;
   confirmLeave: boolean;
   copiedCode: boolean;
+  quickMatchQueuedFormat: BattleFormat | null;
   roundAnimation: RoundAnimationState | null;
 }

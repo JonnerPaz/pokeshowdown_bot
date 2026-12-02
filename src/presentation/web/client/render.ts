@@ -152,7 +152,19 @@ function renderHome(state: AppState, t: Translator): string {
         <button type="button" class="btn format-btn ${state.selectedFormat === "3v3" ? "active" : ""}" data-command="format" data-format="3v3" ${state.busy ? "disabled" : ""}>${escapeHtml(t("format3v3"))}</button>
         <button type="button" class="btn format-btn ${state.selectedFormat === "6v6" ? "active" : ""}" data-command="format" data-format="6v6" ${state.busy ? "disabled" : ""}>${escapeHtml(t("format6v6"))}</button>
       </div>
-      <button type="button" class="btn btn-primary btn-block" data-command="create" ${canCreate ? "" : "disabled"}>${escapeHtml(t("createRoom"))}</button>
+      ${
+        state.quickMatchQueuedFormat
+          ? `<div class="queue-box">
+              <div class="spinner" aria-hidden="true"></div>
+              <p>${escapeHtml(t("quickMatchSearching", { format: state.quickMatchQueuedFormat }))}</p>
+              <button type="button" class="btn btn-ghost btn-block" data-command="cancel-quick-match" ${state.busy ? "disabled" : ""}>${escapeHtml(t("cancelSearch"))}</button>
+            </div>`
+          : `<div class="home-mode-actions">
+              <button type="button" class="btn btn-primary btn-block" data-command="create" ${canCreate ? "" : "disabled"}>${escapeHtml(t("createRoom"))}</button>
+              <button type="button" class="btn btn-secondary btn-block" data-command="quick-match" ${canCreate ? "" : "disabled"}>${escapeHtml(t("quickMatch"))}</button>
+              <button type="button" class="btn btn-ghost btn-block" data-command="create-cpu" ${canCreate ? "" : "disabled"}>${escapeHtml(t("practiceCpu"))}</button>
+            </div>`
+      }
     </section>
 
     <section class="card">
@@ -188,30 +200,44 @@ function renderRoom(state: AppState, t: Translator): string {
         : renderFinished(state, room, t);
 
   const phaseLabel = room.status === "open" ? t("lobby") : t("battle");
+  const spectatorSuffix =
+    room.spectatorCount > 0 ? ` · ${t("spectatorsWatching", { count: room.spectatorCount })}` : "";
   return shell(state, t, content, {
     title: `#${room.code}`,
-    subtitle: `${phaseLabel} · ${room.format}`,
+    subtitle: `${phaseLabel} · ${room.format}${spectatorSuffix}`,
     connection: true,
   });
 }
 
 function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string {
   const myId = myTelegramId(state);
-  const me = room.participants.find((participant) => participant.telegramId === myId) ?? null;
-  const rival = room.participants.find((participant) => participant.telegramId !== myId) ?? null;
+  const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
+  const me = isSpectator
+    ? (room.participants[0] ?? null)
+    : (room.participants.find((participant) => participant.telegramId === myId) ?? null);
+  const rival = isSpectator
+    ? (room.participants[1] ?? null)
+    : (room.participants.find((participant) => participant.telegramId !== myId) ?? null);
   const hint = room.participants.length < 2 ? t("waitingRival") : t("waitingPicks");
 
-  return `<section class="card code-card">
-      <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}</span>
-      <div class="room-code">${escapeHtml(room.code)}</div>
-      <div class="code-actions">
-        <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
-        <button type="button" class="btn btn-small btn-primary" data-command="share">${escapeHtml(t("shareInvite"))}</button>
-      </div>
-    </section>
+  const headerCard =
+    room.mode === "cpu"
+      ? `<section class="card code-card">
+          <span class="eyebrow">${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</span>
+        </section>`
+      : `<section class="card code-card">
+          <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</span>
+          <div class="room-code">${escapeHtml(room.code)}</div>
+          <div class="code-actions">
+            <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
+            <button type="button" class="btn btn-small btn-primary" data-command="share">${escapeHtml(t("shareInvite"))}</button>
+          </div>
+        </section>`;
+
+  return `${headerCard}
 
     <section class="duel-slots">
-      ${me ? renderParticipantSlot(me, true, t) : ""}
+      ${me ? renderParticipantSlot(me, !isSpectator, t) : ""}
       <div class="vs" aria-hidden="true">VS</div>
       ${
         rival
@@ -220,14 +246,18 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
       }
     </section>
 
-    ${state.profile ? renderPartyPicker(state, room, state.profile, t) : ""}
+    ${!isSpectator && state.profile ? renderPartyPicker(state, room, state.profile, t) : ""}
 
     <p class="muted center">${escapeHtml(hint)}</p>
 
     <div class="footer-actions">
-      <button type="button" class="btn btn-ghost" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveRoom"))}</button>
+      ${
+        isSpectator
+          ? `<button type="button" class="btn btn-ghost" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>`
+          : `<button type="button" class="btn btn-ghost" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveRoom"))}</button>`
+      }
     </div>
-    ${state.confirmLeave ? renderConfirm(t("leaveConfirm"), "leave-confirm", "leave-cancel", t("leave"), t("cancel"), state.busy) : ""}`;
+    ${!isSpectator && state.confirmLeave ? renderConfirm(t("leaveConfirm"), "leave-confirm", "leave-cancel", t("leave"), t("cancel"), state.busy) : ""}`;
 }
 
 function renderParticipantSlot(
@@ -322,20 +352,25 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
   if (!battle) return renderLobby(state, room, t);
 
   const myId = myTelegramId(state);
+  const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
   const { mine, rival } = trainersFor(battle.trainerA, battle.trainerB, myId);
   const turn = room.turn;
   const deadline = turn?.deadline ?? null;
 
   const isSwitchPhase = turn?.phase === "switch";
-  const iMustSwitch = Boolean(myId && turn?.requiredSwitchTelegramIds.includes(myId));
-  const iAlreadySubmitted = Boolean(myId && turn?.pendingReadyTelegramIds.includes(myId));
+  const iMustSwitch = Boolean(
+    !isSpectator && myId && turn?.requiredSwitchTelegramIds.includes(myId),
+  );
+  const iAlreadySubmitted = Boolean(
+    !isSpectator && myId && turn?.pendingReadyTelegramIds.includes(myId),
+  );
 
-  let bannerText = t("chooseMove");
-  let bannerMine = true;
-  if (isSwitchPhase) {
+  let bannerText = isSpectator ? t("spectatorBadge") : t("chooseMove");
+  let bannerMine = !isSpectator;
+  if (!isSpectator && isSwitchPhase) {
     bannerText = iMustSwitch ? t("mustSwitch") : t("rivalSwitching");
     bannerMine = iMustSwitch;
-  } else if (iAlreadySubmitted) {
+  } else if (!isSpectator && iAlreadySubmitted) {
     bannerText = t("actionLocked");
     bannerMine = false;
   }
@@ -343,11 +378,15 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
   const movesDisabled = state.busy || isSwitchPhase || iAlreadySubmitted;
   const switchDisabled = state.busy || iAlreadySubmitted || (isSwitchPhase && !iMustSwitch);
 
-  const moveButtons = mine.pokemon.moves
-    .map((move, idx) => renderMoveButton(move, idx, rival.pokemon, movesDisabled, t))
-    .join("");
+  const moveButtons = !isSpectator
+    ? mine.pokemon.moves
+        .map((move, idx) => renderMoveButton(move, idx, rival.pokemon, movesDisabled, t))
+        .join("")
+    : "";
 
-  const benchButtons = renderBenchSwitcher(mine, switchDisabled, isSwitchPhase && iMustSwitch, t);
+  const benchButtons = !isSpectator
+    ? renderBenchSwitcher(mine, switchDisabled, isSwitchPhase && iMustSwitch, t)
+    : "";
 
   return `<section class="turn-banner ${bannerMine ? "mine" : ""}">
       <div class="turn-main"><span class="turn-dot" aria-hidden="true"></span><strong>${escapeHtml(bannerText)}</strong></div>
@@ -362,13 +401,13 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
     </section>
 
     <section class="arena">
-      ${renderFighter(mine, true, !iAlreadySubmitted, state, t)}
+      ${renderFighter(mine, !isSpectator, !isSpectator && !iAlreadySubmitted, state, t)}
       <div class="arena-mid" aria-hidden="true">VS</div>
       ${renderFighter(rival, false, false, state, t)}
     </section>
 
     ${
-      !isSwitchPhase
+      !isSpectator && !isSwitchPhase
         ? `<section class="card">
             <h2 class="section-label">${escapeHtml(t("movesHeading"))}</h2>
             <div class="actions" aria-label="${escapeHtml(t("movesHeading"))}">${moveButtons}</div>
@@ -379,9 +418,13 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
     ${benchButtons}
 
     <div class="footer-actions">
-      <button type="button" class="btn btn-danger btn-block" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("forfeit"))}</button>
+      ${
+        isSpectator
+          ? `<button type="button" class="btn btn-ghost btn-block" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>`
+          : `<button type="button" class="btn btn-danger btn-block" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("forfeit"))}</button>`
+      }
     </div>
-    ${state.confirmLeave ? renderConfirm(t("forfeitConfirm"), "leave-confirm", "leave-cancel", t("forfeit"), t("cancel"), state.busy) : ""}
+    ${!isSpectator && state.confirmLeave ? renderConfirm(t("forfeitConfirm"), "leave-confirm", "leave-cancel", t("forfeit"), t("cancel"), state.busy) : ""}
 
     <section class="card log-card">
       <h2>${escapeHtml(t("battleLog"))}</h2>
@@ -696,8 +739,10 @@ function renderLog(room: ArenaRoomDto, t: Translator): string {
 
 function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): string {
   const myId = myTelegramId(state);
+  const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
   const winner = room.result?.winnerTelegramId ?? null;
-  const outcome = winner === null ? "draw" : winner === myId ? "victory" : "defeat";
+  const outcome =
+    winner === null ? "draw" : isSpectator ? "victory" : winner === myId ? "victory" : "defeat";
   const icon =
     outcome === "victory" ? "&#127942;" : outcome === "defeat" ? "&#128128;" : "&#129309;";
   const reasonKey = room.result ? REASON_KEYS[room.result.reason] : "reasonKnockout";
@@ -720,8 +765,8 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
     </section>
     ${arena}
     <div class="footer-actions">
-      ${battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
-      <button type="button" class="btn ${battle ? "btn-ghost" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>
+      ${!isSpectator && battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
+      ${!isSpectator ? `<button type="button" class="btn ${battle ? "btn-ghost" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>` : ""}
       <button type="button" class="btn btn-ghost btn-block" data-command="home">${escapeHtml(t("backHome"))}</button>
     </div>`;
 }

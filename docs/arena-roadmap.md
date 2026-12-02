@@ -5,7 +5,7 @@ This document tracks the remaining work for the Battle Arena (`src/features/aren
 milestone (Singles `3v3`/`6v6`, simultaneous rounds, switching, and zero PokeAPI
 calls during battles).
 
-## 1. Visual Polish, Localized Logs, and Mobile UX
+## 1. Visual Polish, Localized Logs, and Mobile UX (Completed)
 
 - **Localized battle logs (EN/ES):** Render round events and system/timeout
   messages in the player's language on the client instead of relying solely on
@@ -23,7 +23,7 @@ calls during battles).
   - Automatic room resync (`visibilitychange` and `online`) when returning from
     background on mobile.
 
-## 2. Solo & Matchmaking Modes
+## 2. Solo & Matchmaking Modes (Completed)
 
 - **Practice vs CPU (AI Trainer):** Allow solo trainers to open the Arena and
   fight an AI opponent that evaluates type effectiveness, status moves, and

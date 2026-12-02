@@ -41,6 +41,11 @@ interface TicketEnvelope {
   ticket: string;
 }
 
+export type QuickMatchResponse =
+  | { status: "idle" }
+  | { status: "queued"; format: BattleFormat }
+  | { status: "matched"; room: ArenaRoomDto };
+
 export class ArenaApi {
   private readonly initData: string;
 
@@ -65,8 +70,40 @@ export class ArenaApi {
     return body.room;
   }
 
+  public async createCpuRoom(format: BattleFormat = "3v3"): Promise<ArenaRoomDto> {
+    const body = await this.request<RoomEnvelope>("/battles/cpu", {
+      method: "POST",
+      body: JSON.stringify({ format }),
+    });
+    return body.room;
+  }
+
+  public joinQuickMatch(format: BattleFormat = "3v3"): Promise<QuickMatchResponse> {
+    return this.request<QuickMatchResponse>("/battles/quick-match", {
+      method: "POST",
+      body: JSON.stringify({ format }),
+    });
+  }
+
+  public getQuickMatchStatus(): Promise<QuickMatchResponse> {
+    return this.request<QuickMatchResponse>("/battles/quick-match");
+  }
+
+  public leaveQuickMatch(): Promise<QuickMatchResponse> {
+    return this.request<QuickMatchResponse>("/battles/quick-match", {
+      method: "DELETE",
+    });
+  }
+
   public async joinRoom(code: string): Promise<ArenaRoomDto> {
     const body = await this.request<RoomEnvelope>(`/battles/${encodeURIComponent(code)}/join`, {
+      method: "POST",
+    });
+    return body.room;
+  }
+
+  public async spectateRoom(code: string): Promise<ArenaRoomDto> {
+    const body = await this.request<RoomEnvelope>(`/battles/${encodeURIComponent(code)}/spectate`, {
       method: "POST",
     });
     return body.room;

@@ -47,6 +47,7 @@ const state: AppState = {
   streamStatus: "off",
   confirmLeave: false,
   copiedCode: false,
+  quickMatchQueuedFormat: null,
   roundAnimation: null,
 };
 
@@ -54,6 +55,7 @@ let stopStream: (() => void) | null = null;
 let lastErrorCode: string | null = null;
 let animClearTimer: number | null = null;
 let copyResetTimer: number | null = null;
+let quickMatchPollTimer: number | null = null;
 const refreshedRooms = new Set<string>();
 
 function applyTheme(): void {
@@ -96,11 +98,21 @@ function animateHpBars(): void {
   });
 }
 
+function isSpectating(room: ArenaRoomDto | null): boolean {
+  if (!room) return false;
+  const myId = state.profile?.user.telegramId;
+  return !room.participants.some((p) => p.telegramId === myId);
+}
+
 function handleBackButton(): void {
   if (state.view !== "room" || !state.room) return;
   if (state.confirmLeave) {
     state.confirmLeave = false;
     render();
+    return;
+  }
+  if (isSpectating(state.room)) {
+    void leaveSpectate();
     return;
   }
   if (state.room.status === "finished") {
@@ -174,7 +186,18 @@ async function boot(): Promise<void> {
       try {
         activeRoom = await api.joinRoom(startCode);
       } catch (error) {
-        state.notice = messageFor(error);
+        if (
+          error instanceof ApiError &&
+          (error.code === "room_full" || error.code === "invalid_state")
+        ) {
+          try {
+            activeRoom = await api.spectateRoom(startCode);
+          } catch (spectateError) {
+            state.notice = messageFor(spectateError);
+          }
+        } else {
+          state.notice = messageFor(error);
+        }
       }
     }
 
@@ -373,11 +396,73 @@ function attachStream(code: string): void {
   });
 }
 
+function stopQuickMatchPolling(): void {
+  if (quickMatchPollTimer !== null) {
+    window.clearInterval(quickMatchPollTimer);
+    quickMatchPollTimer = null;
+  }
+  state.quickMatchQueuedFormat = null;
+}
+
+function startQuickMatchPolling(): void {
+  if (quickMatchPollTimer !== null) window.clearInterval(quickMatchPollTimer);
+  quickMatchPollTimer = window.setInterval(() => {
+    void (async () => {
+      try {
+        const res = await api.getQuickMatchStatus();
+        if (res.status === "matched") {
+          stopQuickMatchPolling();
+          haptic("success");
+          enterRoom(res.room);
+        } else if (res.status === "idle") {
+          stopQuickMatchPolling();
+          render();
+        }
+      } catch {
+        // Keep polling transiently on hiccups.
+      }
+    })();
+  }, 2_000);
+}
+
 async function createRoom(): Promise<void> {
+  stopQuickMatchPolling();
   refreshedRooms.clear();
   const result = await withBusy(() => api.createRoom(state.selectedFormat));
   if (!result.ok) return;
   enterRoom(result.value);
+}
+
+async function createCpuRoom(): Promise<void> {
+  stopQuickMatchPolling();
+  refreshedRooms.clear();
+  const result = await withBusy(() => api.createCpuRoom(state.selectedFormat));
+  if (!result.ok) return;
+  enterRoom(result.value);
+}
+
+async function startQuickMatch(): Promise<void> {
+  refreshedRooms.clear();
+  const result = await withBusy(() => api.joinQuickMatch(state.selectedFormat));
+  if (!result.ok) return;
+
+  if (result.value.status === "matched") {
+    stopQuickMatchPolling();
+    haptic("success");
+    enterRoom(result.value.room);
+    return;
+  }
+  if (result.value.status === "queued") {
+    state.quickMatchQueuedFormat = result.value.format;
+    startQuickMatchPolling();
+    render();
+  }
+}
+
+async function cancelQuickMatch(): Promise<void> {
+  stopQuickMatchPolling();
+  await withBusy(() => api.leaveQuickMatch());
+  render();
 }
 
 async function joinRoom(rawCode: string): Promise<void> {
@@ -388,15 +473,32 @@ async function joinRoom(rawCode: string): Promise<void> {
     return;
   }
 
+  stopQuickMatchPolling();
   const result = await withBusy(() => api.joinRoom(code));
   if (result.ok) {
     enterRoom(result.value);
     return;
   }
 
+  if (lastErrorCode === "room_full" || lastErrorCode === "invalid_state") {
+    const spectate = await withBusy(() => api.spectateRoom(code));
+    if (spectate.ok) {
+      enterRoom(spectate.value);
+      return;
+    }
+  }
+
   if (lastErrorCode === "already_in_room") {
     await syncCurrentRoom();
   }
+}
+
+async function leaveSpectate(): Promise<void> {
+  const code = state.room?.code;
+  if (code) {
+    await withBusy(() => api.leaveRoom(code));
+  }
+  goHome();
 }
 
 async function syncCurrentRoom(): Promise<void> {
@@ -621,6 +723,18 @@ function handleCommand(command: string, element: HTMLElement): void {
     case "create":
     case "play-again":
       void createRoom();
+      break;
+    case "create-cpu":
+      void createCpuRoom();
+      break;
+    case "quick-match":
+      void startQuickMatch();
+      break;
+    case "cancel-quick-match":
+      void cancelQuickMatch();
+      break;
+    case "leave-spectate":
+      void leaveSpectate();
       break;
     case "rematch":
       void requestRematch();

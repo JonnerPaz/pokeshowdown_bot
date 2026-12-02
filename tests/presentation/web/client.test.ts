@@ -228,13 +228,25 @@ describe("mini app renderer & localized logs", () => {
       },
       room: {
         code: "ABC234",
+        mode: "pvp",
         format: "3v3",
         status: "open",
         revision: 1,
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-01T00:00:00.000Z",
         creatorTelegramId: "1",
-        participants: [],
+        participants: [
+          {
+            telegramId: "1",
+            username: "ash",
+            joinedAt: "2026-01-01T00:00:00.000Z",
+            pokemonIds: [],
+            hasPicked: false,
+            consecutiveMisses: 0,
+            team: [],
+          },
+        ],
+        spectatorCount: 0,
         chatId: null,
         battle: null,
         turn: null,
@@ -251,6 +263,7 @@ describe("mini app renderer & localized logs", () => {
       streamStatus: "live",
       confirmLeave: false,
       copiedCode: true,
+      quickMatchQueuedFormat: null,
       roundAnimation: null,
     };
 
@@ -318,5 +331,41 @@ describe("mini app renderer & localized logs", () => {
     expect(battleHtml).toContain("hit-shake hit-crit");
     expect(battleHtml).toContain("-30 HP");
     expect(battleHtml).toContain('data-command="rematch"');
+
+    // Spectator view hides rematch/forfeit and shows spectator badge
+    const spectatorHtml = renderScreen(
+      {
+        ...baseState,
+        profile: {
+          ...baseState.profile!,
+          user: { ...baseState.profile!.user, telegramId: "99", username: "brock" },
+        },
+        room: {
+          ...baseState.room!,
+          spectatorCount: 1,
+          status: "battle",
+          turn: {
+            phase: "action",
+            pendingReadyTelegramIds: [],
+            requiredSwitchTelegramIds: [],
+            deadline: null,
+          },
+          battle: {
+            battleId: "ABC234",
+            format: "3v3",
+            turnCount: 1,
+            isFinished: false,
+            winnerTelegramId: null,
+            lastRoundEvents: [],
+            trainerA: { telegramId: "1", name: "ash", activeIndex: 0, pokemon: mon, team: [mon] },
+            trainerB: { telegramId: "2", name: "gary", activeIndex: 0, pokemon: mon, team: [mon] },
+          },
+        },
+      },
+      t,
+    );
+    expect(spectatorHtml).toContain("Modo espectador");
+    expect(spectatorHtml).toContain('data-command="leave-spectate"');
+    expect(spectatorHtml).not.toContain("data-move-index");
   });
 });
