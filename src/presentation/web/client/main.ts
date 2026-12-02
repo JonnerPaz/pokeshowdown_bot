@@ -145,8 +145,10 @@ async function boot(): Promise<void> {
   }
 }
 
-async function withBusy<T>(operation: () => Promise<T>): Promise<T | null> {
-  if (state.busy) return null;
+type BusyResult<T> = { ok: true; value: T } | { ok: false };
+
+async function withBusy<T>(operation: () => Promise<T>): Promise<BusyResult<T>> {
+  if (state.busy) return { ok: false };
 
   state.busy = true;
   state.notice = null;
@@ -154,11 +156,11 @@ async function withBusy<T>(operation: () => Promise<T>): Promise<T | null> {
   render();
 
   try {
-    return await operation();
+    return { ok: true, value: await operation() };
   } catch (error) {
     lastErrorCode = error instanceof ApiError ? error.code : null;
     state.notice = messageFor(error);
-    return null;
+    return { ok: false };
   } finally {
     state.busy = false;
     render();
@@ -180,6 +182,9 @@ function applyRoom(room: ArenaRoomDto): void {
   const previousStatus = state.room?.status;
   state.room = room;
   state.view = "room";
+  if (previousStatus !== undefined && previousStatus !== room.status) {
+    state.confirmLeave = false;
+  }
   updateClosingConfirmation(room);
 
   if (room.status === "battle" && previousStatus === "open") {
@@ -236,9 +241,9 @@ function attachStream(code: string): void {
 
 async function createRoom(): Promise<void> {
   refreshedRooms.clear();
-  const room = await withBusy(() => api.createRoom());
-  if (!room) return;
-  enterRoom(room);
+  const result = await withBusy(() => api.createRoom());
+  if (!result.ok) return;
+  enterRoom(result.value);
 }
 
 async function joinRoom(rawCode: string): Promise<void> {
@@ -249,9 +254,9 @@ async function joinRoom(rawCode: string): Promise<void> {
     return;
   }
 
-  const room = await withBusy(() => api.joinRoom(code));
-  if (room) {
-    enterRoom(room);
+  const result = await withBusy(() => api.joinRoom(code));
+  if (result.ok) {
+    enterRoom(result.value);
     return;
   }
 
@@ -272,28 +277,33 @@ async function syncCurrentRoom(): Promise<void> {
 async function pickPokemon(pokemonId: number): Promise<void> {
   const code = state.room?.code;
   if (!code) return;
-  const room = await withBusy(() => api.pickPokemon(code, pokemonId));
-  if (room) applyRoom(room);
+  const result = await withBusy(() => api.pickPokemon(code, pokemonId));
+  if (result.ok) applyRoom(result.value);
 }
 
 async function submitAction(action: BattleAction): Promise<void> {
   const code = state.room?.code;
   if (!code) return;
 
-  const response = await withBusy(() => api.submitAction(code, action));
-  if (!response) return;
+  const result = await withBusy(() => api.submitAction(code, action));
+  if (!result.ok) return;
 
   haptic("impact");
-  applyRoom(response.room);
+  applyRoom(result.value.room);
 }
 
 async function leaveRoom(): Promise<void> {
   const code = state.room?.code;
   if (!code) return;
 
-  const room = await withBusy(() => api.leaveRoom(code));
+  const result = await withBusy(() => api.leaveRoom(code));
   state.confirmLeave = false;
+  if (!result.ok) {
+    render();
+    return;
+  }
 
+  const room = result.value;
   if (room && room.status === "finished") {
     haptic("warning");
     applyRoom(room);
