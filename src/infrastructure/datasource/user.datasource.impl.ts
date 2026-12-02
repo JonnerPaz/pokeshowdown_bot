@@ -175,37 +175,28 @@ export class UserDataSourceImpl implements UserDataSource {
     });
   }
 
-  public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity> {
+  public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity | null> {
     if (!user.telegramId) {
       throw new Error("Cannot decrement balls for a user without telegramId");
     }
 
     const field = getBallUserField(ballType);
-    if (user[field] <= 0) {
-      return user;
+    const result = await prisma.user.updateMany({
+      where: {
+        telegramId: BigInt(user.telegramId),
+        [field]: { gt: 0 },
+      },
+      data: {
+        [field]: { decrement: 1 },
+        updatedAt: new Date(),
+      },
+    });
+
+    if (result.count === 0) {
+      return null;
     }
 
-    const updatedUser = await prisma.user.update({
-      where: { telegramId: BigInt(user.telegramId) },
-      data: { [field]: { decrement: 1 } },
-      include: { pokemons: true },
-    });
-
-    const pokemons = updatedUser.pokemons.map((pokemon) => {
-      const { nickname, ...pokemonData } = pokemon;
-      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-      return PokemonEntity.fromObject({
-        ...pokemonData,
-        sprites,
-        ...(nickname && { nickname }),
-      });
-    });
-
-    return new UserEntity({
-      ...updatedUser,
-      telegramId: updatedUser.telegramId !== null ? Number(updatedUser.telegramId) : null,
-      pokemons,
-    });
+    return this.findUserByTelegramId(user.telegramId);
   }
 
   public async addBalls(

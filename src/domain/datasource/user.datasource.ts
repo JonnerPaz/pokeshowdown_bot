@@ -7,11 +7,11 @@ export abstract class UserDataSource {
   abstract createUser(user: UserEntity): Promise<UserEntity>;
   abstract updateUser(user: UserEntity, data: Partial<UserEntity>): Promise<UserEntity>;
   /**
-   * Atomically decrements one ball of the given type from the user's inventory.
-   * Implementations must perform the decrement at the storage layer (not read-modify-write)
-   * so concurrent throws cannot lose an update.
+   * Atomically decrements one ball of the given type from the user's inventory
+   * when the stored balance is greater than zero. Returns `null` if the user
+   * had no balls of that type left in storage.
    */
-  abstract decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity>;
+  abstract decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity | null>;
   /**
    * Atomically increments one or more ball counts on the user's inventory so
    * concurrent ball throws or claims cannot lose updates.

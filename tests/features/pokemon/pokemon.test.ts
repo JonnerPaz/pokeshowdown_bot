@@ -529,6 +529,58 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     expect(user?.pokemons.length).toBe(1);
   });
 
+  it("consumes the last ball without pre-mutating the user passed to decrementBall and blocks stale throws", async () => {
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+      generateAllowedUsername: "last_ball_trainer",
+    });
+
+    const userId = 817;
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 28,
+        telegramId: BigInt(userId),
+        username: "last_ball_trainer",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [],
+        pokeballs: 0,
+        greatballs: 0,
+        ultraballs: 0,
+        masterballs: 1,
+      }),
+    );
+
+    const observedCounts: number[] = [];
+    const origDecrement = userDataSource.decrementBall.bind(userDataSource);
+    vi.spyOn(userDataSource, "decrementBall").mockImplementation(async (u, ballType) => {
+      observedCounts.push(u.masterballs);
+      return origDecrement(u, ballType);
+    });
+
+    const spawnPromise = dispatchCommand("/generate_pokemon", {
+      fromId: userId,
+      username: "last_ball_trainer",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    await dispatchCallback("catch:masterball", {
+      fromId: userId,
+      username: "last_ball_trainer",
+    });
+    await spawnPromise;
+
+    // Must not pre-mutate user.masterballs to 0 before calling decrementBall
+    expect(observedCounts).toEqual([1]);
+
+    const refreshed = await userDataSource.findUserByTelegramId(userId);
+    expect(refreshed?.masterballs).toBe(0);
+    expect(refreshed?.pokemons.length).toBe(1);
+
+    // A subsequent direct decrementBall call on 0 returns null (never goes negative)
+    expect(await userDataSource.decrementBall(refreshed!, "masterball")).toBeNull();
+    expect(client.getSentMessages().some((m) => m.text?.includes("Master Ball"))).toBe(true);
+  });
+
   it("routes caught pokemon to PC storage box when party is full", async () => {
     const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
       generateAllowedUsername: "user_810",

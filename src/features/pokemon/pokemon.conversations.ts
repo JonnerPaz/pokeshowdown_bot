@@ -271,12 +271,28 @@ export async function generatePokemonConversation(
       continue;
     }
 
-    await choice.answerCallbackQuery();
-
-    // Deduct ball from inventory atomically (mirror locally so the keyboard renders fresh counts).
+    // Deduct ball from inventory atomically before rolling the catch, syncing local
+    // counts from the persisted record so concurrent throws cannot reuse a last ball.
     const field = getBallUserField(ballType);
-    user[field] -= 1;
-    await conv.external(() => deps.userDataSource.decrementBall(user, ballType));
+    const updatedUser = await conv.external(() =>
+      deps.userDataSource.decrementBall(user, ballType),
+    );
+    if (!updatedUser) {
+      user[field] = 0;
+      await choice.answerCallbackQuery({
+        text: `You don't have any ${BALL_CONFIGS[ballType].name}s left!`,
+        show_alert: true,
+      });
+      await ctx.api
+        .editMessageReplyMarkup(choice.chat!.id, promptMsg.message_id, {
+          reply_markup: createCatchKeyboard(user),
+        })
+        .catch(() => {});
+      continue;
+    }
+
+    user[field] = updatedUser[field];
+    await choice.answerCallbackQuery();
 
     const doesPokemonExist = await conv.external(() =>
       deps.pokemonDataSource.findUserPokemonByNameAndVariant(

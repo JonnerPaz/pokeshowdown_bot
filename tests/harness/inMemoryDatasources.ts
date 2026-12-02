@@ -81,14 +81,16 @@ export class InMemoryUserDataSource implements UserDataSource {
     return updated;
   }
 
-  public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity> {
+  public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity | null> {
     const existing = await this.findUserByTelegramId(user.telegramId!);
     if (!existing || existing.id === null) {
       throw new Error("User not found");
     }
     const field = getBallUserField(ballType);
-    const next = Math.max(0, existing[field] - 1);
-    return this.updateUser(existing, { [field]: next });
+    if (existing[field] <= 0) {
+      return null;
+    }
+    return this.updateUser(existing, { [field]: existing[field] - 1 });
   }
 
   public async addBalls(

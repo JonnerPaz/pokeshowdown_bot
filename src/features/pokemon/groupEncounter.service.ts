@@ -325,8 +325,16 @@ export class GroupEncounterService {
         return;
       }
 
-      // Deduct ball from inventory atomically so concurrent throws cannot lose an update.
-      await deps.userDataSource.decrementBall(user, ballType);
+      // Deduct ball from inventory atomically so concurrent throws cannot lose an update
+      // or drive a ball count negative.
+      const updatedUser = await deps.userDataSource.decrementBall(user, ballType);
+      if (!updatedUser) {
+        await ctx.answerCallbackQuery({
+          text: `You don't have any ${ballConfig.name}s left! Check /bag or /daily.`,
+          show_alert: true,
+        });
+        return;
+      }
 
       const attempt = rollCatchAttempt(encounter.captureRate, ballType);
 
