@@ -53,6 +53,10 @@ export function subscribeToRoom(options: RoomStreamOptions): () => void {
         const room = parsed.room ?? parsed;
         if (room && typeof room.code === "string") {
           options.onRoom(room);
+          if (room.status === "finished") {
+            stopped = true;
+            current.close();
+          }
         }
       } catch {
         // Ignore malformed event payloads.

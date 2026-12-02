@@ -424,4 +424,74 @@ describe("battles api", () => {
       "not_participant",
     );
   });
+
+  it("emits finished on reconnect to finished room, closes ex-guest streams, and caps per participant", async () => {
+    await startWebLayer();
+    seedTrainer(userDataSource, 1, "ash", 11, "pikachu");
+    seedTrainer(userDataSource, 2, "gary", 22, "eevee");
+    seedTrainer(userDataSource, 3, "brock", 33, "onix");
+    const code = await openRoom();
+    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
+
+    // Guest opens an SSE stream, then leaves the lobby -> stream must end without leaking future events
+    const garyTicket = await getTicket(code, 2);
+    const garyStream = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(garyTicket)}`,
+    );
+    const garyReader = new SseReader(garyStream);
+    expect((await garyReader.next()).event).toBe("snapshot");
+
+    await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
+    expect(await garyReader.done()).toBe(true);
+
+    // Brock joins and Ash opens 2 streams (per-participant cap); Ash's 3rd fails 429, Brock's succeeds
+    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 3 });
+    const ashTicket = await getTicket(code, 1);
+    const brockTicket = await getTicket(code, 3);
+
+    const ashStream1 = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
+    );
+    const ashStream2 = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
+    );
+    const ashStream3 = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(ashTicket)}`,
+    );
+    const brockStream = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(brockTicket)}`,
+    );
+
+    expect(ashStream1.status).toBe(200);
+    expect(ashStream2.status).toBe(200);
+    expect(ashStream3.status).toBe(429);
+    expect(brockStream.status).toBe(200);
+
+    await ashStream1.body?.cancel();
+    await ashStream2.body?.cancel();
+    await brockStream.body?.cancel();
+
+    // Start battle and forfeit, then reconnect to the finished room -> receives "finished" and closes
+    await call(`/api/battles/${code}/pokemon`, {
+      method: "POST",
+      telegramId: 1,
+      body: { pokemonId: 11 },
+    });
+    await call(`/api/battles/${code}/pokemon`, {
+      method: "POST",
+      telegramId: 3,
+      body: { pokemonId: 33 },
+    });
+    await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 3 });
+
+    const reconnectTicket = await getTicket(code, 1);
+    const finishedStream = await fetch(
+      `${baseUrl}/api/battles/${code}/events?ticket=${encodeURIComponent(reconnectTicket)}`,
+    );
+    const finishedReader = new SseReader(finishedStream);
+    const frame = await finishedReader.next();
+    expect(frame.event).toBe("finished");
+    expect((JSON.parse(frame.data) as ArenaRoomDto).status).toBe("finished");
+    expect(await finishedReader.done()).toBe(true);
+  });
 });

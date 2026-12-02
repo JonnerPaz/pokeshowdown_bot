@@ -10,7 +10,7 @@ import type { AuthenticatedLocals } from "../middleware/auth.js";
 import { StreamTicketError, issueStreamTicket, verifyStreamTicket } from "../streamTicket.js";
 
 export const ARENA_SSE_HEARTBEAT_MS = 25_000;
-const MAX_STREAMS_PER_ROOM = 4;
+const MAX_STREAMS_PER_PARTICIPANT = 2;
 
 export interface BattlesRouterOptions {
   arena: ArenaService;
@@ -151,7 +151,7 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
 export function createBattleEventsHandler(options: BattleEventsOptions): RequestHandler {
   const { arena, ticketKey } = options;
   const heartbeatMs = options.heartbeatMs ?? ARENA_SSE_HEARTBEAT_MS;
-  const streamsByRoom = new Map<string, number>();
+  const streamsByParticipant = new Map<string, number>();
 
   return route((req, res) => {
     const code = codeOf(req).trim().toUpperCase();
@@ -159,8 +159,9 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
     const telegramId = verifyStreamTicket(ticketKey, rawTicket, code);
     const room = arena.getRoomFor(code, telegramId);
 
-    const openStreams = streamsByRoom.get(code) ?? 0;
-    if (openStreams >= MAX_STREAMS_PER_ROOM) {
+    const streamKey = `${code}:${telegramId}`;
+    const openStreams = streamsByParticipant.get(streamKey) ?? 0;
+    if (openStreams >= MAX_STREAMS_PER_PARTICIPANT) {
       sendApiError(res, 429, "too_many_streams", "Too many open streams for this room");
       return;
     }
@@ -172,7 +173,7 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
-    streamsByRoom.set(code, openStreams + 1);
+    streamsByParticipant.set(streamKey, openStreams + 1);
     let streamClosed = false;
     let heartbeat: NodeJS.Timeout | null = null;
     let unsubscribe: (() => void) | null = null;
@@ -183,9 +184,9 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
       if (heartbeat) clearInterval(heartbeat);
       unsubscribe?.();
 
-      const remaining = (streamsByRoom.get(code) ?? 1) - 1;
-      if (remaining <= 0) streamsByRoom.delete(code);
-      else streamsByRoom.set(code, remaining);
+      const remaining = (streamsByParticipant.get(streamKey) ?? 1) - 1;
+      if (remaining <= 0) streamsByParticipant.delete(streamKey);
+      else streamsByParticipant.set(streamKey, remaining);
     };
 
     const writeEvent = (event: string, data: unknown, revision: number): void => {
@@ -193,15 +194,22 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
       res.write(`id: ${revision}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
-    writeEvent("snapshot", serializeRoom(room), room.revision);
-
     if (room.status === "finished") {
+      writeEvent("finished", serializeRoom(room), room.revision);
       cleanup();
       res.end();
       return;
     }
 
+    writeEvent("snapshot", serializeRoom(room), room.revision);
+
     unsubscribe = arena.subscribe(code, (event) => {
+      if (!event.room.participants.some((participant) => participant.telegramId === telegramId)) {
+        cleanup();
+        res.end();
+        return;
+      }
+
       switch (event.type) {
         case "room":
           writeEvent("room", serializeRoom(event.room), event.room.revision);
