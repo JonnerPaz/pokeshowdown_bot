@@ -29,6 +29,7 @@ import {
   createSwapPartyKeyboard,
   createReleasePickKeyboard,
   createReleaseConfirmKeyboard,
+  type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
 import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
 import {
@@ -37,7 +38,7 @@ import {
   registerFeatureConversationCommand,
 } from "../common/commandHelper.js";
 import { displayCommandError } from "../common/errorHandler.js";
-import { isAllowedDeveloperUsername } from "../common/stringHelper.js";
+import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 
 export function createPokemonFeature(deps: PokemonConversationDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
@@ -430,11 +431,28 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       .catch(() => {});
   });
 
+  // Cancel Release from /release text picker
+  feature.callbackQuery(/^pkmn:rel:cancel:(\d+)$/, async (ctx) => {
+    const targetUserId = ctx.match[1]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon party!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery({ text: "Release cancelled." });
+    await ctx
+      .editMessageText("👋 Release cancelled.", { reply_markup: new InlineKeyboard() })
+      .catch(() => {});
+  });
+
   // Release Confirmation Prompt callback listener
-  feature.callbackQuery(/^pkmn:rel:ask:(\d+):(\d+):(party|box):(\d+)$/, async (ctx) => {
+  feature.callbackQuery(/^pkmn:rel:ask:(\d+):(\d+):(party|box|list):(\d+)$/, async (ctx) => {
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
-    const viewMode = ctx.match[3] as "party" | "box";
+    const viewMode = ctx.match[3] as ReleaseOrigin;
     const targetUserId = ctx.match[4]!;
     const callerId = String(ctx.from?.id);
 
@@ -475,14 +493,20 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     );
 
     await ctx.answerCallbackQuery();
-    await ctx.editMessageCaption({ caption, parse_mode: "Markdown", reply_markup }).catch(() => {});
+    if (viewMode === "list") {
+      await ctx.editMessageText(caption, { parse_mode: "Markdown", reply_markup }).catch(() => {});
+    } else {
+      await ctx
+        .editMessageCaption({ caption, parse_mode: "Markdown", reply_markup })
+        .catch(() => {});
+    }
   });
 
   // Execute Release and Grant Pokéball Rewards callback listener
-  feature.callbackQuery(/^pkmn:rel:do:(\d+):(\d+):(party|box):(\d+)$/, async (ctx) => {
+  feature.callbackQuery(/^pkmn:rel:do:(\d+):(\d+):(party|box|list):(\d+)$/, async (ctx) => {
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
-    const viewMode = ctx.match[3] as "party" | "box";
+    const viewMode = ctx.match[3] as ReleaseOrigin;
     const targetUserId = ctx.match[4]!;
     const callerId = String(ctx.from?.id);
 
@@ -495,7 +519,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
-    if (!user) return;
+    if (!user || user.id === null) return;
 
     if (user.pokemons.length <= 1) {
       await ctx.answerCallbackQuery({
@@ -506,18 +530,27 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     const targetPokemon = user.pokemons.find((p) => p.id === pokemonId);
-    if (!targetPokemon) return;
+    if (!targetPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon already released or not found!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const deleted = await effectiveDeps.pokemonDataSource.deletePokemon(pokemonId, user.id);
+    if (!deleted) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon already released or not found!",
+        show_alert: true,
+      });
+      return;
+    }
 
     const reward = getReleaseReward(targetPokemon);
-    const newPokeballs = user.pokeballs + reward.pokeballs;
-    const newGreatballs = user.greatballs + reward.greatballs;
-    const newBuddyId = user.buddyPokemonId === pokemonId ? null : user.buddyPokemonId;
-
-    await effectiveDeps.pokemonDataSource.deletePokemon(pokemonId);
-    await effectiveDeps.userDataSource.updateUser(user, {
-      pokeballs: newPokeballs,
-      greatballs: newGreatballs,
-      buddyPokemonId: newBuddyId,
+    await effectiveDeps.userDataSource.addBalls(ctx.from!.id, {
+      pokeballs: reward.pokeballs,
+      greatballs: reward.greatballs,
     });
 
     const pName =
@@ -531,6 +564,25 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const refreshed = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!refreshed || refreshed.pokemons.length === 0) return;
+
+    if (viewMode === "list") {
+      if (refreshed.pokemons.length <= 1) {
+        await ctx
+          .editMessageText(
+            `👋 Released *${escapeMarkdown(pName)}*! Professor Oak rewarded you with ${reward.text}.`,
+            { parse_mode: "Markdown", reply_markup: new InlineKeyboard() },
+          )
+          .catch(() => {});
+      } else {
+        await ctx
+          .editMessageText(formatReleasePickPrompt(), {
+            parse_mode: "Markdown",
+            reply_markup: createReleasePickKeyboard(refreshed),
+          })
+          .catch(() => {});
+      }
+      return;
+    }
 
     const list =
       viewMode === "party"

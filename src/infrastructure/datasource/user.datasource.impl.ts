@@ -208,6 +208,51 @@ export class UserDataSourceImpl implements UserDataSource {
     });
   }
 
+  public async addBalls(
+    telegramId: number | bigint,
+    delta: {
+      pokeballs?: number;
+      greatballs?: number;
+      ultraballs?: number;
+      masterballs?: number;
+    },
+  ): Promise<UserEntity> {
+    const data: {
+      pokeballs?: { increment: number };
+      greatballs?: { increment: number };
+      ultraballs?: { increment: number };
+      masterballs?: { increment: number };
+      updatedAt: Date;
+    } = { updatedAt: new Date() };
+
+    if (delta.pokeballs) data.pokeballs = { increment: delta.pokeballs };
+    if (delta.greatballs) data.greatballs = { increment: delta.greatballs };
+    if (delta.ultraballs) data.ultraballs = { increment: delta.ultraballs };
+    if (delta.masterballs) data.masterballs = { increment: delta.masterballs };
+
+    const updatedUser = await prisma.user.update({
+      where: { telegramId: BigInt(telegramId) },
+      data,
+      include: { pokemons: true },
+    });
+
+    const pokemons = updatedUser.pokemons.map((pokemon) => {
+      const { nickname, ...pokemonData } = pokemon;
+      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
+      return PokemonEntity.fromObject({
+        ...pokemonData,
+        sprites,
+        ...(nickname && { nickname }),
+      });
+    });
+
+    return new UserEntity({
+      ...updatedUser,
+      telegramId: updatedUser.telegramId !== null ? Number(updatedUser.telegramId) : null,
+      pokemons,
+    });
+  }
+
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
     const users = await prisma.user.findMany({
       where: {

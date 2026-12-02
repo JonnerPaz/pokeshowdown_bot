@@ -12,7 +12,7 @@ export abstract class PokemonDataSource {
     data: Partial<PokemonEntity>,
   ): Promise<PokemonEntity>;
   abstract createPokemon(pokemon: PokemonEntity, user?: UserEntity): Promise<PokemonEntity>;
-  abstract deletePokemon(target: PokemonEntity | number): Promise<void>;
+  abstract deletePokemon(target: PokemonEntity | number, userId?: number): Promise<boolean>;
   abstract tradePokemon(
     userA: UserEntity,
     pokemonA: PokemonEntity,

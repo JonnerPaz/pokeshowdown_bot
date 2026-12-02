@@ -329,4 +329,64 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
     expect(refreshed?.pokeballs).toBe(7); // 2 + 5
     expect(refreshed?.greatballs).toBe(1); // 0 + 1
   });
+
+  it("uses editMessageText (not editMessageCaption/editMessageMedia) for /release list flows", async () => {
+    const userId = 912;
+    const p1 = createMockPokemon("pikachu", "electric", { id: 101, isInParty: true });
+    const p2 = createMockPokemon("eevee", "normal", { id: 102, isInParty: false });
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 12,
+        telegramId: BigInt(userId),
+        username: "text_releaser",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [p1, p2],
+        pokeballs: 1,
+      }),
+    );
+
+    await bot.dispatchCommand("/release", { fromId: userId });
+    await bot.dispatchCallback(`pkmn:rel:ask:101:0:list:${userId}`, { fromId: userId });
+
+    expect(bot.client.getCalls("editMessageText").length).toBe(1);
+    expect(bot.client.getCalls("editMessageCaption").length).toBe(0);
+
+    // Releasing the last party member auto-promotes the boxed pokemon
+    await bot.dispatchCallback(`pkmn:rel:do:101:0:list:${userId}`, { fromId: userId });
+
+    expect(bot.client.getCalls("editMessageText").length).toBe(2);
+    expect(bot.client.getCalls("editMessageMedia").length).toBe(0);
+
+    const refreshed = await bot.userDataSource.findUserByTelegramId(userId);
+    expect(refreshed?.pokemons.length).toBe(1);
+    expect(refreshed?.party.length).toBe(1);
+    expect(refreshed?.party[0]?.id).toBe(102);
+    expect(refreshed?.pokeballs).toBe(4);
+  });
+
+  it("does not grant duplicate Pokeballs when confirm release is tapped twice", async () => {
+    const userId = 913;
+    const p1 = createMockPokemon("bulbasaur", "grass", { id: 111 });
+    const p2 = createMockPokemon("caterpie", "bug", { id: 112 });
+    const p3 = createMockPokemon("weedle", "bug", { id: 113 });
+    bot.userDataSource.seedUser(
+      new UserEntity({
+        id: 13,
+        telegramId: BigInt(userId),
+        username: "double_tapper",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [p1, p2, p3],
+        pokeballs: 2,
+      }),
+    );
+
+    await bot.dispatchCallback(`pkmn:rel:do:112:0:list:${userId}`, { fromId: userId });
+    await bot.dispatchCallback(`pkmn:rel:do:112:0:list:${userId}`, { fromId: userId });
+
+    const refreshed = await bot.userDataSource.findUserByTelegramId(userId);
+    expect(refreshed?.pokemons.length).toBe(2);
+    expect(refreshed?.pokeballs).toBe(5); // Only awarded once (+3)
+  });
 });

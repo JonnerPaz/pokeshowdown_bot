@@ -45,7 +45,8 @@ export function createPokemonCarouselKeyboard(
   viewMode: "party" | "box" = "party",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
-  const list = viewMode === "party" ? user.party : user.box;
+  const list =
+    viewMode === "party" ? (user.party.length > 0 ? user.party : user.pokemons) : user.box;
   const total = list.length;
   const currentPokemon = list[currentIndex];
   const userId = String(user.telegramId);
@@ -160,6 +161,8 @@ export function createSwapPartyKeyboard(
   return keyboard;
 }
 
+export type ReleaseOrigin = "party" | "box" | "list";
+
 export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const userId = String(user.telegramId);
@@ -172,7 +175,7 @@ export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
     const boxTag = !p.isInParty ? " [Box]" : "";
     keyboard.text(
       `${idx + 1}. ${pName}${shiny}${star}${boxTag}`,
-      `pkmn:rel:ask:${p.id}:0:party:${userId}`,
+      `pkmn:rel:ask:${p.id}:0:list:${userId}`,
     );
     if (idx % 2 === 1) {
       keyboard.row();
@@ -183,17 +186,21 @@ export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
     keyboard.row();
   }
 
-  keyboard.text("❌ Cancel", `pkmn:nav:party:0:${userId}`);
+  keyboard.text("❌ Cancel", `pkmn:rel:cancel:${userId}`);
   return keyboard;
 }
 
 export function createReleaseConfirmKeyboard(
   pokemonId: number,
   currentIndex: number,
-  viewMode: "party" | "box",
+  viewMode: ReleaseOrigin,
   userId: string,
 ): InlineKeyboard {
+  const cancelCallback =
+    viewMode === "list"
+      ? `pkmn:rel:cancel:${userId}`
+      : `pkmn:nav:${viewMode}:${currentIndex}:${userId}`;
   return new InlineKeyboard()
     .text("✅ Confirm Release", `pkmn:rel:do:${pokemonId}:${currentIndex}:${viewMode}:${userId}`)
-    .text("❌ Cancel", `pkmn:nav:${viewMode}:${currentIndex}:${userId}`);
+    .text("❌ Cancel", cancelCallback);
 }

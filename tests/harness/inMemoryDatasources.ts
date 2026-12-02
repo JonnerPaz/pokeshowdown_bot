@@ -91,6 +91,27 @@ export class InMemoryUserDataSource implements UserDataSource {
     return this.updateUser(existing, { [field]: next });
   }
 
+  public async addBalls(
+    telegramId: number | bigint,
+    delta: {
+      pokeballs?: number;
+      greatballs?: number;
+      ultraballs?: number;
+      masterballs?: number;
+    },
+  ): Promise<UserEntity> {
+    const existing = await this.findUserByTelegramId(telegramId);
+    if (!existing || existing.id === null) {
+      throw new Error("User not found");
+    }
+    return this.updateUser(existing, {
+      pokeballs: existing.pokeballs + (delta.pokeballs ?? 0),
+      greatballs: existing.greatballs + (delta.greatballs ?? 0),
+      ultraballs: existing.ultraballs + (delta.ultraballs ?? 0),
+      masterballs: existing.masterballs + (delta.masterballs ?? 0),
+    });
+  }
+
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
     return Array.from(this.users.values())
       .filter((u) => u.wins > 0 || u.losses > 0)
@@ -200,16 +221,34 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     return updated;
   }
 
-  public async deletePokemon(target: PokemonEntity | number): Promise<void> {
+  public async deletePokemon(target: PokemonEntity | number, userId?: number): Promise<boolean> {
     const id = typeof target === "number" ? target : target.id;
-    if (id === null || id === undefined) return;
-    this.pokemons.delete(id);
+    if (id === null || id === undefined) return false;
+
+    let deleted = false;
     for (const user of this.userDataSource.users.values()) {
+      if (userId !== undefined && user.id !== userId) continue;
+      const found = user.pokemons.find((p) => p.id === id);
+      if (!found) continue;
+
+      deleted = true;
       user.pokemons = user.pokemons.filter((p) => p.id !== id);
       if (user.buddyPokemonId === id) {
         user.buddyPokemonId = null;
       }
+      if (found.isInParty && user.party.length === 0 && user.box.length > 0) {
+        const promoted = user.box[0]!;
+        promoted.isInParty = true;
+      }
     }
+
+    if (deleted || userId === undefined) {
+      if (this.pokemons.delete(id)) {
+        deleted = true;
+      }
+    }
+
+    return deleted;
   }
 
   public async tradePokemon(

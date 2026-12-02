@@ -12,6 +12,19 @@ export abstract class UserDataSource {
    * so concurrent throws cannot lose an update.
    */
   abstract decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity>;
+  /**
+   * Atomically increments one or more ball counts on the user's inventory so
+   * concurrent ball throws or claims cannot lose updates.
+   */
+  abstract addBalls(
+    telegramId: number | bigint,
+    delta: {
+      pokeballs?: number;
+      greatballs?: number;
+      ultraballs?: number;
+      masterballs?: number;
+    },
+  ): Promise<UserEntity>;
   abstract getLeaderboard(limit?: number): Promise<UserEntity[]>;
   abstract deleteUserByTelegramId(telegramId: number | bigint): Promise<void>;
 }

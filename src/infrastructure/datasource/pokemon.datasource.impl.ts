@@ -154,10 +154,54 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
     });
   }
 
-  async deletePokemon(target: PokemonEntity | number): Promise<void> {
+  async deletePokemon(target: PokemonEntity | number, userId?: number): Promise<boolean> {
     const id = typeof target === "number" ? target : target.id;
     if (!id) throw new Error("Pokemon ID is required to delete a pokemon");
-    await prisma.pokemon.delete({ where: { id } });
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.pokemon.findFirst({
+        where: { id, ...(userId !== undefined ? { userId } : {}) },
+        select: { id: true, userId: true, isInParty: true },
+      });
+      if (!existing) {
+        return false;
+      }
+
+      await tx.user.updateMany({
+        where: { buddyPokemonId: id },
+        data: { buddyPokemonId: null },
+      });
+
+      const deleted = await tx.pokemon.deleteMany({
+        where: { id, ...(userId !== undefined ? { userId } : {}) },
+      });
+      if (deleted.count === 0) {
+        return false;
+      }
+
+      // If deleting the last active party Pokémon while boxed Pokémon exist,
+      // promote the earliest boxed Pokémon so the battle party is never empty.
+      if (existing.userId !== null && existing.isInParty) {
+        const remainingParty = await tx.pokemon.count({
+          where: { userId: existing.userId, isInParty: true },
+        });
+        if (remainingParty === 0) {
+          const nextBoxed = await tx.pokemon.findFirst({
+            where: { userId: existing.userId, isInParty: false },
+            orderBy: { id: "asc" },
+            select: { id: true },
+          });
+          if (nextBoxed) {
+            await tx.pokemon.update({
+              where: { id: nextBoxed.id },
+              data: { isInParty: true },
+            });
+          }
+        }
+      }
+
+      return true;
+    });
   }
 
   async tradePokemon(
