@@ -311,4 +311,41 @@ describe("battles api (BattleEngine v2)", () => {
     expect(finished.event).toBe("finished");
     expect(await reader.done()).toBe(true);
   });
+
+  it("allows both trainers to enter a shared rematch room via POST /api/battles/:code/rematch", async () => {
+    await startWebLayer();
+    seedTrainer(userDataSource, 1, "ash", [11]);
+    seedTrainer(userDataSource, 2, "gary", [21]);
+    const code = await openRoom("6v6");
+    await call(`/api/battles/${code}/join`, { method: "POST", telegramId: 2 });
+    await call(`/api/battles/${code}/pokemon`, {
+      method: "POST",
+      telegramId: 1,
+      body: { pokemonIds: [11] },
+    });
+    await call(`/api/battles/${code}/pokemon`, {
+      method: "POST",
+      telegramId: 2,
+      body: { pokemonIds: [21] },
+    });
+    await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
+
+    const rematchA = await call(`/api/battles/${code}/rematch`, {
+      method: "POST",
+      telegramId: 1,
+    });
+    expect(rematchA.status).toBe(200);
+    const bodyA = (await rematchA.json()) as { room: ArenaRoomDto };
+    expect(bodyA.room.format).toBe("6v6");
+    expect(bodyA.room.participants).toHaveLength(1);
+
+    const rematchB = await call(`/api/battles/${code}/rematch`, {
+      method: "POST",
+      telegramId: 2,
+    });
+    expect(rematchB.status).toBe(200);
+    const bodyB = (await rematchB.json()) as { room: ArenaRoomDto };
+    expect(bodyB.room.code).toBe(bodyA.room.code);
+    expect(bodyB.room.participants).toHaveLength(2);
+  });
 });

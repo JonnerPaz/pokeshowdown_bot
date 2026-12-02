@@ -17,6 +17,7 @@ import {
   type ArenaFinishReason,
   type ArenaListener,
   type ArenaLogAction,
+  type ArenaLogEventKey,
   type ArenaParticipant,
   type ArenaRoom,
 } from "./arena.types.js";
@@ -138,6 +139,7 @@ export class ArenaService {
       finishReason: null,
       winnerTelegramId: null,
       rankingRecorded: false,
+      rematchCode: null,
       turnTimer: null,
     };
 
@@ -264,6 +266,37 @@ export class ArenaService {
     return room;
   }
 
+  public requestRematch(code: string, user: UserEntity): ArenaRoom {
+    const finishedRoom = this.findRoom(code);
+    const telegramId = this.requireTelegramId(user);
+    this.requireParticipant(finishedRoom, telegramId);
+
+    if (finishedRoom.status !== "finished") {
+      throw new ArenaError("invalid_state", 409, "Rematch is only available after the battle ends");
+    }
+    if (this.store.getActiveRoom(telegramId)) {
+      throw new ArenaError("already_in_room", 409, "You are already in an active room");
+    }
+
+    if (finishedRoom.rematchCode) {
+      const existing = this.store.get(finishedRoom.rematchCode);
+      if (existing && existing.status === "open") {
+        if (existing.participants.some((p) => p.telegramId === telegramId)) {
+          return existing;
+        }
+        if (existing.participants.length < 2) {
+          return this.joinRoom(existing.code, user);
+        }
+      }
+    }
+
+    const nextRoom = this.createRoom(user, finishedRoom.chatId, finishedRoom.format);
+    finishedRoom.rematchCode = nextRoom.code;
+    this.touch(finishedRoom);
+    this.emit({ type: "room", room: finishedRoom });
+    return nextRoom;
+  }
+
   // ---------------------------------------------------------------------------
   // Battle (simultaneous singles rounds + forced switches)
   // ---------------------------------------------------------------------------
@@ -289,6 +322,16 @@ export class ArenaService {
       "system",
       null,
       `Battle started (${room.format}): ${first.username} (${leadA.name}) vs ${second.username} (${leadB.name}).`,
+      {
+        eventKey: "battle_started",
+        params: {
+          format: room.format,
+          trainerA: first.username,
+          pokemonA: leadA.name,
+          trainerB: second.username,
+          pokemonB: leadB.name,
+        },
+      },
     );
     this.armTurnTimer(room);
   }
@@ -408,9 +451,10 @@ export class ArenaService {
     this.touch(room);
 
     const logKind: ArenaLogAction = isForcedSwitchPhase ? "switch" : "round";
-    for (const msg of resolution.logMessages) {
-      this.appendLog(room, logKind, null, msg);
-    }
+    resolution.logMessages.forEach((msg, index) => {
+      const ev = resolution.events[index];
+      this.appendLog(room, logKind, null, msg, ev ? { event: ev } : undefined);
+    });
 
     await this.afterPhase(room, resolution.events);
     return resolution.events;
@@ -532,6 +576,12 @@ export class ArenaService {
         presentWinner
           ? `${abandoned[0]!.username} missed two turns in a row. ${presentWinner.username} wins by abandonment.`
           : `Both trainers timed out. No contest.`,
+        presentWinner
+          ? {
+              eventKey: "abandoned_win",
+              params: { loser: abandoned[0]!.username, winner: presentWinner.username },
+            }
+          : { eventKey: "abandoned_draw" },
       );
       await this.finishBattle(
         room,
@@ -560,6 +610,7 @@ export class ArenaService {
         "timeout",
         missing.telegramId,
         `${missing.username} timed out and acted automatically.`,
+        { eventKey: "timeout_auto", params: { trainer: missing.username } },
       );
     }
 
@@ -772,6 +823,11 @@ export class ArenaService {
     action: ArenaLogAction,
     telegramId: number | null,
     message: string,
+    meta?: {
+      event?: BattleEvent | undefined;
+      eventKey?: ArenaLogEventKey | undefined;
+      params?: Record<string, string | number> | undefined;
+    },
   ): void {
     room.log.push({
       revision: room.revision,
@@ -780,6 +836,9 @@ export class ArenaService {
       telegramId,
       action,
       message,
+      ...(meta?.event ? { event: meta.event } : {}),
+      ...(meta?.eventKey ? { eventKey: meta.eventKey } : {}),
+      ...(meta?.params ? { params: meta.params } : {}),
     });
   }
 

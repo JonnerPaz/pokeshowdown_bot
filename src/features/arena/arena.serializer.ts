@@ -10,6 +10,7 @@ import type {
   ArenaFinishReason,
   ArenaLogAction,
   ArenaLogEntry,
+  ArenaLogEventKey,
   ArenaParticipant,
   ArenaRoom,
   ArenaRoomStatus,
@@ -70,6 +71,9 @@ export interface ArenaLogDto {
   telegramId: string | null;
   action: ArenaLogAction;
   message: string;
+  event?: BattleEvent | undefined;
+  eventKey?: ArenaLogEventKey | undefined;
+  params?: Record<string, string | number> | undefined;
 }
 
 export interface ArenaResultDto {
@@ -91,6 +95,7 @@ export interface ArenaRoomDto {
   turn: ArenaTurnDto | null;
   log: ArenaLogDto[];
   result: ArenaResultDto | null;
+  rematchCode: string | null;
 }
 
 export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
@@ -122,6 +127,7 @@ export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
             reason: room.finishReason,
           }
         : null,
+    rematchCode: room.rematchCode,
   };
 }
 
@@ -188,5 +194,8 @@ function serializeLogEntry(entry: ArenaLogEntry): ArenaLogDto {
     telegramId: entry.telegramId === null ? null : String(entry.telegramId),
     action: entry.action,
     message: entry.message,
+    ...(entry.event ? { event: { ...entry.event } } : {}),
+    ...(entry.eventKey ? { eventKey: entry.eventKey } : {}),
+    ...(entry.params ? { params: { ...entry.params } } : {}),
   };
 }

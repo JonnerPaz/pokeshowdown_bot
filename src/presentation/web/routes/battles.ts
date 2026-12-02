@@ -138,6 +138,14 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
   );
 
   router.post(
+    "/:code/rematch",
+    route((req, res) => {
+      const room = arena.requestRematch(codeOf(req), localsOf(res).user);
+      res.status(200).json({ room: serializeRoom(room) });
+    }),
+  );
+
+  router.post(
     "/:code/ticket",
     route((req, res) => {
       const { telegramId } = localsOf(res);

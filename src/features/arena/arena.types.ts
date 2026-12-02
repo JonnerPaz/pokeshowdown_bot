@@ -24,6 +24,9 @@ export interface ArenaParticipant {
 
 export type ArenaLogAction = "round" | "switch" | "timeout" | "system";
 
+export type ArenaLogEventKey =
+  "battle_started" | "abandoned_win" | "abandoned_draw" | "timeout_auto";
+
 export interface ArenaLogEntry {
   revision: number;
   at: number;
@@ -31,6 +34,9 @@ export interface ArenaLogEntry {
   telegramId: number | null;
   action: ArenaLogAction;
   message: string;
+  event?: BattleEvent | undefined;
+  eventKey?: ArenaLogEventKey | undefined;
+  params?: Record<string, string | number> | undefined;
 }
 
 export interface ArenaRoom {
@@ -51,6 +57,7 @@ export interface ArenaRoom {
   finishReason: ArenaFinishReason | null;
   winnerTelegramId: number | null;
   rankingRecorded: boolean;
+  rematchCode: string | null;
   turnTimer: NodeJS.Timeout | null;
 }
 

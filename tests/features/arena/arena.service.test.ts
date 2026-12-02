@@ -286,4 +286,39 @@ describe("ArenaService (3v3 / 6v6 simultaneous singles)", () => {
     expect(() => service.getRoomFor(longRoom.code, 1)).toThrow(ArenaError);
     service.destroy();
   });
+
+  it("links both trainers into the same open room on rematch and emits structured log metadata", async () => {
+    const service = new ArenaService({
+      battleService: createArenaPort(),
+      rng: () => 0.5,
+      sweepIntervalMs: 0,
+    });
+    const ash = makeTrainer(1, "ash");
+    const gary = makeTrainer(2, "gary");
+
+    const room = service.createRoom(ash, -1001, "6v6");
+    service.joinRoom(room.code, gary);
+    await service.pickTeam(room.code, ash, [11]);
+    await service.pickTeam(room.code, gary, [21]);
+    await service.submitAction(room.code, ash, { type: "move", moveIndex: 0 });
+    await service.submitAction(room.code, gary, { type: "move", moveIndex: 0 });
+
+    const roundLog = room.log.find((entry) => entry.action === "round");
+    expect(roundLog?.event).toBeDefined();
+    expect(room.log[0]?.eventKey).toBe("battle_started");
+
+    await service.leaveRoom(room.code, gary);
+    expect(room.status).toBe("finished");
+
+    const rematchA = service.requestRematch(room.code, ash);
+    expect(rematchA.code).not.toBe(room.code);
+    expect(rematchA.format).toBe("6v6");
+    expect(rematchA.chatId).toBe(-1001);
+    expect(room.rematchCode).toBe(rematchA.code);
+
+    const rematchB = service.requestRematch(room.code, gary);
+    expect(rematchB.code).toBe(rematchA.code);
+    expect(rematchB.participants).toHaveLength(2);
+    service.destroy();
+  });
 });
