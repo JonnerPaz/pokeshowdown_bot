@@ -6,6 +6,18 @@ import type { RoomStreamStatus } from "./sse.js";
 export type View = "home" | "room" | "error";
 export type StreamState = "off" | RoomStreamStatus;
 
+export interface RoundAnimationState {
+  revision: number;
+  damagedTrainerIds: string[];
+  critTrainerIds: string[];
+  healedTrainerIds: string[];
+  buffTrainerIds: string[];
+  /** Floating badge text per trainerId (e.g. "-42 HP", "+24 HP"). */
+  floatByTrainerId: Record<string, string>;
+  /** Previous HP percentage per trainerId so HP bars transition smoothly after render. */
+  prevHpPercentByTrainerId: Record<string, number>;
+}
+
 export interface AppState {
   view: View;
   profile: SerializedProfile | null;
@@ -19,4 +31,6 @@ export interface AppState {
   busy: boolean;
   streamStatus: StreamState;
   confirmLeave: boolean;
+  copiedCode: boolean;
+  roundAnimation: RoundAnimationState | null;
 }

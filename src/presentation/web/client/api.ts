@@ -95,6 +95,13 @@ export class ArenaApi {
     return body.room;
   }
 
+  public async rematch(code: string): Promise<ArenaRoomDto> {
+    const body = await this.request<RoomEnvelope>(`/battles/${encodeURIComponent(code)}/rematch`, {
+      method: "POST",
+    });
+    return body.room;
+  }
+
   public getStreamTicket(code: string): Promise<TicketEnvelope> {
     return this.request<TicketEnvelope>(`/battles/${encodeURIComponent(code)}/ticket`, {
       method: "POST",

@@ -33,6 +33,13 @@ export interface TelegramHapticFeedback {
   selectionChanged(): void;
 }
 
+export interface TelegramBackButton {
+  show(): void;
+  hide(): void;
+  onClick(callback: () => void): void;
+  offClick(callback: () => void): void;
+}
+
 export interface TelegramWebApp {
   initData: string;
   initDataUnsafe: {
@@ -43,6 +50,7 @@ export interface TelegramWebApp {
   colorScheme: "light" | "dark";
   themeParams: TelegramThemeParams;
   HapticFeedback?: TelegramHapticFeedback;
+  BackButton?: TelegramBackButton;
   ready(): void;
   expand(): void;
   close(): void;

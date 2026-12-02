@@ -8,6 +8,7 @@ import { renderLoading, renderScreen } from "./render.js";
 import { subscribeToRoom } from "./sse.js";
 import { getTelegramWebApp } from "./telegram.js";
 import type { TelegramThemeParams } from "./telegram.js";
+import type { RoundAnimationState } from "./types.js";
 import type { AppState } from "./types.js";
 
 const THEME_VARIABLES: Array<[string, keyof TelegramThemeParams]> = [
@@ -45,10 +46,14 @@ const state: AppState = {
   busy: false,
   streamStatus: "off",
   confirmLeave: false,
+  copiedCode: false,
+  roundAnimation: null,
 };
 
 let stopStream: (() => void) | null = null;
 let lastErrorCode: string | null = null;
+let animClearTimer: number | null = null;
+let copyResetTimer: number | null = null;
 const refreshedRooms = new Set<string>();
 
 function applyTheme(): void {
@@ -71,8 +76,49 @@ function applyTheme(): void {
 
 function render(): void {
   appRoot.innerHTML = renderScreen(state, t);
+  animateHpBars();
   updateCountdowns();
   scrollBattleLog();
+  syncBackButton();
+}
+
+function animateHpBars(): void {
+  const fills = appRoot.querySelectorAll<HTMLElement>(".hp-fill[data-target-width]");
+  if (fills.length === 0) return;
+
+  requestAnimationFrame(() => {
+    for (const fill of fills) {
+      const target = fill.dataset.targetWidth;
+      if (target !== undefined) {
+        fill.style.width = `${target}%`;
+      }
+    }
+  });
+}
+
+function handleBackButton(): void {
+  if (state.view !== "room" || !state.room) return;
+  if (state.confirmLeave) {
+    state.confirmLeave = false;
+    render();
+    return;
+  }
+  if (state.room.status === "finished") {
+    goHome();
+    return;
+  }
+  state.confirmLeave = true;
+  render();
+}
+
+function syncBackButton(): void {
+  const backButton = telegram?.BackButton;
+  if (!backButton) return;
+  if (state.view === "room" && state.room) {
+    backButton.show();
+  } else {
+    backButton.hide();
+  }
 }
 
 function showLoading(): void {
@@ -167,10 +213,83 @@ async function withBusy<T>(operation: () => Promise<T>): Promise<BusyResult<T>> 
   }
 }
 
+function hpPercentOf(currentHp: number, maxHp: number): number {
+  if (maxHp <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((currentHp / maxHp) * 100)));
+}
+
+function buildRoundAnimation(
+  previousRoom: ArenaRoomDto | null,
+  nextRoom: ArenaRoomDto,
+): RoundAnimationState | null {
+  const nextBattle = nextRoom.battle;
+  if (!nextBattle) return null;
+  if (!previousRoom?.battle || previousRoom.code !== nextRoom.code) return null;
+  if (nextRoom.revision <= previousRoom.revision) return null;
+
+  const events = nextBattle.lastRoundEvents;
+  if (events.length === 0) return null;
+
+  const damaged = new Set<string>();
+  const crit = new Set<string>();
+  const healed = new Set<string>();
+  const buffed = new Set<string>();
+  const floatTotals = new Map<string, number>();
+
+  for (const ev of events) {
+    if (ev.kind === "damage") {
+      const id = String(ev.targetTrainerId);
+      damaged.add(id);
+      if (ev.isCritical) crit.add(id);
+      floatTotals.set(id, (floatTotals.get(id) ?? 0) - ev.damage);
+    } else if (ev.kind === "recoil" || ev.kind === "status_damage") {
+      const id = String(ev.trainerId);
+      damaged.add(id);
+      floatTotals.set(id, (floatTotals.get(id) ?? 0) - ev.damage);
+    } else if (ev.kind === "heal") {
+      const id = String(ev.trainerId);
+      healed.add(id);
+      floatTotals.set(id, (floatTotals.get(id) ?? 0) + ev.amount);
+    } else if (ev.kind === "stat_change") {
+      buffed.add(String(ev.targetTrainerId));
+    }
+  }
+
+  const floatByTrainerId: Record<string, string> = {};
+  for (const [id, net] of floatTotals) {
+    if (net < 0) floatByTrainerId[id] = `${net} HP`;
+    else if (net > 0) floatByTrainerId[id] = `+${net} HP`;
+  }
+
+  const prevBattle = previousRoom.battle;
+  const prevHpPercentByTrainerId: Record<string, number> = {
+    [prevBattle.trainerA.telegramId]: hpPercentOf(
+      prevBattle.trainerA.pokemon.currentHp,
+      prevBattle.trainerA.pokemon.maxHp,
+    ),
+    [prevBattle.trainerB.telegramId]: hpPercentOf(
+      prevBattle.trainerB.pokemon.currentHp,
+      prevBattle.trainerB.pokemon.maxHp,
+    ),
+  };
+
+  return {
+    revision: nextRoom.revision,
+    damagedTrainerIds: [...damaged],
+    critTrainerIds: [...crit],
+    healedTrainerIds: [...healed],
+    buffTrainerIds: [...buffed],
+    floatByTrainerId,
+    prevHpPercentByTrainerId,
+  };
+}
+
 function enterRoom(room: ArenaRoomDto): void {
   state.room = room;
   state.view = "room";
   state.confirmLeave = false;
+  state.copiedCode = false;
+  state.roundAnimation = null;
   const myId = state.profile?.user.telegramId;
   const me = room.participants.find((p) => p.telegramId === myId);
   state.draftTeamIds = me?.pokemonIds.length ? [...me.pokemonIds] : [];
@@ -182,7 +301,19 @@ function enterRoom(room: ArenaRoomDto): void {
 function applyRoom(room: ArenaRoomDto): void {
   if (state.room && state.room.code === room.code && room.revision < state.room.revision) return;
 
-  const previousStatus = state.room?.status;
+  const previousRoom = state.room;
+  const previousStatus = previousRoom?.status;
+  const roundAnim = buildRoundAnimation(previousRoom, room);
+  if (roundAnim) {
+    state.roundAnimation = roundAnim;
+    if (animClearTimer !== null) window.clearTimeout(animClearTimer);
+    animClearTimer = window.setTimeout(() => {
+      state.roundAnimation = null;
+      animClearTimer = null;
+      render();
+    }, 1100);
+  }
+
   state.room = room;
   state.view = "room";
   if (previousStatus !== undefined && previousStatus !== room.status) {
@@ -335,6 +466,73 @@ async function leaveRoom(): Promise<void> {
   goHome();
 }
 
+async function requestRematch(): Promise<void> {
+  const code = state.room?.code;
+  if (!code) return;
+  refreshedRooms.clear();
+  const result = await withBusy(() => api.rematch(code));
+  if (!result.ok) return;
+  haptic("success");
+  enterRoom(result.value);
+}
+
+async function copyCode(): Promise<void> {
+  const code = state.room?.code;
+  if (!code) return;
+
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(code);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+  }
+
+  if (!copied) {
+    const input = document.createElement("textarea");
+    input.value = code;
+    input.setAttribute("readonly", "");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    }
+    document.body.removeChild(input);
+  }
+
+  if (copied) {
+    haptic("selection");
+    state.copiedCode = true;
+    if (copyResetTimer !== null) window.clearTimeout(copyResetTimer);
+    copyResetTimer = window.setTimeout(() => {
+      state.copiedCode = false;
+      copyResetTimer = null;
+      render();
+    }, 1800);
+    render();
+  }
+}
+
+async function resyncActiveRoom(): Promise<void> {
+  if (state.view !== "room" || !state.room || state.room.status === "finished") return;
+  const code = state.room.code;
+  try {
+    const latest = await api.getRoom(code);
+    applyRoom(latest);
+    if (latest.status !== "finished" && state.streamStatus !== "live") {
+      attachStream(latest.code);
+    }
+  } catch {
+    // Keep current view; SSE will recover or notify if the room expired.
+  }
+}
+
 function goHome(): void {
   stopStream?.();
   stopStream = null;
@@ -344,6 +542,8 @@ function goHome(): void {
   state.streamStatus = "off";
   state.notice = null;
   state.confirmLeave = false;
+  state.copiedCode = false;
+  state.roundAnimation = null;
   telegram?.disableClosingConfirmation?.();
   render();
 }
@@ -422,6 +622,12 @@ function handleCommand(command: string, element: HTMLElement): void {
     case "play-again":
       void createRoom();
       break;
+    case "rematch":
+      void requestRematch();
+      break;
+    case "copy-code":
+      void copyCode();
+      break;
     case "share":
       shareCode();
       break;
@@ -488,6 +694,18 @@ appRoot.addEventListener("submit", (event) => {
   event.preventDefault();
   const code = new FormData(form).get("code");
   if (typeof code === "string") void joinRoom(code);
+});
+
+telegram?.BackButton?.onClick(handleBackButton);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    void resyncActiveRoom();
+  }
+});
+
+window.addEventListener("online", () => {
+  void resyncActiveRoom();
 });
 
 setInterval(updateCountdowns, 1_000);

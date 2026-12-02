@@ -1272,3 +1272,131 @@ ul {
 .forced-switch-card {
   border-color: var(--warning);
 }
+
+/* Phase 1 Visual Polish: fighter stats, ability, HP transitions & round animations */
+.sprite-stage {
+  position: relative;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.fighter-ability {
+  font-size: 0.72rem;
+  color: var(--hint);
+  margin-bottom: 4px;
+  text-transform: capitalize;
+}
+
+.fighter-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 8px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--hint);
+}
+
+.hp-fill {
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.damage-float {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 6px 14px rgba(220, 38, 38, 0.35);
+  pointer-events: none;
+  animation: float-up 1s ease-out forwards;
+}
+
+.damage-float.is-crit {
+  background: #f59e0b;
+  box-shadow: 0 6px 14px rgba(245, 158, 11, 0.4);
+}
+
+.damage-float.is-heal {
+  background: var(--success);
+  box-shadow: 0 6px 14px rgba(22, 163, 74, 0.35);
+}
+
+.fighter.hit-shake {
+  animation: hit-shake 380ms ease-in-out;
+}
+
+.fighter.hit-crit {
+  animation:
+    hit-shake 380ms ease-in-out,
+    hit-crit 550ms ease-out;
+}
+
+.fighter.buff-pulse {
+  animation: buff-pulse 520ms ease-out;
+}
+
+@keyframes hit-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes hit-crit {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 12px rgba(245, 158, 11, 0);
+  }
+}
+
+@keyframes buff-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(22, 163, 74, 0);
+  }
+}
+
+@keyframes float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.9);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  80% {
+    opacity: 1;
+    transform: translateY(-10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.95);
+  }
+}

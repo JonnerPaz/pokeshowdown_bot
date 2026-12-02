@@ -1,5 +1,6 @@
 import { getTypeEffectiveness } from "../../../domain/battle/typeEffectiveness.js";
 import type {
+  BattleEvent,
   BattleMove,
   BattlePokemonStats,
   StatStageKey,
@@ -7,6 +8,7 @@ import type {
 } from "../../../domain/battle/types.js";
 import type {
   ArenaBattleTrainerDto,
+  ArenaLogDto,
   ArenaParticipantDto,
   ArenaRoomDto,
 } from "../../../features/arena/arena.serializer.js";
@@ -203,6 +205,7 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
       <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}</span>
       <div class="room-code">${escapeHtml(room.code)}</div>
       <div class="code-actions">
+        <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
         <button type="button" class="btn btn-small btn-primary" data-command="share">${escapeHtml(t("shareInvite"))}</button>
       </div>
     </section>
@@ -359,9 +362,9 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
     </section>
 
     <section class="arena">
-      ${renderFighter(mine, true, !iAlreadySubmitted, t)}
+      ${renderFighter(mine, true, !iAlreadySubmitted, state, t)}
       <div class="arena-mid" aria-hidden="true">VS</div>
-      ${renderFighter(rival, false, false, t)}
+      ${renderFighter(rival, false, false, state, t)}
     </section>
 
     ${
@@ -476,6 +479,7 @@ function renderFighter(
   trainer: ArenaBattleTrainerDto,
   isMe: boolean,
   active: boolean,
+  state: AppState,
   t: Translator,
 ): string {
   const pokemon = trainer.pokemon;
@@ -484,6 +488,23 @@ function renderFighter(
       ? Math.max(0, Math.min(100, Math.round((pokemon.currentHp / pokemon.maxHp) * 100)))
       : 0;
   const hpState = percent <= 25 ? "low" : percent <= 50 ? "mid" : "high";
+
+  const anim = state.roundAnimation;
+  const isDamaged = Boolean(anim?.damagedTrainerIds.includes(trainer.telegramId));
+  const isCrit = Boolean(anim?.critTrainerIds.includes(trainer.telegramId));
+  const isHealed = Boolean(anim?.healedTrainerIds.includes(trainer.telegramId));
+  const isBuffed = Boolean(anim?.buffTrainerIds.includes(trainer.telegramId));
+  const animClasses = [
+    isDamaged ? "hit-shake" : "",
+    isCrit ? "hit-crit" : "",
+    isHealed || isBuffed ? "buff-pulse" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const floatBadge = anim?.floatByTrainerId[trainer.telegramId];
+  const prevPercent = anim?.prevHpPercentByTrainerId[trainer.telegramId];
+  const initialWidth = prevPercent !== undefined ? prevPercent : percent;
 
   const teamDots = trainer.team
     .map((mon, idx) => {
@@ -510,20 +531,149 @@ function renderFighter(
     })
     .join("");
 
-  return `<article class="fighter ${isMe ? "is-me" : ""} ${active ? "active" : ""} ${pokemon.currentHp <= 0 ? "fainted" : ""}">
+  const statsStrip = `<div class="fighter-stats">
+    <span>${escapeHtml(t("statAtk"))} ${pokemon.attack}</span>
+    <span>${escapeHtml(t("statDef"))} ${pokemon.defense}</span>
+    <span>${escapeHtml(t("statSpa"))} ${pokemon.specialAttack}</span>
+    <span>${escapeHtml(t("statSpd"))} ${pokemon.specialDefense}</span>
+    <span>${escapeHtml(t("statSpe"))} ${pokemon.speed}</span>
+  </div>`;
+
+  return `<article class="fighter ${isMe ? "is-me" : ""} ${active ? "active" : ""} ${pokemon.currentHp <= 0 ? "fainted" : ""} ${animClasses}">
     <div class="fighter-head">
       <span class="fighter-role">${escapeHtml(isMe ? t("you") : t("rival"))}</span>
       <span class="fighter-trainer">@${escapeHtml(trainer.name)}</span>
     </div>
     <div class="team-dots" aria-hidden="true">${teamDots}</div>
-    ${spriteImg(pokemon.spriteUrl, pokemon.name, "fighter-sprite")}
+    <div class="sprite-stage">
+      ${spriteImg(pokemon.spriteUrl, pokemon.name, "fighter-sprite")}
+      ${floatBadge ? `<span class="damage-float ${isHealed ? "is-heal" : isCrit ? "is-crit" : ""}">${escapeHtml(floatBadge)}</span>` : ""}
+    </div>
     <h3 class="fighter-name">${pokemon.isShiny ? "&#10022; " : ""}${escapeHtml(pokemon.name)} <small>Lv.${pokemon.level}</small></h3>
+    <div class="fighter-ability">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(pokemon.ability)}</div>
     <div class="type-row">${typeChips(pokemon.types)}${statusPill}</div>
     <div class="hp-row"><span>${escapeHtml(t("hp"))}</span><strong>${pokemon.currentHp} / ${pokemon.maxHp}</strong></div>
-    <div class="hp-track"><div class="hp-fill ${hpState}" style="width: ${percent}%"></div></div>
+    <div class="hp-track"><div class="hp-fill ${hpState}" style="width: ${initialWidth}%" data-target-width="${percent}"></div></div>
+    ${statsStrip}
     ${stagePills ? `<div class="buff-row">${stagePills}</div>` : ""}
     ${pokemon.currentHp <= 0 ? '<div class="ko">K.O.</div>' : ""}
   </article>`;
+}
+
+function localizedStatusName(status: StatusCondition, t: Translator): string {
+  switch (status) {
+    case "burn":
+      return t("statusBurn");
+    case "paralysis":
+      return t("statusParalysis");
+    case "poison":
+      return t("statusPoison");
+    case "sleep":
+      return t("statusSleep");
+    case "freeze":
+      return t("statusFreeze");
+  }
+}
+
+function localizedStatName(stat: StatStageKey, t: Translator): string {
+  switch (stat) {
+    case "attack":
+      return t("statAtk");
+    case "defense":
+      return t("statDef");
+    case "specialAttack":
+      return t("statSpa");
+    case "specialDefense":
+      return t("statSpd");
+    case "speed":
+      return t("statSpe");
+  }
+}
+
+function formatBattleEvent(event: BattleEvent, t: Translator): string {
+  switch (event.kind) {
+    case "switched":
+      return t("logSwitched", { trainer: event.trainerName, pokemon: event.pokemonName });
+    case "ability_triggered":
+      return t("logAbilityTriggered", {
+        pokemon: event.pokemonName,
+        ability: event.ability,
+        detail: event.detail,
+      });
+    case "status_blocked":
+      if (event.status === "sleep")
+        return t("logStatusBlockedSleep", { pokemon: event.pokemonName });
+      if (event.status === "freeze") {
+        return t("logStatusBlockedFreeze", { pokemon: event.pokemonName });
+      }
+      return t("logStatusBlockedPar", { pokemon: event.pokemonName });
+    case "status_cured":
+      if (event.status === "sleep") return t("logStatusCuredSleep", { pokemon: event.pokemonName });
+      return t("logStatusCuredFreeze", { pokemon: event.pokemonName });
+    case "move_used":
+      return t("logMoveUsed", { pokemon: event.pokemonName, move: event.moveName });
+    case "missed":
+      return t("logMissed", { pokemon: event.pokemonName, move: event.moveName });
+    case "protected":
+      return t("logProtected", { pokemon: event.pokemonName });
+    case "immune":
+      return t("logImmune", { target: event.targetName });
+    case "damage": {
+      const notes: string[] = [];
+      if (event.isCritical) notes.push(t("logCritNote"));
+      if (event.typeMultiplier >= 2) notes.push(t("logSuperEffNote"));
+      else if (event.typeMultiplier > 0 && event.typeMultiplier < 1) {
+        notes.push(t("logNotVeryEffNote"));
+      }
+      if (event.sturdySaved) notes.push(t("logSturdyNote"));
+      return t("logDamage", {
+        target: event.targetName,
+        damage: event.damage,
+        notes: notes.length > 0 ? ` (${notes.join(", ")})` : "",
+      });
+    }
+    case "status_inflicted":
+      return t("logStatusInflicted", {
+        target: event.targetName,
+        status: localizedStatusName(event.status, t),
+      });
+    case "stat_change": {
+      const stat = localizedStatName(event.stat, t);
+      if (event.stages >= 2) return t("logStatRoseSharply", { target: event.targetName, stat });
+      if (event.stages > 0) return t("logStatRose", { target: event.targetName, stat });
+      if (event.stages <= -2) return t("logStatFellSharply", { target: event.targetName, stat });
+      return t("logStatFell", { target: event.targetName, stat });
+    }
+    case "heal":
+      return t("logHeal", { pokemon: event.pokemonName, amount: event.amount });
+    case "recoil":
+      return t("logRecoil", { pokemon: event.pokemonName, damage: event.damage });
+    case "status_damage":
+      return t("logStatusDamage", {
+        pokemon: event.pokemonName,
+        damage: event.damage,
+        status: localizedStatusName(event.status, t),
+      });
+    case "fainted":
+      return t("logFainted", { pokemon: event.pokemonName });
+  }
+}
+
+export function formatLogEntryText(entry: ArenaLogDto, t: Translator): string {
+  if (entry.event) return formatBattleEvent(entry.event, t);
+  if (entry.eventKey === "battle_started" && entry.params) {
+    return t("logBattleStarted", entry.params);
+  }
+  if (entry.eventKey === "abandoned_win" && entry.params) {
+    return t("logAbandonedWin", entry.params);
+  }
+  if (entry.eventKey === "abandoned_draw") {
+    return t("logAbandonedDraw");
+  }
+  if (entry.eventKey === "timeout_auto" && entry.params) {
+    return t("logTimeoutAuto", entry.params);
+  }
+  return stripBattleMarkdown(entry.message);
 }
 
 function renderLog(room: ArenaRoomDto, t: Translator): string {
@@ -536,7 +686,7 @@ function renderLog(room: ArenaRoomDto, t: Translator): string {
     .map(
       (entry) => `<li class="log-entry ${escapeHtml(entry.action)}">
         <span class="log-icon" aria-hidden="true">${LOG_ICONS[entry.action] ?? "&#9679;"}</span>
-        <span class="log-text">${escapeHtml(stripBattleMarkdown(entry.message))}</span>
+        <span class="log-text">${escapeHtml(formatLogEntryText(entry, t))}</span>
       </li>`,
     )
     .join("");
@@ -555,11 +705,13 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
 
   const arena = battle
     ? `<section class="arena finished">
-        ${renderFighter(battle.trainerA, battle.trainerA.telegramId === myId, false, t)}
+        ${renderFighter(battle.trainerA, battle.trainerA.telegramId === myId, false, state, t)}
         <div class="arena-mid" aria-hidden="true">VS</div>
-        ${renderFighter(battle.trainerB, battle.trainerB.telegramId === myId, false, t)}
+        ${renderFighter(battle.trainerB, battle.trainerB.telegramId === myId, false, state, t)}
       </section>`
     : "";
+
+  const rematchLabel = room.rematchCode ? t("rematchPending") : t("rematch");
 
   return `<section class="card result-card ${outcome}">
       <div class="result-icon" aria-hidden="true">${icon}</div>
@@ -568,7 +720,8 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
     </section>
     ${arena}
     <div class="footer-actions">
-      <button type="button" class="btn btn-primary btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>
+      ${battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
+      <button type="button" class="btn ${battle ? "btn-ghost" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>
       <button type="button" class="btn btn-ghost btn-block" data-command="home">${escapeHtml(t("backHome"))}</button>
     </div>`;
 }
