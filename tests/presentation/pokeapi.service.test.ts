@@ -81,12 +81,14 @@ describe("PokeApiService form-suffixed species resolution", () => {
     internal.api.getPokemonSpeciesByName = vi.fn().mockImplementation(async (name: string) => {
       if (name === "pumpkaboo") {
         return {
+          name: "pumpkaboo",
           evolution_chain: { url: "https://pokeapi.co/api/v2/evolution-chain/366/" },
           varieties: [{ is_default: true, pokemon: { name: "pumpkaboo-average" } }],
         };
       }
       if (name === "gourgeist") {
         return {
+          name: "gourgeist",
           evolution_chain: { url: "https://pokeapi.co/api/v2/evolution-chain/366/" },
           varieties: [{ is_default: true, pokemon: { name: "gourgeist-average" } }],
         };

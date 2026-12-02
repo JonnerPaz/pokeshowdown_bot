@@ -6,14 +6,33 @@ import { getBallUserField, type BallType } from "../../domain/items/ballTypes.js
 import { normalizeTelegramUsername } from "../../features/common/stringHelper.js";
 
 export class UserDataSourceImpl implements UserDataSource {
-  public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
-    const user = await prisma.user.findUnique({
-      where: { telegramId: BigInt(telegramId) },
-      include: { pokemons: { orderBy: { id: "asc" } } },
-    });
-
-    if (!user) return null;
-
+  private hydrateUser(user: {
+    id: number;
+    telegramId: bigint | null;
+    username: string;
+    createdAt: Date;
+    updatedAt: Date;
+    pokeballs: number;
+    greatballs: number;
+    ultraballs: number;
+    masterballs: number;
+    lastDailyAt: Date | null;
+    dailyStreak: number;
+    wins: number;
+    losses: number;
+    buddyPokemonId: number | null;
+    pokemons: Array<{
+      id: number;
+      name: string;
+      types: string[];
+      ability: string;
+      sprites: unknown;
+      isShiny: boolean;
+      timesCaught: number;
+      nickname: string | null;
+      isInParty: boolean;
+    }>;
+  }): UserEntity {
     const pokemons = user.pokemons.map((pokemon) => {
       const { nickname, ...pokemonData } = pokemon;
       const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
@@ -23,11 +42,22 @@ export class UserDataSourceImpl implements UserDataSource {
         ...(nickname && { nickname }),
       });
     });
+
     return new UserEntity({
       ...user,
       telegramId: user.telegramId !== null ? Number(user.telegramId) : null,
       pokemons,
     });
+  }
+
+  public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
+    const user = await prisma.user.findUnique({
+      where: { telegramId: BigInt(telegramId) },
+      include: { pokemons: { orderBy: { id: "asc" } } },
+    });
+
+    if (!user) return null;
+    return this.hydrateUser(user);
   }
 
   public async findUserByUsername(username: string): Promise<UserEntity | null> {
@@ -40,21 +70,7 @@ export class UserDataSourceImpl implements UserDataSource {
     });
 
     if (!user) return null;
-
-    const pokemons = user.pokemons.map((pokemon) => {
-      const { nickname, ...pokemonData } = pokemon;
-      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-      return PokemonEntity.fromObject({
-        ...pokemonData,
-        sprites,
-        ...(nickname && { nickname }),
-      });
-    });
-    return new UserEntity({
-      ...user,
-      telegramId: user.telegramId !== null ? Number(user.telegramId) : null,
-      pokemons,
-    });
+    return this.hydrateUser(user);
   }
 
   public async createUser(user: UserEntity): Promise<UserEntity> {
@@ -80,6 +96,9 @@ export class UserDataSourceImpl implements UserDataSource {
         ability: entity.ability,
         sprites: entity.sprites,
         timesCaught: entity.timesCaught,
+        isShiny: entity.isShiny,
+        nickname: entity.nickname ?? null,
+        isInParty: entity.isInParty,
       };
     });
 
@@ -105,21 +124,7 @@ export class UserDataSourceImpl implements UserDataSource {
       include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
-    const createdPokemons = createdUser.pokemons.map((pokemon) => {
-      const { nickname, ...createdData } = pokemon;
-      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-      return PokemonEntity.fromObject({
-        ...createdData,
-        sprites,
-        ...(nickname && { nickname }),
-      });
-    });
-
-    return new UserEntity({
-      ...createdUser,
-      telegramId: createdUser.telegramId !== null ? Number(createdUser.telegramId) : null,
-      pokemons: createdPokemons,
-    });
+    return this.hydrateUser(createdUser);
   }
 
   public async updateUser(user: UserEntity, data: Partial<UserEntity>): Promise<UserEntity> {
@@ -158,21 +163,7 @@ export class UserDataSourceImpl implements UserDataSource {
       include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
-    const pokemons = updatedUser.pokemons.map((pokemon) => {
-      const { nickname, ...pokemonData } = pokemon;
-      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-      return PokemonEntity.fromObject({
-        ...pokemonData,
-        sprites,
-        ...(nickname && { nickname }),
-      });
-    });
-
-    return new UserEntity({
-      ...updatedUser,
-      telegramId: updatedUser.telegramId !== null ? Number(updatedUser.telegramId) : null,
-      pokemons,
-    });
+    return this.hydrateUser(updatedUser);
   }
 
   public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity | null> {
@@ -227,21 +218,7 @@ export class UserDataSourceImpl implements UserDataSource {
       include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
-    const pokemons = updatedUser.pokemons.map((pokemon) => {
-      const { nickname, ...pokemonData } = pokemon;
-      const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-      return PokemonEntity.fromObject({
-        ...pokemonData,
-        sprites,
-        ...(nickname && { nickname }),
-      });
-    });
-
-    return new UserEntity({
-      ...updatedUser,
-      telegramId: updatedUser.telegramId !== null ? Number(updatedUser.telegramId) : null,
-      pokemons,
-    });
+    return this.hydrateUser(updatedUser);
   }
 
   public async claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean> {
@@ -275,22 +252,7 @@ export class UserDataSourceImpl implements UserDataSource {
       include: { pokemons: { orderBy: { id: "asc" } } },
     });
 
-    return users.map((user) => {
-      const pokemons = user.pokemons.map((pokemon) => {
-        const { nickname, ...pokemonData } = pokemon;
-        const sprites = JSON.parse(JSON.stringify(pokemon.sprites));
-        return PokemonEntity.fromObject({
-          ...pokemonData,
-          sprites,
-          ...(nickname && { nickname }),
-        });
-      });
-      return new UserEntity({
-        ...user,
-        telegramId: user.telegramId !== null ? Number(user.telegramId) : null,
-        pokemons,
-      });
-    });
+    return users.map((user) => this.hydrateUser(user));
   }
 
   public async deleteUserByTelegramId(telegramId: number | bigint): Promise<void> {

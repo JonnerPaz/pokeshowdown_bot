@@ -194,14 +194,15 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
       res.write(`id: ${revision}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
     };
 
+    const snapshot = serializeRoom(room);
     if (room.status === "finished") {
-      writeEvent("finished", serializeRoom(room), room.revision);
+      writeEvent("finished", snapshot, room.revision);
       cleanup();
       res.end();
       return;
     }
 
-    writeEvent("snapshot", serializeRoom(room), room.revision);
+    writeEvent("snapshot", snapshot, room.revision);
 
     unsubscribe = arena.subscribe(code, (event) => {
       if (!event.room.participants.some((participant) => participant.telegramId === telegramId)) {

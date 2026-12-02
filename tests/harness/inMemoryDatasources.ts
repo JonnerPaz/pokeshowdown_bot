@@ -85,7 +85,14 @@ export class InMemoryUserDataSource implements UserDataSource {
   }
 
   public async decrementBall(user: UserEntity, ballType: BallType): Promise<UserEntity | null> {
-    const existing = await this.findUserByTelegramId(user.telegramId!);
+    const targetBigInt = BigInt(user.telegramId!);
+    let existing: UserEntity | undefined;
+    for (const candidate of this.users.values()) {
+      if (candidate.telegramId !== null && BigInt(candidate.telegramId) === targetBigInt) {
+        existing = candidate;
+        break;
+      }
+    }
     if (!existing || existing.id === null) {
       throw new Error("User not found");
     }
@@ -93,7 +100,25 @@ export class InMemoryUserDataSource implements UserDataSource {
     if (existing[field] <= 0) {
       return null;
     }
-    return this.updateUser(existing, { [field]: existing[field] - 1 });
+    const updated = new UserEntity({
+      id: existing.id,
+      telegramId: existing.telegramId,
+      username: existing.username,
+      createdAt: existing.createdAt,
+      updatedAt: new Date(),
+      pokemons: existing.pokemons,
+      pokeballs: field === "pokeballs" ? existing.pokeballs - 1 : existing.pokeballs,
+      greatballs: field === "greatballs" ? existing.greatballs - 1 : existing.greatballs,
+      ultraballs: field === "ultraballs" ? existing.ultraballs - 1 : existing.ultraballs,
+      masterballs: field === "masterballs" ? existing.masterballs - 1 : existing.masterballs,
+      lastDailyAt: existing.lastDailyAt,
+      dailyStreak: existing.dailyStreak,
+      wins: existing.wins,
+      losses: existing.losses,
+      buddyPokemonId: existing.buddyPokemonId,
+    });
+    this.users.set(existing.id, updated);
+    return updated;
   }
 
   public async addBalls(
@@ -359,8 +384,12 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
         }
       }
 
-      if (receiver.party.length === 0 && receiver.box.length > 0) {
-        receiver.box[0]!.isInParty = true;
+      if (receiver.party.length === 0) {
+        if (!duplicate) {
+          received.isInParty = true;
+        } else if (receiver.box.length > 0) {
+          receiver.box[0]!.isInParty = true;
+        }
       }
     };
 

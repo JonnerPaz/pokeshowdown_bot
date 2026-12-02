@@ -390,11 +390,12 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
     expect(refreshed?.pokeballs).toBe(5); // Only awarded once (+3)
   });
 
-  it("rejects deposit, withdraw, and swap callbacks referencing another trainer's pokemon", async () => {
+  it("rejects deposit, withdraw, and swap callbacks referencing another trainer's pokemon or wrong slot", async () => {
     const aliceId = 914;
     const bobId = 915;
     const alice1 = createMockPokemon("pikachu", "electric", { id: 201, isInParty: true });
     const alice2 = createMockPokemon("eevee", "normal", { id: 202, isInParty: true });
+    const aliceBox = createMockPokemon("pidgey", "flying", { id: 205, isInParty: false });
     const bobParty = createMockPokemon("mewtwo", "psychic", { id: 203, isInParty: true });
     const bobBox = createMockPokemon("snorlax", "normal", { id: 204, isInParty: false });
 
@@ -405,7 +406,7 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
         username: "alice_box",
         createdAt: new Date(),
         updatedAt: new Date(),
-        pokemons: [alice1, alice2],
+        pokemons: [alice1, alice2, aliceBox],
       }),
     );
     bot.userDataSource.seedUser(
@@ -419,14 +420,20 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
       }),
     );
 
-    // Alice tries to deposit Bob's Mewtwo, withdraw Bob's Snorlax, or swap with Bob's pokemon
+    // Alice tries to deposit Bob's Mewtwo, withdraw Bob's Snorlax, swap with Bob's pokemon,
+    // or deposit her own already-boxed pokemon
     await bot.dispatchCallback(`pkmn:deposit:203:${aliceId}`, { fromId: aliceId });
     await bot.dispatchCallback(`pkmn:withdraw:204:${aliceId}`, { fromId: aliceId });
     await bot.dispatchCallback(`pkmn:swap:do:204:201:${aliceId}`, { fromId: aliceId });
+    await bot.dispatchCallback(`pkmn:deposit:205:${aliceId}`, { fromId: aliceId });
 
     const refreshedBob = await bot.userDataSource.findUserByTelegramId(bobId);
     expect(refreshedBob?.party.map((p) => p.id)).toEqual([203]);
     expect(refreshedBob?.box.map((p) => p.id)).toEqual([204]);
+
+    const refreshedAlice = await bot.userDataSource.findUserByTelegramId(aliceId);
+    expect(refreshedAlice?.party.map((p) => p.id)).toEqual([201, 202]);
+    expect(refreshedAlice?.box.map((p) => p.id)).toEqual([205]);
   });
 
   it("enforces ownership, buddy cleanup, and party lower-bound promotion in tradePokemon", async () => {

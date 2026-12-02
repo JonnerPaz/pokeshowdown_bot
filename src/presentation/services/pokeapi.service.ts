@@ -106,24 +106,26 @@ export class PokeApiService {
   }
 
   public async evolvePokemon(pokemon: PokemonEntity): Promise<PokemonEntity> {
-    const speciesName = await this.resolveSpeciesName(pokemon.name);
-    const pokemonToEvolve = await this.api.getPokemonSpeciesByName(speciesName);
+    const pokemonToEvolve = await this.resolveSpecies(pokemon.name);
     if (!pokemonToEvolve.evolution_chain?.url) {
       return pokemon;
     }
 
     const evoQuery = +pokemonToEvolve.evolution_chain.url.split("/").at(-2)!;
     const { chain } = await this.evolution.getEvolutionChainById(evoQuery);
+    const currentSpeciesName = pokemonToEvolve.name;
 
     let nextSpeciesName: string | undefined;
 
-    if (speciesName === chain.species.name) {
+    if (currentSpeciesName === chain.species.name || pokemon.name === chain.species.name) {
       if (chain.evolves_to.length > 0) {
         const branch = chain.evolves_to[Math.floor(Math.random() * chain.evolves_to.length)];
         nextSpeciesName = branch?.species.name;
       }
     } else {
-      const currentBranch = chain.evolves_to.find((e) => e.species.name === speciesName);
+      const currentBranch = chain.evolves_to.find(
+        (e) => e.species.name === currentSpeciesName || e.species.name === pokemon.name,
+      );
       if (currentBranch && currentBranch.evolves_to.length > 0) {
         const nextBranch =
           currentBranch.evolves_to[Math.floor(Math.random() * currentBranch.evolves_to.length)];
@@ -230,21 +232,20 @@ export class PokeApiService {
 
   public async getPokemonCaptureRate(name: string): Promise<number> {
     try {
-      const speciesName = await this.resolveSpeciesName(name);
-      const species = await this.api.getPokemonSpeciesByName(speciesName);
+      const species = await this.resolveSpecies(name);
       return species.capture_rate ?? 120;
     } catch {
       return 120;
     }
   }
 
-  private async resolveSpeciesName(pokemonName: string): Promise<string> {
-    const normalized = pokemonName.trim().toLowerCase();
+  private async resolveSpecies(name: string) {
+    const normalized = name.trim().toLowerCase();
     try {
-      const pokemon = await this.api.getPokemonByName(normalized);
-      return pokemon.species?.name ?? normalized;
+      return await this.api.getPokemonSpeciesByName(normalized);
     } catch {
-      return normalized;
+      const apiPokemon = await this.api.getPokemonByName(normalized);
+      return await this.api.getPokemonSpeciesByName(apiPokemon.species.name);
     }
   }
 

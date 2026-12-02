@@ -261,6 +261,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
+    const targetPokemon = user.party.find((p) => p.id === pokemonId);
+    if (!targetPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon not found in your battle party!",
+        show_alert: true,
+      });
+      return;
+    }
+
     if (user.party.length <= 1) {
       await ctx.answerCallbackQuery({
         text: "🚫 You cannot deposit your last party Pokémon! Keep at least 1 in your party.",
@@ -316,6 +325,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (!user.box.some((p) => p.id === pokemonId)) {
       await ctx.answerCallbackQuery({
         text: "Boxed Pokémon not found!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const targetPokemon = user.box.find((p) => p.id === pokemonId);
+    if (!targetPokemon) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon not found in your Storage Box!",
         show_alert: true,
       });
       return;

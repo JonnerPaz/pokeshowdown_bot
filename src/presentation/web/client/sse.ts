@@ -52,11 +52,11 @@ export function subscribeToRoom(options: RoomStreamOptions): () => void {
         const parsed = JSON.parse(event.data) as { room?: ArenaRoomDto } & ArenaRoomDto;
         const room = parsed.room ?? parsed;
         if (room && typeof room.code === "string") {
-          options.onRoom(room);
           if (room.status === "finished") {
             stopped = true;
             current.close();
           }
+          options.onRoom(room);
         }
       } catch {
         // Ignore malformed event payloads.

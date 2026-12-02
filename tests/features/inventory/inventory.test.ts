@@ -206,6 +206,12 @@ describe("Inventory Bot Commands Integration", () => {
     });
     botCtx.userDataSource.seedUser(user);
 
+    const origFind = botCtx.userDataSource.findUserByTelegramId.bind(botCtx.userDataSource);
+    botCtx.userDataSource.findUserByTelegramId = async (id) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return origFind(id);
+    };
+
     // Fire two /daily claims concurrently along with a ball throw
     await Promise.all([
       botCtx.dispatchCommand("/daily", { fromId: 103, username: "concurrent_trainer" }),
@@ -215,14 +221,16 @@ describe("Inventory Bot Commands Integration", () => {
 
     const msgs = botCtx.client.getSentMessages();
     const claimedCount = msgs.filter((m) => m.text?.includes("Daily Reward Claimed!")).length;
-    const blockedCount = msgs.filter((m) =>
-      m.text?.includes("already claimed your daily bonus"),
+    const blockedCount = msgs.filter(
+      (m) =>
+        m.text?.includes("already claimed your daily bonus") ||
+        m.text?.includes("already being processed"),
     ).length;
     expect(claimedCount).toBe(1);
     expect(blockedCount).toBe(1);
 
     // 10 initial + 5 daily - 1 thrown = 14 (no lost update, no double claim)
-    const refreshed = await botCtx.userDataSource.findUserByTelegramId(103);
+    const refreshed = await origFind(103);
     expect(refreshed?.pokeballs).toBe(14);
     expect(refreshed?.greatballs).toBe(4);
     expect(refreshed?.dailyStreak).toBe(1);

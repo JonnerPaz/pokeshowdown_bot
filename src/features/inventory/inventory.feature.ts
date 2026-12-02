@@ -12,6 +12,7 @@ export interface InventoryFeatureDeps {
 export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
   const commandGroup = new CommandGroup<AppContext>();
+  const dailyInFlight = new Set<number>();
 
   registerFeatureCommand(commandGroup, "BAG", async (ctx) => {
     if (!ctx.from) return;
@@ -26,59 +27,71 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
   });
 
   registerFeatureCommand(commandGroup, "DAILY", async (ctx) => {
-    if (!ctx.from) return;
-    const user = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
-    if (!user) {
-      await ctx.reply("You are not registered! Use /register to get started.");
+    const userId = ctx.from?.id;
+    if (!userId) return;
+
+    if (dailyInFlight.has(userId)) {
+      await ctx.reply("⏳ Your daily reward claim is already being processed.");
       return;
     }
 
-    const now = new Date();
-    const result = processDailyClaim(user, now);
-    if (!result.claimed) {
+    dailyInFlight.add(userId);
+    try {
+      const user = await deps.userDataSource.findUserByTelegramId(userId);
+      if (!user) {
+        await ctx.reply("You are not registered! Use /register to get started.");
+        return;
+      }
+
+      const now = new Date();
+      const result = processDailyClaim(user, now);
+      if (!result.claimed) {
+        await ctx.reply(
+          `⏳ You've already claimed your daily bonus today! Next claim available in ${result.formattedRemaining}.`,
+        );
+        return;
+      }
+
+      const claimed = await deps.userDataSource.claimDaily(userId, {
+        now,
+        cooldownMs: DAILY_COOLDOWN_MS,
+        newStreak: result.newStreak,
+        rewards: result.rewards,
+      });
+      if (!claimed) {
+        const latest = await deps.userDataSource.findUserByTelegramId(userId);
+        const latestResult = latest ? processDailyClaim(latest, now) : null;
+        const remaining =
+          latestResult && !latestResult.claimed ? latestResult.formattedRemaining : "later";
+        await ctx.reply(
+          `⏳ You've already claimed your daily bonus today! Next claim available in ${remaining}.`,
+        );
+        return;
+      }
+
+      const { rewards, newStreak } = result;
+      const bonusLines: string[] = [];
+      if (rewards.ultraballs > 0) {
+        bonusLines.push(`+${rewards.ultraballs} 🟡 Ultra Ball(s) (Streak Bonus!)`);
+      }
+      if (rewards.masterballs > 0) {
+        bonusLines.push(`+${rewards.masterballs} 🟣 Master Ball! (Milestone Reward!)`);
+      }
+
+      const bonusText = bonusLines.length > 0 ? `\n${bonusLines.join("\n")}` : "";
+
       await ctx.reply(
-        `⏳ You've already claimed your daily bonus today! Next claim available in ${result.formattedRemaining}.`,
+        `🎁 *Daily Reward Claimed!*\n` +
+          `🔥 *Current Streak: ${newStreak} day(s)*\n\n` +
+          `*Received:*\n` +
+          `+${rewards.pokeballs} 🔴 Pokéballs\n` +
+          `+${rewards.greatballs} 🔵 Great Balls${bonusText}\n\n` +
+          `Come back tomorrow to keep your streak going!`,
+        { parse_mode: "Markdown" },
       );
-      return;
+    } finally {
+      dailyInFlight.delete(userId);
     }
-
-    const claimed = await deps.userDataSource.claimDaily(ctx.from.id, {
-      now,
-      cooldownMs: DAILY_COOLDOWN_MS,
-      newStreak: result.newStreak,
-      rewards: result.rewards,
-    });
-    if (!claimed) {
-      const latest = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
-      const latestResult = latest ? processDailyClaim(latest, now) : null;
-      const remaining =
-        latestResult && !latestResult.claimed ? latestResult.formattedRemaining : "later";
-      await ctx.reply(
-        `⏳ You've already claimed your daily bonus today! Next claim available in ${remaining}.`,
-      );
-      return;
-    }
-
-    const { rewards, newStreak } = result;
-    const bonusLines: string[] = [];
-    if (rewards.ultraballs > 0) {
-      bonusLines.push(`+${rewards.ultraballs} 🟡 Ultra Ball(s) (Streak Bonus!)`);
-    }
-    if (rewards.masterballs > 0) {
-      bonusLines.push(`+${rewards.masterballs} 🟣 Master Ball! (Milestone Reward!)`);
-    }
-
-    const bonusText = bonusLines.length > 0 ? `\n${bonusLines.join("\n")}` : "";
-
-    await ctx.reply(
-      `🎁 *Daily Reward Claimed!*\n` +
-        `🔥 *Current Streak: ${newStreak} day(s)*\n\n` +
-        `*Received:*\n` +
-        `+${rewards.pokeballs} 🔴 Pokéballs\n` +
-        `+${rewards.greatballs} 🔵 Great Balls${bonusText}\n\n` +
-        `Come back tomorrow to keep your streak going!`,
-      { parse_mode: "Markdown" },
-    );
   });
 
   feature.use(commandGroup.middleware());

@@ -53,7 +53,7 @@ export async function registerConversation(
     })
     .andFrom(ctx.from!);
 
-  await startedSelected.answerCallbackQuery();
+  await startedSelected.answerCallbackQuery().catch(() => {});
 
   for (const photo of media) {
     await ctx.api.deleteMessage(ctx.chat!.id, photo.message_id).catch(() => {});
@@ -123,7 +123,7 @@ export async function deleteAccountConversation(
     })
     .andFrom(ctx.from!);
 
-  await data.answerCallbackQuery();
+  await data.answerCallbackQuery().catch(() => {});
 
   if (data.callbackQuery.data !== `delete-account:${nonce}`) {
     const msg = "Account was not deleted";

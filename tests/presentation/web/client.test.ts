@@ -117,17 +117,18 @@ describe("mini app EventSource subscriber", () => {
     stop();
   });
 
-  it("closes EventSource immediately when a snapshot arrives with status finished", async () => {
+  it("closes EventSource immediately without invoking onFatal when snapshot arrives with status finished", async () => {
     const sources: FakeEventSource[] = [];
     const onStatus = vi.fn();
     const onFatal = vi.fn();
+    const rooms: string[] = [];
 
     const stop = subscribeToRoom({
       code: "FIN123",
       api: {
         getStreamTicket: vi.fn(async () => ({ ticket: "ticket-fin" })),
       },
-      onRoom: vi.fn(),
+      onRoom: (room) => rooms.push(`${room.code}:${room.status}`),
       onStatus,
       onFatal,
       createEventSource: (url) => {
@@ -145,9 +146,11 @@ describe("mini app EventSource subscriber", () => {
       status: "finished",
     } as ArenaRoomDto);
 
+    expect(rooms).toEqual(["FIN123:finished"]);
     expect(sources[0]?.closed).toBe(true);
-    // Subsequent browser error callback after server close must not trigger reconnecting/fatal
+    // Subsequent browser error callbacks after server close must not trigger reconnecting/fatal
     sources[0]!.emitError(false);
+    sources[0]!.emitError(true);
     expect(onStatus).not.toHaveBeenCalledWith("reconnecting");
     expect(onFatal).not.toHaveBeenCalled();
     stop();

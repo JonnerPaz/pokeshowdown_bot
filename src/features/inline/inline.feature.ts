@@ -7,8 +7,8 @@ import {
   formatInlineBuddyCard,
   formatInlineTeamCard,
 } from "./inline.service.js";
-import { getPokemonFrontSprite, getPokemonLevel } from "../pokemon/pokemon.service.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
+import { getPokemonFrontSprite, getPokemonLevel } from "../pokemon/pokemon.service.js";
 
 const FALLBACK_BUDDY_SPRITE =
   "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/25.png";
@@ -162,12 +162,13 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       }
 
       // No entry found
+      const escapedQuery = escapeMarkdown(rawQuery);
       await ctx.answerInlineQuery(
         [
           InlineQueryResultBuilder.article("not_found", `🔍 No Pokémon found for "${rawQuery}"`, {
             description: "Try searching by exact name (e.g. 'pikachu') or national ID (e.g. '25').",
           }).text(
-            `Could not find a Pokémon matching "*${escapeMarkdown(rawQuery)}*".\nTry searching for names like \`pikachu\`, \`charizard\`, or ID numbers like \`25\`.`,
+            `Could not find a Pokémon matching "*${escapedQuery}*".\nTry searching for names like \`pikachu\`, \`charizard\`, or ID numbers like \`25\`.`,
             { parse_mode: "Markdown" },
           ),
         ],
