@@ -99,6 +99,7 @@ const PHYSICAL_STAB: Record<PokemonType, MoveTemplate> = {
     accuracy: 90,
     maxPp: 10,
     priority: 0,
+    effect: { flinchChance: 0.3 },
   },
   fighting: {
     id: "close-combat",
@@ -157,6 +158,7 @@ const PHYSICAL_STAB: Record<PokemonType, MoveTemplate> = {
     accuracy: 90,
     maxPp: 15,
     priority: 0,
+    effect: { flinchChance: 0.2 },
   },
   bug: {
     id: "x-scissor",
@@ -911,31 +913,245 @@ const UTILITY_MOVES: Record<"swordsDance" | "calmMind" | "recover" | "protect", 
   },
 };
 
+export const EXTRA_MOVES: Record<string, MoveTemplate> = {
+  "stealth-rock": {
+    id: "stealth-rock",
+    name: "Stealth Rock",
+    type: "rock",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 20,
+    priority: 0,
+    effect: { setHazard: "stealth-rock" },
+  },
+  spikes: {
+    id: "spikes",
+    name: "Spikes",
+    type: "ground",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 20,
+    priority: 0,
+    effect: { setHazard: "spikes" },
+  },
+  "rapid-spin": {
+    id: "rapid-spin",
+    name: "Rapid Spin",
+    type: "normal",
+    category: "physical",
+    power: 50,
+    accuracy: 100,
+    maxPp: 20,
+    priority: 0,
+    effect: {
+      clearOwnHazards: true,
+      statChanges: [{ target: "self", stat: "speed", stages: 1 }],
+    },
+  },
+  "sunny-day": {
+    id: "sunny-day",
+    name: "Sunny Day",
+    type: "fire",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 5,
+    priority: 0,
+    effect: { setWeather: "sun" },
+  },
+  "rain-dance": {
+    id: "rain-dance",
+    name: "Rain Dance",
+    type: "water",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 5,
+    priority: 0,
+    effect: { setWeather: "rain" },
+  },
+  sandstorm: {
+    id: "sandstorm",
+    name: "Sandstorm",
+    type: "rock",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 10,
+    priority: 0,
+    effect: { setWeather: "sand" },
+  },
+  snowscape: {
+    id: "snowscape",
+    name: "Snowscape",
+    type: "ice",
+    category: "status",
+    power: 0,
+    accuracy: null,
+    maxPp: 10,
+    priority: 0,
+    effect: { setWeather: "snow" },
+  },
+  "confuse-ray": {
+    id: "confuse-ray",
+    name: "Confuse Ray",
+    type: "ghost",
+    category: "status",
+    power: 0,
+    accuracy: 100,
+    maxPp: 10,
+    priority: 0,
+    effect: { confuseChance: 1 },
+  },
+  "air-slash": {
+    id: "air-slash",
+    name: "Air Slash",
+    type: "flying",
+    category: "special",
+    power: 75,
+    accuracy: 95,
+    maxPp: 15,
+    priority: 0,
+    effect: { flinchChance: 0.3 },
+  },
+  "iron-head": {
+    id: "iron-head",
+    name: "Iron Head",
+    type: "steel",
+    category: "physical",
+    power: 80,
+    accuracy: 100,
+    maxPp: 15,
+    priority: 0,
+    effect: { flinchChance: 0.3 },
+  },
+  waterfall: {
+    id: "waterfall",
+    name: "Waterfall",
+    type: "water",
+    category: "physical",
+    power: 80,
+    accuracy: 100,
+    maxPp: 15,
+    priority: 0,
+    effect: { flinchChance: 0.2 },
+  },
+  "bullet-seed": {
+    id: "bullet-seed",
+    name: "Bullet Seed",
+    type: "grass",
+    category: "physical",
+    power: 25,
+    accuracy: 100,
+    maxPp: 15,
+    priority: 0,
+    effect: { multiHit: { min: 2, max: 5 } },
+  },
+  "icicle-spear": {
+    id: "icicle-spear",
+    name: "Icicle Spear",
+    type: "ice",
+    category: "physical",
+    power: 25,
+    accuracy: 100,
+    maxPp: 15,
+    priority: 0,
+    effect: { multiHit: { min: 2, max: 5 } },
+  },
+  "rock-blast": {
+    id: "rock-blast",
+    name: "Rock Blast",
+    type: "rock",
+    category: "physical",
+    power: 25,
+    accuracy: 90,
+    maxPp: 10,
+    priority: 0,
+    effect: { multiHit: { min: 2, max: 5 } },
+  },
+  "scale-shot": {
+    id: "scale-shot",
+    name: "Scale Shot",
+    type: "dragon",
+    category: "physical",
+    power: 25,
+    accuracy: 90,
+    maxPp: 15,
+    priority: 0,
+    effect: {
+      multiHit: { min: 2, max: 5 },
+      statChanges: [
+        { target: "self", stat: "speed", stages: 1 },
+        { target: "self", stat: "defense", stages: -1 },
+      ],
+    },
+  },
+};
+
+/** Curated per-species signature move slot overrides (slot 3 or slot 2). */
+const SPECIES_SIGNATURE_MOVE: Record<string, { slot: 1 | 2; moveId: keyof typeof EXTRA_MOVES }> = {
+  charizard: { slot: 1, moveId: "air-slash" },
+  blastoise: { slot: 2, moveId: "rapid-spin" },
+  venusaur: { slot: 1, moveId: "bullet-seed" },
+  tyranitar: { slot: 2, moveId: "stealth-rock" },
+  skarmory: { slot: 2, moveId: "spikes" },
+  ferrothorn: { slot: 2, moveId: "spikes" },
+  garchomp: { slot: 1, moveId: "scale-shot" },
+  gengar: { slot: 2, moveId: "confuse-ray" },
+  gyarados: { slot: 1, moveId: "waterfall" },
+  metagross: { slot: 1, moveId: "iron-head" },
+  lapras: { slot: 1, moveId: "icicle-spear" },
+  torkoal: { slot: 2, moveId: "sunny-day" },
+  pelipper: { slot: 2, moveId: "rain-dance" },
+  abomasnow: { slot: 2, moveId: "snowscape" },
+  shuckle: { slot: 2, moveId: "stealth-rock" },
+};
+
+export function createExtraMove(moveId: keyof typeof EXTRA_MOVES): BattleMove {
+  const tpl = EXTRA_MOVES[moveId];
+  if (!tpl) return createMove(STRUGGLE_MOVE);
+  return createMove(tpl);
+}
+
 function normalizeType(raw: string | undefined): PokemonType {
   const lowered = raw?.toLowerCase() as PokemonType | undefined;
   return lowered && lowered in PHYSICAL_STAB ? lowered : "normal";
 }
 
 /**
- * Builds a deterministic 4-move kit tailored to the Pokemon's types and offensive/defensive
- * stat profile with zero PokeAPI calls.
+ * Builds a deterministic 4-move kit tailored to the Pokemon's types, stats,
+ * and optional species signature move with zero PokeAPI calls.
  */
 export function buildMovesetForPokemon(
   types: readonly string[],
   stats: { attack: number; specialAttack: number; defense: number; specialDefense: number },
+  speciesName?: string,
 ): BattleMove[] {
   const primary = normalizeType(types[0]);
   const secondary = types[1] ? normalizeType(types[1]) : null;
   const preferPhysical = stats.attack >= stats.specialAttack;
 
   const slot1 = preferPhysical ? PHYSICAL_STAB[primary] : SPECIAL_STAB[primary];
-  const slot2 =
+  let slot2 =
     secondary && secondary !== primary
       ? preferPhysical
         ? PHYSICAL_STAB[secondary]
         : SPECIAL_STAB[secondary]
       : PRIORITY_OR_COVERAGE[primary];
-  const slot3 = TACTICAL_STATUS_BY_TYPE[primary];
+  let slot3 = TACTICAL_STATUS_BY_TYPE[primary];
+
+  const signature = speciesName
+    ? SPECIES_SIGNATURE_MOVE[speciesName.trim().toLowerCase()]
+    : undefined;
+  if (signature) {
+    const extraTpl = EXTRA_MOVES[signature.moveId];
+    if (extraTpl) {
+      if (signature.slot === 1) slot2 = extraTpl;
+      else slot3 = extraTpl;
+    }
+  }
 
   const isBulky = stats.defense + stats.specialDefense > stats.attack + stats.specialAttack;
   let slot4 = UTILITY_MOVES.protect;

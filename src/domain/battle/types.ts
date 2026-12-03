@@ -28,6 +28,29 @@ export type StatStageKey = "attack" | "defense" | "specialAttack" | "specialDefe
 
 export type StatStages = Record<StatStageKey, number>;
 
+export type HeldItemId =
+  | "leftovers"
+  | "focus-sash"
+  | "life-orb"
+  | "choice-band"
+  | "choice-specs"
+  | "choice-scarf"
+  | "rocky-helmet";
+
+export type WeatherType = "sun" | "rain" | "sand" | "snow";
+
+export interface BattleWeather {
+  type: WeatherType;
+  turnsLeft: number;
+}
+
+export type EntryHazardType = "stealth-rock" | "spikes";
+
+export interface SideHazards {
+  stealthRock: boolean;
+  spikes: number;
+}
+
 export interface StatChangeEffect {
   target: "self" | "opponent";
   stat: StatStageKey;
@@ -48,6 +71,12 @@ export interface MoveEffect {
   drainRatio?: number | undefined;
   recoilRatio?: number | undefined;
   highCrit?: boolean | undefined;
+  flinchChance?: number | undefined;
+  confuseChance?: number | undefined;
+  multiHit?: { min: number; max: number } | undefined;
+  setWeather?: WeatherType | undefined;
+  setHazard?: EntryHazardType | undefined;
+  clearOwnHazards?: boolean | undefined;
 }
 
 export interface BattleMove {
@@ -91,6 +120,11 @@ export interface BattlePokemonStats {
   isShiny: boolean;
   timesCaught: number;
   spriteUrl?: string | undefined;
+  heldItem?: HeldItemId | null | undefined;
+  heldItemConsumed?: boolean | undefined;
+  lockedMoveId?: string | null | undefined;
+  confusionTurns?: number | undefined;
+  flinched?: boolean | undefined;
 }
 
 export interface TrainerBattleProfile {
@@ -165,6 +199,8 @@ export type BattleEvent =
       typeMultiplier: number;
       isCritical: boolean;
       sturdySaved?: boolean | undefined;
+      focusSashSaved?: boolean | undefined;
+      hitCount?: number | undefined;
     }
   | {
       kind: "status_inflicted";
@@ -208,6 +244,75 @@ export type BattleEvent =
       kind: "fainted";
       trainerId: string | number;
       pokemonName: string;
+    }
+  | {
+      kind: "weather_changed";
+      weather: WeatherType;
+      turns: number;
+      sourceName?: string | undefined;
+    }
+  | {
+      kind: "weather_ended";
+      weather: WeatherType;
+    }
+  | {
+      kind: "weather_damage";
+      trainerId: string | number;
+      pokemonName: string;
+      weather: WeatherType;
+      damage: number;
+      remainingHp: number;
+      maxHp: number;
+    }
+  | {
+      kind: "hazard_set";
+      targetTrainerId: string | number;
+      hazard: EntryHazardType;
+      layers?: number | undefined;
+    }
+  | {
+      kind: "hazard_damage";
+      trainerId: string | number;
+      pokemonName: string;
+      hazard: EntryHazardType;
+      damage: number;
+      remainingHp: number;
+      maxHp: number;
+    }
+  | {
+      kind: "hazard_cleared";
+      trainerId: string | number;
+      pokemonName: string;
+    }
+  | {
+      kind: "item_triggered";
+      trainerId: string | number;
+      pokemonName: string;
+      item: HeldItemId;
+      detail: string;
+    }
+  | {
+      kind: "flinched";
+      trainerId: string | number;
+      pokemonName: string;
+    }
+  | {
+      kind: "confusion_inflicted";
+      targetTrainerId: string | number;
+      targetName: string;
+    }
+  | {
+      kind: "confusion_hit";
+      trainerId: string | number;
+      pokemonName: string;
+      damage: number;
+      remainingHp: number;
+      maxHp: number;
+    }
+  | {
+      kind: "confusion_cured";
+      trainerId: string | number;
+      pokemonName: string;
     };
 
 export interface RoundResolution {
@@ -226,6 +331,8 @@ export interface BattleState {
   pendingSwitches: Array<string | number>;
   isFinished: boolean;
   winnerTrainerId?: string | number | undefined;
+  weather?: BattleWeather | null | undefined;
+  hazards?: { trainerA: SideHazards; trainerB: SideHazards } | undefined;
   lastRoundEvents: BattleEvent[];
   lastTurnLog?: string | undefined;
 }

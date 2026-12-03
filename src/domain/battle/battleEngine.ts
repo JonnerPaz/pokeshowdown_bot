@@ -4,7 +4,15 @@ import {
   checkSwitchInAbility,
   getAttackAbilityMultiplier,
   hasSturdySurvival,
+  normalizeAbility,
 } from "./abilities.js";
+import {
+  getHeldItemDamageMultiplier,
+  getHeldItemName,
+  getHeldItemSpeedMultiplier,
+  hasFocusSashSurvival,
+  isChoiceItem,
+} from "./heldItems.js";
 import { createStruggleMove } from "./moveCatalog.js";
 import { getTypeEffectiveness } from "./typeEffectiveness.js";
 import type {
@@ -14,11 +22,14 @@ import type {
   BattleMove,
   BattlePokemonStats,
   BattleState,
+  BattleWeather,
   RoundResolution,
+  SideHazards,
   StatStageKey,
   StatStages,
   StatusCondition,
   TrainerBattleProfile,
+  WeatherType,
 } from "./types.js";
 
 const MIN_STAGE = -6;
@@ -27,6 +38,70 @@ const BASE_CRIT_CHANCE = 0.0625;
 const HIGH_CRIT_CHANCE = 0.125;
 const PARALYSIS_IMMOBILIZE_CHANCE = 0.25;
 const FREEZE_THAW_CHANCE = 0.2;
+const CONFUSION_SELF_HIT_CHANCE = 1 / 3;
+const DEFAULT_WEATHER_TURNS = 5;
+const MAX_SPIKES_LAYERS = 3;
+
+interface MutableBattleField {
+  weather: BattleWeather | null;
+  hazards: {
+    trainerA: SideHazards;
+    trainerB: SideHazards;
+  };
+  trainerAId: string | number;
+}
+
+function createEmptyHazards(): SideHazards {
+  return { stealthRock: false, spikes: 0 };
+}
+
+function cloneHazards(hazards: BattleState["hazards"]): {
+  trainerA: SideHazards;
+  trainerB: SideHazards;
+} {
+  return {
+    trainerA: hazards?.trainerA ? { ...hazards.trainerA } : createEmptyHazards(),
+    trainerB: hazards?.trainerB ? { ...hazards.trainerB } : createEmptyHazards(),
+  };
+}
+
+function sideHazardsFor(field: MutableBattleField, trainer: TrainerBattleProfile): SideHazards {
+  return String(trainer.id) === String(field.trainerAId)
+    ? field.hazards.trainerA
+    : field.hazards.trainerB;
+}
+
+function rollMultiHitCount(min: number, max: number, rng: () => number): number {
+  if (min >= max) return min;
+  if (min === 2 && max === 5) {
+    const r = rng();
+    if (r < 0.35) return 2;
+    if (r < 0.7) return 3;
+    if (r < 0.85) return 4;
+    return 5;
+  }
+  return min + Math.floor(rng() * (max - min + 1));
+}
+
+function isGrounded(pokemon: BattlePokemonStats): boolean {
+  const types = pokemon.types.map((t) => t.toLowerCase());
+  if (types.includes("flying")) return false;
+  if (normalizeAbility(pokemon.ability) === "levitate") return false;
+  return true;
+}
+
+function weatherDamageMultiplier(weather: WeatherType | null, moveType: string): number {
+  const lowered = moveType.toLowerCase();
+  if (weather === "sun") {
+    if (lowered === "fire") return 1.5;
+    if (lowered === "water") return 0.5;
+  }
+  if (weather === "rain") {
+    if (lowered === "water") return 1.5;
+    if (lowered === "fire") return 0.5;
+  }
+  return 1.0;
+}
 
 export function createEmptyStages(): StatStages {
   return {
@@ -49,7 +124,8 @@ export function getEffectiveStat(base: number, stage: number): number {
 
 export function getEffectiveSpeed(pokemon: BattlePokemonStats): number {
   const staged = getEffectiveStat(pokemon.speed, pokemon.stages.speed);
-  return pokemon.status === "paralysis" ? Math.max(1, Math.floor(staged * 0.5)) : staged;
+  const itemBoosted = Math.max(1, Math.floor(staged * getHeldItemSpeedMultiplier(pokemon)));
+  return pokemon.status === "paralysis" ? Math.max(1, Math.floor(itemBoosted * 0.5)) : itemBoosted;
 }
 
 export function canInflictStatus(target: BattlePokemonStats, status: StatusCondition): boolean {
@@ -115,6 +191,14 @@ function getSelectedMove(
   move: BattleMove;
   isStruggle: boolean;
 } {
+  if (isChoiceItem(pokemon.heldItem) && !pokemon.heldItemConsumed && pokemon.lockedMoveId) {
+    const locked = pokemon.moves.find((m) => m.id === pokemon.lockedMoveId && m.pp > 0);
+    if (locked) {
+      return { move: locked, isStruggle: false };
+    }
+    return { move: createStruggleMove(), isStruggle: true };
+  }
+
   const hasAnyPp = pokemon.moves.some((m) => m.pp > 0);
   if (!hasAnyPp) {
     return { move: createStruggleMove(), isStruggle: true };
@@ -159,12 +243,14 @@ function formatEventMessage(event: BattleEvent): string {
       return `It doesn't affect ${event.targetName}...`;
     case "damage": {
       const notes: string[] = [];
+      if (event.hitCount && event.hitCount > 1) notes.push(`${event.hitCount} hits`);
       if (event.isCritical) notes.push("critical hit");
       if (event.typeMultiplier >= 2) notes.push("super effective");
       else if (event.typeMultiplier > 0 && event.typeMultiplier < 1) {
         notes.push("not very effective");
       }
       if (event.sturdySaved) notes.push("endured with Sturdy");
+      if (event.focusSashSaved) notes.push("hung on with Focus Sash");
       const suffix = notes.length > 0 ? ` (${notes.join(", ")})` : "";
       return `${event.targetName} took ${event.damage} damage${suffix}.`;
     }
@@ -183,6 +269,30 @@ function formatEventMessage(event: BattleEvent): string {
       return `${event.pokemonName} took ${event.damage} damage from ${event.status}!`;
     case "fainted":
       return `${event.pokemonName} fainted!`;
+    case "weather_changed":
+      return `The weather changed to ${event.weather}!`;
+    case "weather_ended":
+      return `The ${event.weather} subsided.`;
+    case "weather_damage":
+      return `${event.pokemonName} is buffeted by the ${event.weather} (${event.damage} damage)!`;
+    case "hazard_set":
+      return event.hazard === "stealth-rock"
+        ? "Pointed stones float around the opposing team!"
+        : `Spikes were scattered around the opposing team (layer ${event.layers ?? 1})!`;
+    case "hazard_damage":
+      return `${event.pokemonName} took ${event.damage} damage from ${event.hazard === "stealth-rock" ? "Stealth Rock" : "Spikes"}!`;
+    case "hazard_cleared":
+      return `${event.pokemonName} blew away the entry hazards!`;
+    case "item_triggered":
+      return `${event.pokemonName}'s ${getHeldItemName(event.item)} ${event.detail}!`;
+    case "flinched":
+      return `${event.pokemonName} flinched and couldn't move!`;
+    case "confusion_inflicted":
+      return `${event.targetName} became confused!`;
+    case "confusion_hit":
+      return `${event.pokemonName} hurt itself in its confusion (${event.damage} damage)!`;
+    case "confusion_cured":
+      return `${event.pokemonName} snapped out of confusion!`;
   }
 }
 
@@ -235,6 +345,10 @@ export class BattleEngine {
         stages: createEmptyStages(),
         isProtected: false,
         protectStreak: 0,
+        heldItemConsumed: false,
+        lockedMoveId: null,
+        confusionTurns: 0,
+        flinched: false,
       }));
 
     const trainerA: TrainerBattleProfile = {
@@ -246,6 +360,15 @@ export class BattleEngine {
       ...trainerBInput,
       team: prepareTeam(trainerBInput.team),
       activeIndex: Math.max(0, Math.min(trainerBInput.activeIndex, trainerBInput.team.length - 1)),
+    };
+
+    const field: MutableBattleField = {
+      weather: null,
+      hazards: {
+        trainerA: createEmptyHazards(),
+        trainerB: createEmptyHazards(),
+      },
+      trainerAId: trainerA.id,
     };
 
     const events: BattleEvent[] = [];
@@ -264,7 +387,7 @@ export class BattleEngine {
         ];
 
     for (const [incomingTrainer, oppTrainer] of pairs) {
-      BattleEngine.triggerSwitchInAbility(incomingTrainer, oppTrainer, events);
+      BattleEngine.triggerSwitchInAbility(incomingTrainer, oppTrainer, field, events);
     }
 
     const logMessages = events.map(formatEventMessage);
@@ -277,6 +400,8 @@ export class BattleEngine {
       turnCount: 1,
       pendingSwitches: [],
       isFinished: false,
+      weather: field.weather,
+      hazards: field.hazards,
       lastRoundEvents: events,
       ...(logMessages.length > 0 ? { lastTurnLog: logMessages.at(-1) } : {}),
     };
@@ -300,13 +425,20 @@ export class BattleEngine {
 
     const trainerA = cloneTrainer(state.trainerA);
     const trainerB = cloneTrainer(state.trainerB);
+    const field: MutableBattleField = {
+      weather: state.weather ? { ...state.weather } : null,
+      hazards: cloneHazards(state.hazards),
+      trainerAId: trainerA.id,
+    };
     const events: BattleEvent[] = [];
 
-    // Clear per-turn Protect shield before the round begins.
+    // Clear per-turn Protect shield & flinch flags before the round begins.
     const activeA = BattleEngine.getActivePokemon(trainerA);
     const activeB = BattleEngine.getActivePokemon(trainerB);
     activeA.isProtected = false;
     activeB.isProtected = false;
+    activeA.flinched = false;
+    activeB.flinched = false;
 
     const isProtectAction = (t: TrainerBattleProfile, a: BattleAction): boolean => {
       if (a.type !== "move") return false;
@@ -348,13 +480,26 @@ export class BattleEngine {
       if (actorMon.currentHp <= 0) continue;
 
       if (step.action.type === "switch") {
-        BattleEngine.performSwitch(step.actor, step.opponent, step.action.targetIndex, events);
+        BattleEngine.performSwitch(
+          step.actor,
+          step.opponent,
+          step.action.targetIndex,
+          field,
+          events,
+        );
       } else {
-        BattleEngine.performMove(step.actor, step.opponent, step.action.moveIndex, rng, events);
+        BattleEngine.performMove(
+          step.actor,
+          step.opponent,
+          step.action.moveIndex,
+          field,
+          rng,
+          events,
+        );
       }
     }
 
-    // End-of-turn residual status damage (burn & poison) in speed order.
+    // End-of-turn residual effects (weather chip + decay, Leftovers, burn/poison) in speed order.
     if (hasAlivePokemon(trainerA) && hasAlivePokemon(trainerB)) {
       const endA = BattleEngine.getActivePokemon(trainerA);
       const endB = BattleEngine.getActivePokemon(trainerB);
@@ -363,30 +508,102 @@ export class BattleEngine {
           ? [trainerA, trainerB]
           : [trainerB, trainerA];
 
-      for (const trainer of endOrder) {
-        const mon = BattleEngine.getActivePokemon(trainer);
-        if (mon.currentHp <= 0) continue;
-        if (mon.status === "burn" || mon.status === "poison") {
-          const divisor = mon.status === "burn" ? 16 : 8;
-          const chip = Math.max(1, Math.floor(mon.maxHp / divisor));
-          mon.currentHp = Math.max(0, mon.currentHp - chip);
-          events.push({
-            kind: "status_damage",
-            trainerId: trainer.id,
-            pokemonName: mon.name,
-            status: mon.status,
-            damage: chip,
-            remainingHp: mon.currentHp,
-            maxHp: mon.maxHp,
-          });
-          if (mon.currentHp <= 0) {
-            events.push({ kind: "fainted", trainerId: trainer.id, pokemonName: mon.name });
+      // 1. Weather tick & Sandstorm chip
+      if (field.weather) {
+        if (field.weather.type === "sand") {
+          for (const trainer of endOrder) {
+            const mon = BattleEngine.getActivePokemon(trainer);
+            if (mon.currentHp <= 0) continue;
+            const types = mon.types.map((t) => t.toLowerCase());
+            if (types.includes("rock") || types.includes("ground") || types.includes("steel")) {
+              continue;
+            }
+            const chip = Math.max(1, Math.floor(mon.maxHp / 16));
+            mon.currentHp = Math.max(0, mon.currentHp - chip);
+            events.push({
+              kind: "weather_damage",
+              trainerId: trainer.id,
+              pokemonName: mon.name,
+              weather: "sand",
+              damage: chip,
+              remainingHp: mon.currentHp,
+              maxHp: mon.maxHp,
+            });
+            if (mon.currentHp <= 0) {
+              events.push({ kind: "fainted", trainerId: trainer.id, pokemonName: mon.name });
+            }
+          }
+        }
+        field.weather.turnsLeft -= 1;
+        if (field.weather.turnsLeft <= 0) {
+          const endedType = field.weather.type;
+          field.weather = null;
+          events.push({ kind: "weather_ended", weather: endedType });
+        }
+      }
+
+      // 2. Leftovers end-of-turn healing
+      if (hasAlivePokemon(trainerA) && hasAlivePokemon(trainerB)) {
+        for (const trainer of endOrder) {
+          const mon = BattleEngine.getActivePokemon(trainer);
+          if (
+            mon.currentHp > 0 &&
+            mon.currentHp < mon.maxHp &&
+            !mon.heldItemConsumed &&
+            mon.heldItem === "leftovers"
+          ) {
+            const heal = Math.max(1, Math.floor(mon.maxHp / 16));
+            const before = mon.currentHp;
+            mon.currentHp = Math.min(mon.maxHp, mon.currentHp + heal);
+            const actual = mon.currentHp - before;
+            if (actual > 0) {
+              events.push({
+                kind: "item_triggered",
+                trainerId: trainer.id,
+                pokemonName: mon.name,
+                item: "leftovers",
+                detail: "restored a little HP",
+              });
+              events.push({
+                kind: "heal",
+                trainerId: trainer.id,
+                pokemonName: mon.name,
+                amount: actual,
+                remainingHp: mon.currentHp,
+                maxHp: mon.maxHp,
+              });
+            }
+          }
+        }
+      }
+
+      // 3. Burn & poison chip
+      if (hasAlivePokemon(trainerA) && hasAlivePokemon(trainerB)) {
+        for (const trainer of endOrder) {
+          const mon = BattleEngine.getActivePokemon(trainer);
+          if (mon.currentHp <= 0) continue;
+          if (mon.status === "burn" || mon.status === "poison") {
+            const divisor = mon.status === "burn" ? 16 : 8;
+            const chip = Math.max(1, Math.floor(mon.maxHp / divisor));
+            mon.currentHp = Math.max(0, mon.currentHp - chip);
+            events.push({
+              kind: "status_damage",
+              trainerId: trainer.id,
+              pokemonName: mon.name,
+              status: mon.status,
+              damage: chip,
+              remainingHp: mon.currentHp,
+              maxHp: mon.maxHp,
+            });
+            if (mon.currentHp <= 0) {
+              events.push({ kind: "fainted", trainerId: trainer.id, pokemonName: mon.name });
+            }
           }
         }
       }
     }
 
-    return BattleEngine.finalizeResolution(state, trainerA, trainerB, events, true);
+    return BattleEngine.finalizeResolution(state, trainerA, trainerB, field, events, true);
   }
 
   /**
@@ -403,6 +620,11 @@ export class BattleEngine {
 
     const trainerA = cloneTrainer(state.trainerA);
     const trainerB = cloneTrainer(state.trainerB);
+    const field: MutableBattleField = {
+      weather: state.weather ? { ...state.weather } : null,
+      hazards: cloneHazards(state.hazards),
+      trainerAId: trainerA.id,
+    };
     const events: BattleEvent[] = [];
 
     const incomingOrder: Array<{
@@ -422,12 +644,15 @@ export class BattleEngine {
       incomingOrder.push({ actor, opponent, targetIndex: sw.targetIndex });
     }
 
-    // Perform the switches first so switch-in abilities target the new opposing active Pokemon.
+    // Perform the switches first and apply entry hazards to each incoming Pokemon.
     for (const item of incomingOrder) {
       const outgoing = BattleEngine.getActivePokemon(item.actor);
       outgoing.stages = createEmptyStages();
       outgoing.isProtected = false;
       outgoing.protectStreak = 0;
+      outgoing.lockedMoveId = null;
+      outgoing.confusionTurns = 0;
+      outgoing.flinched = false;
       item.actor.activeIndex = item.targetIndex;
       const incoming = BattleEngine.getActivePokemon(item.actor);
       events.push({
@@ -437,6 +662,7 @@ export class BattleEngine {
         pokemonName: incoming.name,
         activeIndex: item.targetIndex,
       });
+      BattleEngine.applyEntryHazards(item.actor, field, events);
     }
 
     // Fire switch-in abilities in speed order.
@@ -447,16 +673,17 @@ export class BattleEngine {
       return rng() < 0.5 ? -1 : 1;
     });
     for (const item of incomingOrder) {
-      BattleEngine.triggerSwitchInAbility(item.actor, item.opponent, events);
+      BattleEngine.triggerSwitchInAbility(item.actor, item.opponent, field, events);
     }
 
-    return BattleEngine.finalizeResolution(state, trainerA, trainerB, events, false);
+    return BattleEngine.finalizeResolution(state, trainerA, trainerB, field, events, false);
   }
 
   private static finalizeResolution(
     prevState: BattleState,
     trainerA: TrainerBattleProfile,
     trainerB: TrainerBattleProfile,
+    field: MutableBattleField,
     events: BattleEvent[],
     incrementTurn: boolean,
   ): RoundResolution {
@@ -495,6 +722,8 @@ export class BattleEngine {
       pendingSwitches,
       isFinished,
       winnerTrainerId,
+      weather: field.weather,
+      hazards: field.hazards,
       lastRoundEvents: events,
       lastTurnLog: logMessages.at(-1) ?? prevState.lastTurnLog,
     };
@@ -506,6 +735,7 @@ export class BattleEngine {
     actor: TrainerBattleProfile,
     opponent: TrainerBattleProfile,
     targetIndex: number,
+    field: MutableBattleField,
     events: BattleEvent[],
   ): void {
     const target = actor.team[targetIndex];
@@ -517,6 +747,9 @@ export class BattleEngine {
     outgoing.stages = createEmptyStages();
     outgoing.isProtected = false;
     outgoing.protectStreak = 0;
+    outgoing.lockedMoveId = null;
+    outgoing.confusionTurns = 0;
+    outgoing.flinched = false;
 
     actor.activeIndex = targetIndex;
     const incoming = BattleEngine.getActivePokemon(actor);
@@ -528,14 +761,64 @@ export class BattleEngine {
       activeIndex: targetIndex,
     });
 
-    if (BattleEngine.getActivePokemon(opponent).currentHp > 0) {
-      BattleEngine.triggerSwitchInAbility(actor, opponent, events);
+    BattleEngine.applyEntryHazards(actor, field, events);
+
+    if (incoming.currentHp > 0 && BattleEngine.getActivePokemon(opponent).currentHp > 0) {
+      BattleEngine.triggerSwitchInAbility(actor, opponent, field, events);
+    }
+  }
+
+  private static applyEntryHazards(
+    incomingTrainer: TrainerBattleProfile,
+    field: MutableBattleField,
+    events: BattleEvent[],
+  ): void {
+    const incoming = BattleEngine.getActivePokemon(incomingTrainer);
+    if (incoming.currentHp <= 0) return;
+
+    const sideHazards = sideHazardsFor(field, incomingTrainer);
+    if (sideHazards.stealthRock) {
+      const mult = getTypeEffectiveness("rock", incoming.types);
+      const damage = Math.max(1, Math.floor((incoming.maxHp / 8) * mult));
+      incoming.currentHp = Math.max(0, incoming.currentHp - damage);
+      events.push({
+        kind: "hazard_damage",
+        trainerId: incomingTrainer.id,
+        pokemonName: incoming.name,
+        hazard: "stealth-rock",
+        damage,
+        remainingHp: incoming.currentHp,
+        maxHp: incoming.maxHp,
+      });
+      if (incoming.currentHp <= 0) {
+        events.push({ kind: "fainted", trainerId: incomingTrainer.id, pokemonName: incoming.name });
+        return;
+      }
+    }
+
+    if (sideHazards.spikes > 0 && isGrounded(incoming)) {
+      const divisor = sideHazards.spikes === 1 ? 8 : sideHazards.spikes === 2 ? 6 : 4;
+      const damage = Math.max(1, Math.floor(incoming.maxHp / divisor));
+      incoming.currentHp = Math.max(0, incoming.currentHp - damage);
+      events.push({
+        kind: "hazard_damage",
+        trainerId: incomingTrainer.id,
+        pokemonName: incoming.name,
+        hazard: "spikes",
+        damage,
+        remainingHp: incoming.currentHp,
+        maxHp: incoming.maxHp,
+      });
+      if (incoming.currentHp <= 0) {
+        events.push({ kind: "fainted", trainerId: incomingTrainer.id, pokemonName: incoming.name });
+      }
     }
   }
 
   private static triggerSwitchInAbility(
     incomingTrainer: TrainerBattleProfile,
     opponentTrainer: TrainerBattleProfile,
+    field: MutableBattleField,
     events: BattleEvent[],
   ): void {
     const incoming = BattleEngine.getActivePokemon(incomingTrainer);
@@ -543,14 +826,34 @@ export class BattleEngine {
     if (incoming.currentHp <= 0 || opponent.currentHp <= 0) return;
 
     const abilityRes = checkSwitchInAbility(incoming);
-    if (!abilityRes || !abilityRes.opponentStatChange) return;
+    if (!abilityRes) return;
 
-    const applied = applyStageChange(
-      opponent,
-      abilityRes.opponentStatChange.stat,
-      abilityRes.opponentStatChange.stages,
-    );
-    if (applied !== 0) {
+    if (abilityRes.opponentStatChange) {
+      const applied = applyStageChange(
+        opponent,
+        abilityRes.opponentStatChange.stat,
+        abilityRes.opponentStatChange.stages,
+      );
+      if (applied !== 0) {
+        events.push({
+          kind: "ability_triggered",
+          trainerId: incomingTrainer.id,
+          pokemonName: incoming.name,
+          ability: abilityRes.ability,
+          detail: abilityRes.detail ?? "",
+        });
+        events.push({
+          kind: "stat_change",
+          targetTrainerId: opponentTrainer.id,
+          targetName: opponent.name,
+          stat: abilityRes.opponentStatChange.stat,
+          stages: applied,
+        });
+      }
+    }
+
+    if (abilityRes.setWeather && field.weather?.type !== abilityRes.setWeather) {
+      field.weather = { type: abilityRes.setWeather, turnsLeft: DEFAULT_WEATHER_TURNS };
       events.push({
         kind: "ability_triggered",
         trainerId: incomingTrainer.id,
@@ -559,11 +862,10 @@ export class BattleEngine {
         detail: abilityRes.detail ?? "",
       });
       events.push({
-        kind: "stat_change",
-        targetTrainerId: opponentTrainer.id,
-        targetName: opponent.name,
-        stat: abilityRes.opponentStatChange.stat,
-        stages: applied,
+        kind: "weather_changed",
+        weather: abilityRes.setWeather,
+        turns: DEFAULT_WEATHER_TURNS,
+        sourceName: incoming.name,
       });
     }
   }
@@ -572,11 +874,23 @@ export class BattleEngine {
     actorTrainer: TrainerBattleProfile,
     defenderTrainer: TrainerBattleProfile,
     moveIndex: number,
+    field: MutableBattleField,
     rng: () => number,
     events: BattleEvent[],
   ): void {
     const attacker = BattleEngine.getActivePokemon(actorTrainer);
     const defender = BattleEngine.getActivePokemon(defenderTrainer);
+
+    // 0. Flinch check (blocks slower Pokemon after a flinching hit earlier this turn).
+    if (attacker.flinched) {
+      attacker.flinched = false;
+      events.push({
+        kind: "flinched",
+        trainerId: actorTrainer.id,
+        pokemonName: attacker.name,
+      });
+      return;
+    }
 
     // 1. Pre-action status checks (sleep, freeze, paralysis).
     if (attacker.status === "sleep") {
@@ -624,10 +938,45 @@ export class BattleEngine {
       return;
     }
 
-    // 2. Resolve move & deduct PP.
+    // 1b. Confusion check (1-4 active turns, 33% self-hit chance).
+    if ((attacker.confusionTurns ?? 0) > 0) {
+      attacker.confusionTurns = Math.max(0, (attacker.confusionTurns ?? 0) - 1);
+      if (attacker.confusionTurns === 0) {
+        events.push({
+          kind: "confusion_cured",
+          trainerId: actorTrainer.id,
+          pokemonName: attacker.name,
+        });
+      } else if (rng() < CONFUSION_SELF_HIT_CHANCE) {
+        const atk = getEffectiveStat(attacker.attack, attacker.stages.attack);
+        const def = getEffectiveStat(attacker.defense, attacker.stages.defense);
+        const selfDamage = Math.max(
+          1,
+          Math.floor((((2 * attacker.level) / 5 + 2) * 40 * (atk / Math.max(1, def))) / 50 + 2),
+        );
+        attacker.currentHp = Math.max(0, attacker.currentHp - selfDamage);
+        events.push({
+          kind: "confusion_hit",
+          trainerId: actorTrainer.id,
+          pokemonName: attacker.name,
+          damage: selfDamage,
+          remainingHp: attacker.currentHp,
+          maxHp: attacker.maxHp,
+        });
+        if (attacker.currentHp <= 0) {
+          events.push({ kind: "fainted", trainerId: actorTrainer.id, pokemonName: attacker.name });
+        }
+        return;
+      }
+    }
+
+    // 2. Resolve move, apply Choice lock, & deduct PP.
     const { move, isStruggle } = getSelectedMove(attacker, moveIndex);
     if (!isStruggle) {
       move.pp = Math.max(0, move.pp - 1);
+      if (isChoiceItem(attacker.heldItem) && !attacker.heldItemConsumed && !attacker.lockedMoveId) {
+        attacker.lockedMoveId = move.id;
+      }
     }
 
     events.push({
@@ -640,7 +989,56 @@ export class BattleEngine {
       category: move.category,
     });
 
-    // 3. Self-targeted Protect.
+    // 3. Field moves: Weather & Entry Hazards.
+    if (move.effect?.setWeather) {
+      field.weather = { type: move.effect.setWeather, turnsLeft: DEFAULT_WEATHER_TURNS };
+      events.push({
+        kind: "weather_changed",
+        weather: move.effect.setWeather,
+        turns: DEFAULT_WEATHER_TURNS,
+        sourceName: attacker.name,
+      });
+      return;
+    }
+
+    if (move.effect?.setHazard) {
+      const oppHazards = sideHazardsFor(field, defenderTrainer);
+      if (move.effect.setHazard === "stealth-rock") {
+        if (!oppHazards.stealthRock) {
+          oppHazards.stealthRock = true;
+          events.push({
+            kind: "hazard_set",
+            targetTrainerId: defenderTrainer.id,
+            hazard: "stealth-rock",
+          });
+        } else {
+          events.push({
+            kind: "missed",
+            trainerId: actorTrainer.id,
+            pokemonName: attacker.name,
+            moveName: move.name,
+          });
+        }
+      } else if (oppHazards.spikes < MAX_SPIKES_LAYERS) {
+        oppHazards.spikes += 1;
+        events.push({
+          kind: "hazard_set",
+          targetTrainerId: defenderTrainer.id,
+          hazard: "spikes",
+          layers: oppHazards.spikes,
+        });
+      } else {
+        events.push({
+          kind: "missed",
+          trainerId: actorTrainer.id,
+          pokemonName: attacker.name,
+          moveName: move.name,
+        });
+      }
+      return;
+    }
+
+    // 4. Self-targeted Protect.
     if (move.effect?.protect) {
       const successRate = 1 / 2 ** attacker.protectStreak;
       if (rng() < successRate) {
@@ -663,20 +1061,21 @@ export class BattleEngine {
       return;
     }
 
-    // 4. Self-only status moves (heal or self stat boosts without hitting opponent).
+    // 5. Self-only status moves (heal or self stat boosts without hitting opponent).
     const targetsOpponent =
       move.category !== "status" ||
       Boolean(move.effect?.inflictStatus) ||
+      Boolean(move.effect?.confuseChance) ||
       Boolean(move.effect?.statChanges?.some((c) => c.target === "opponent"));
 
     if (!targetsOpponent) {
-      BattleEngine.applyMoveEffects(actorTrainer, defenderTrainer, move, 0, rng, events);
+      BattleEngine.applyMoveEffects(actorTrainer, defenderTrainer, move, 0, field, rng, events);
       return;
     }
 
     if (defender.currentHp <= 0) return;
 
-    // 5. Opponent Protect check.
+    // 6. Opponent Protect check.
     if (defender.isProtected) {
       events.push({
         kind: "protected",
@@ -686,7 +1085,7 @@ export class BattleEngine {
       return;
     }
 
-    // 6. Accuracy check.
+    // 7. Accuracy check.
     if (move.accuracy !== null && rng() * 100 >= move.accuracy) {
       events.push({
         kind: "missed",
@@ -697,7 +1096,7 @@ export class BattleEngine {
       return;
     }
 
-    // 7. Defense ability immunity / absorption check (Levitate, Water Absorb, etc.).
+    // 8. Defense ability immunity / absorption check (Levitate, Water Absorb, etc.).
     const defAbility = checkDefenseAbility(defender, move);
     if (defAbility?.immune) {
       events.push({
@@ -738,9 +1137,8 @@ export class BattleEngine {
       return;
     }
 
-    // 8. Pure status move targeting opponent (Will-O-Wisp, Thunder Wave, Toxic, Hypnosis).
+    // 9. Pure status move targeting opponent (Will-O-Wisp, Thunder Wave, Toxic, Hypnosis, Confuse Ray).
     if (move.category === "status") {
-      // Type immunities for status moves (e.g. Thunder Wave vs Ground).
       if (
         move.type === "electric" &&
         defender.types.map((t) => t.toLowerCase()).includes("ground")
@@ -753,11 +1151,11 @@ export class BattleEngine {
         });
         return;
       }
-      BattleEngine.applyMoveEffects(actorTrainer, defenderTrainer, move, 0, rng, events);
+      BattleEngine.applyMoveEffects(actorTrainer, defenderTrainer, move, 0, field, rng, events);
       return;
     }
 
-    // 9. Offensive damage calculation.
+    // 10. Offensive damage calculation (supports single-hit and multi-hit moves).
     const typeMultiplier = isStruggle ? 1.0 : getTypeEffectiveness(move.type, defender.types);
     if (typeMultiplier === 0) {
       events.push({
@@ -769,32 +1167,14 @@ export class BattleEngine {
       return;
     }
 
-    const critChance = move.effect?.highCrit ? HIGH_CRIT_CHANCE : BASE_CRIT_CHANCE;
-    const isCritical = rng() < critChance;
-    const critMultiplier = isCritical ? 1.5 : 1.0;
-
-    const atkStage =
-      move.category === "special" ? attacker.stages.specialAttack : attacker.stages.attack;
-    const defStage =
-      move.category === "special" ? defender.stages.specialDefense : defender.stages.defense;
-
-    // Critical hits ignore negative offensive stages and positive defensive stages.
-    const effectiveAtkStage = isCritical && atkStage < 0 ? 0 : atkStage;
-    const effectiveDefStage = isCritical && defStage > 0 ? 0 : defStage;
-
-    const attackStat = getEffectiveStat(
-      move.category === "special" ? attacker.specialAttack : attacker.attack,
-      effectiveAtkStage,
-    );
-    const defenseStat = getEffectiveStat(
-      move.category === "special" ? defender.specialDefense : defender.defense,
-      effectiveDefStage,
-    );
-
     const attackAbility = getAttackAbilityMultiplier(attacker, move);
+    const heldItemAttack = getHeldItemDamageMultiplier(attacker, move);
     const hasStab =
       !isStruggle && attacker.types.map((t) => t.toLowerCase()).includes(move.type.toLowerCase());
     const stabMultiplier = hasStab ? (attackAbility.stabOverride ?? 1.5) : 1.0;
+    const weatherMult = isStruggle
+      ? 1.0
+      : weatherDamageMultiplier(field.weather?.type ?? null, move.type);
 
     const burnMultiplier =
       move.category === "physical" &&
@@ -804,29 +1184,82 @@ export class BattleEngine {
         : 1.0;
 
     const defenseAbilityMult = defAbility?.damageMultiplier ?? 1.0;
-    const variance = 0.85 + rng() * 0.15;
+    const defTypes = defender.types.map((t) => t.toLowerCase());
+    const weatherDefBoost =
+      (field.weather?.type === "sand" &&
+        move.category === "special" &&
+        defTypes.includes("rock")) ||
+      (field.weather?.type === "snow" && move.category === "physical" && defTypes.includes("ice"))
+        ? 1.5
+        : 1.0;
 
-    const rawDamage =
-      ((((2 * attacker.level) / 5 + 2) * move.power * (attackStat / Math.max(1, defenseStat))) /
-        50 +
-        2) *
-      stabMultiplier *
-      typeMultiplier *
-      critMultiplier *
-      burnMultiplier *
-      attackAbility.multiplier *
-      defenseAbilityMult *
-      variance;
+    const plannedHits = move.effect?.multiHit
+      ? rollMultiHitCount(move.effect.multiHit.min, move.effect.multiHit.max, rng)
+      : 1;
 
-    let finalDamage = Math.max(1, Math.floor(rawDamage));
+    let totalDamage = 0;
+    let hitsLanded = 0;
+    let anyCritical = false;
     let sturdySaved = false;
+    let focusSashSaved = false;
 
-    if (hasSturdySurvival(defender, finalDamage)) {
-      finalDamage = defender.currentHp - 1;
-      sturdySaved = true;
+    for (let hit = 0; hit < plannedHits && defender.currentHp > 0; hit++) {
+      const critChance = move.effect?.highCrit ? HIGH_CRIT_CHANCE : BASE_CRIT_CHANCE;
+      const isCritical = rng() < critChance;
+      const critMultiplier = isCritical ? 1.5 : 1.0;
+      if (isCritical) anyCritical = true;
+
+      const atkStage =
+        move.category === "special" ? attacker.stages.specialAttack : attacker.stages.attack;
+      const defStage =
+        move.category === "special" ? defender.stages.specialDefense : defender.stages.defense;
+
+      const effectiveAtkStage = isCritical && atkStage < 0 ? 0 : atkStage;
+      const effectiveDefStage = isCritical && defStage > 0 ? 0 : defStage;
+
+      const attackStat = getEffectiveStat(
+        move.category === "special" ? attacker.specialAttack : attacker.attack,
+        effectiveAtkStage,
+      );
+      const defenseStat = Math.max(
+        1,
+        Math.floor(
+          getEffectiveStat(
+            move.category === "special" ? defender.specialDefense : defender.defense,
+            effectiveDefStage,
+          ) * weatherDefBoost,
+        ),
+      );
+
+      const variance = 0.85 + rng() * 0.15;
+      const rawDamage =
+        ((((2 * attacker.level) / 5 + 2) * move.power * (attackStat / Math.max(1, defenseStat))) /
+          50 +
+          2) *
+        stabMultiplier *
+        typeMultiplier *
+        weatherMult *
+        critMultiplier *
+        burnMultiplier *
+        attackAbility.multiplier *
+        heldItemAttack.multiplier *
+        defenseAbilityMult *
+        variance;
+
+      let hitDamage = Math.max(1, Math.floor(rawDamage));
+      if (hasSturdySurvival(defender, hitDamage)) {
+        hitDamage = defender.currentHp - 1;
+        sturdySaved = true;
+      } else if (hasFocusSashSurvival(defender, hitDamage)) {
+        hitDamage = defender.currentHp - 1;
+        defender.heldItemConsumed = true;
+        focusSashSaved = true;
+      }
+
+      defender.currentHp = Math.max(0, defender.currentHp - hitDamage);
+      totalDamage += hitDamage;
+      hitsLanded += 1;
     }
-
-    defender.currentHp = Math.max(0, defender.currentHp - finalDamage);
 
     // Fire moves thaw a frozen defender.
     if (defender.status === "freeze" && move.type === "fire" && defender.currentHp > 0) {
@@ -844,18 +1277,84 @@ export class BattleEngine {
       attackerTrainerId: actorTrainer.id,
       targetTrainerId: defenderTrainer.id,
       targetName: defender.name,
-      damage: finalDamage,
+      damage: totalDamage,
       remainingHp: defender.currentHp,
       maxHp: defender.maxHp,
       typeMultiplier,
-      isCritical,
+      isCritical: anyCritical,
       ...(sturdySaved ? { sturdySaved: true } : {}),
+      ...(focusSashSaved ? { focusSashSaved: true } : {}),
+      ...(hitsLanded > 1 ? { hitCount: hitsLanded } : {}),
     });
 
-    // 10. Secondary move effects (drain, recoil, status, stat stages).
-    BattleEngine.applyMoveEffects(actorTrainer, defenderTrainer, move, finalDamage, rng, events);
+    if (focusSashSaved) {
+      events.push({
+        kind: "item_triggered",
+        trainerId: defenderTrainer.id,
+        pokemonName: defender.name,
+        item: "focus-sash",
+        detail: "hung on with 1 HP",
+      });
+    }
 
-    // 11. Contact defensive abilities (Static, Flame Body, Poison Point).
+    // 11. Secondary move effects (drain, recoil, status, confusion, flinch, hazards clear, stages).
+    BattleEngine.applyMoveEffects(
+      actorTrainer,
+      defenderTrainer,
+      move,
+      totalDamage,
+      field,
+      rng,
+      events,
+    );
+
+    // 12. Life Orb recoil & Rocky Helmet contact chip.
+    if (heldItemAttack.lifeOrbRecoil && totalDamage > 0 && attacker.currentHp > 0) {
+      const orbRecoil = Math.max(1, Math.floor(attacker.maxHp / 10));
+      attacker.currentHp = Math.max(0, attacker.currentHp - orbRecoil);
+      events.push({
+        kind: "item_triggered",
+        trainerId: actorTrainer.id,
+        pokemonName: attacker.name,
+        item: "life-orb",
+        detail: "boosted the move at the cost of HP",
+      });
+      events.push({
+        kind: "recoil",
+        trainerId: actorTrainer.id,
+        pokemonName: attacker.name,
+        damage: orbRecoil,
+        remainingHp: attacker.currentHp,
+        maxHp: attacker.maxHp,
+      });
+    }
+
+    if (
+      move.category === "physical" &&
+      !defender.heldItemConsumed &&
+      defender.heldItem === "rocky-helmet" &&
+      attacker.currentHp > 0
+    ) {
+      const helmetDamage = Math.max(1, Math.floor(attacker.maxHp / 6));
+      attacker.currentHp = Math.max(0, attacker.currentHp - helmetDamage);
+      events.push({
+        kind: "item_triggered",
+        trainerId: defenderTrainer.id,
+        pokemonName: defender.name,
+        item: "rocky-helmet",
+        detail: `hurt ${attacker.name} on contact`,
+      });
+      events.push({
+        kind: "recoil",
+        trainerId: actorTrainer.id,
+        pokemonName: attacker.name,
+        damage: helmetDamage,
+        remainingHp: attacker.currentHp,
+        maxHp: attacker.maxHp,
+      });
+    }
+
+    // 13. Contact defensive abilities (Static, Flame Body, Poison Point).
     if (attacker.currentHp > 0) {
       const contact = checkContactAbility(defender, move);
       if (
@@ -880,7 +1379,7 @@ export class BattleEngine {
       }
     }
 
-    // 12. Faint checks.
+    // 14. Faint checks.
     if (defender.currentHp <= 0) {
       events.push({ kind: "fainted", trainerId: defenderTrainer.id, pokemonName: defender.name });
     }
@@ -894,6 +1393,7 @@ export class BattleEngine {
     defenderTrainer: TrainerBattleProfile,
     move: BattleMove,
     damageDealt: number,
+    field: MutableBattleField,
     rng: () => number,
     events: BattleEvent[],
   ): void {
@@ -902,6 +1402,19 @@ export class BattleEngine {
 
     const attacker = BattleEngine.getActivePokemon(actorTrainer);
     const defender = BattleEngine.getActivePokemon(defenderTrainer);
+
+    if (effect.clearOwnHazards && attacker.currentHp > 0) {
+      const ownHazards = sideHazardsFor(field, actorTrainer);
+      if (ownHazards.stealthRock || ownHazards.spikes > 0) {
+        ownHazards.stealthRock = false;
+        ownHazards.spikes = 0;
+        events.push({
+          kind: "hazard_cleared",
+          trainerId: actorTrainer.id,
+          pokemonName: attacker.name,
+        });
+      }
+    }
 
     if (effect.healRatio && attacker.currentHp > 0) {
       const heal = Math.max(1, Math.floor(attacker.maxHp * effect.healRatio));
@@ -952,7 +1465,12 @@ export class BattleEngine {
 
     if (effect.inflictStatus && defender.currentHp > 0) {
       const { status, chance } = effect.inflictStatus;
-      if (canInflictStatus(defender, status) && (chance >= 1 || rng() < chance)) {
+      const sunBlocksFreeze = status === "freeze" && field.weather?.type === "sun";
+      if (
+        !sunBlocksFreeze &&
+        canInflictStatus(defender, status) &&
+        (chance >= 1 || rng() < chance)
+      ) {
         defender.status = status;
         if (status === "sleep") {
           defender.sleepTurns = 1 + Math.floor(rng() * 3); // 1-3 turns
@@ -963,6 +1481,26 @@ export class BattleEngine {
           targetName: defender.name,
           status,
         });
+      }
+    }
+
+    if (
+      effect.confuseChance &&
+      defender.currentHp > 0 &&
+      !(defender.confusionTurns && defender.confusionTurns > 0) &&
+      (effect.confuseChance >= 1 || rng() < effect.confuseChance)
+    ) {
+      defender.confusionTurns = 2 + Math.floor(rng() * 3); // 2-4 turns
+      events.push({
+        kind: "confusion_inflicted",
+        targetTrainerId: defenderTrainer.id,
+        targetName: defender.name,
+      });
+    }
+
+    if (effect.flinchChance && damageDealt > 0 && defender.currentHp > 0) {
+      if (effect.flinchChance >= 1 || rng() < effect.flinchChance) {
+        defender.flinched = true;
       }
     }
 

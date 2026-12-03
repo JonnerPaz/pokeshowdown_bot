@@ -1,9 +1,16 @@
-import type { BattleMove, BattlePokemonStats, PokemonType, StatusCondition } from "./types.js";
+import type {
+  BattleMove,
+  BattlePokemonStats,
+  PokemonType,
+  StatusCondition,
+  WeatherType,
+} from "./types.js";
 
 export interface SwitchInAbilityResult {
   triggered: boolean;
   ability: string;
   opponentStatChange?: { stat: "attack"; stages: number };
+  setWeather?: WeatherType;
   detail?: string;
 }
 
@@ -40,6 +47,38 @@ export function checkSwitchInAbility(incoming: BattlePokemonStats): SwitchInAbil
       ability,
       opponentStatChange: { stat: "attack", stages: -1 },
       detail: "lowered the opponent's Attack",
+    };
+  }
+  if (ability === "drought") {
+    return {
+      triggered: true,
+      ability,
+      setWeather: "sun",
+      detail: "intensified the sunlight",
+    };
+  }
+  if (ability === "drizzle") {
+    return {
+      triggered: true,
+      ability,
+      setWeather: "rain",
+      detail: "made it rain",
+    };
+  }
+  if (ability === "sand-stream") {
+    return {
+      triggered: true,
+      ability,
+      setWeather: "sand",
+      detail: "whipped up a sandstorm",
+    };
+  }
+  if (ability === "snow-warning") {
+    return {
+      triggered: true,
+      ability,
+      setWeather: "snow",
+      detail: "made it snow",
     };
   }
   return null;

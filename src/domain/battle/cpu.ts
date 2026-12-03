@@ -1,4 +1,5 @@
 import { BattleEngine, canInflictStatus, createEmptyStages } from "./battleEngine.js";
+import { recommendHeldItem } from "./heldItems.js";
 import { buildMovesetForPokemon } from "./moveCatalog.js";
 import { computeCombatStats } from "./statDerivation.js";
 import { getTypeEffectiveness } from "./typeEffectiveness.js";
@@ -84,7 +85,7 @@ export function buildCpuTeam(
       specialAttack: stats.specialAttack,
       specialDefense: stats.specialDefense,
       speed: stats.speed,
-      moves: buildMovesetForPokemon(species.types, stats),
+      moves: buildMovesetForPokemon(species.types, stats, species.name),
       status: null,
       sleepTurns: 0,
       stages: createEmptyStages(),
@@ -93,6 +94,11 @@ export function buildCpuTeam(
       isShiny: false,
       timesCaught: scaledCatches,
       spriteUrl: officialArtworkUrl(species.dexId),
+      heldItem: recommendHeldItem(stats),
+      heldItemConsumed: false,
+      lockedMoveId: null,
+      confusionTurns: 0,
+      flinched: false,
     };
   });
 }
