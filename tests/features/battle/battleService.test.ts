@@ -175,4 +175,38 @@ describe("BattleService", () => {
     expect(outcome.loser).toBeNull();
     expect(outcome.upgradedPokemon).toBeNull();
   });
+
+  it("awards battle Pokeballs atomically via UserDataSource.addBalls and skips empty deltas", async () => {
+    const mockAddBalls = vi.fn().mockResolvedValue({});
+    const mockUserDataSource = {
+      addBalls: mockAddBalls,
+    } as unknown as UserDataSource;
+
+    const battleService = new BattleService(
+      {} as PokeApiService,
+      mockUserDataSource,
+      {} as unknown as PokemonDataSource,
+    );
+
+    const skipped = await battleService.awardBattleBalls(100n, {
+      pokeballs: 0,
+      greatballs: 0,
+      ultraballs: 0,
+      masterballs: 0,
+    });
+    expect(skipped).toBeNull();
+    expect(mockAddBalls).not.toHaveBeenCalled();
+
+    await battleService.awardBattleBalls(100n, {
+      pokeballs: 2,
+      greatballs: 1,
+      ultraballs: 0,
+      masterballs: 1,
+    });
+    expect(mockAddBalls).toHaveBeenCalledWith(100n, {
+      pokeballs: 2,
+      greatballs: 1,
+      masterballs: 1,
+    });
+  });
 });

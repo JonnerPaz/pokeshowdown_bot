@@ -212,9 +212,13 @@ describe("battles api (BattleEngine v2)", () => {
     // Gary forfeits
     const forfeited = await call(`/api/battles/${code}/leave`, { method: "POST", telegramId: 2 });
     expect(forfeited.status).toBe(200);
-    expect(((await forfeited.json()) as { room: ArenaRoomDto }).room.result).toEqual({
+    expect(((await forfeited.json()) as { room: ArenaRoomDto }).room.result).toMatchObject({
       winnerTelegramId: "1",
       reason: "forfeit",
+      reward: {
+        granted: true,
+        balls: { pokeballs: 2, greatballs: 1, ultraballs: 0, masterballs: 0 },
+      },
     });
   });
 

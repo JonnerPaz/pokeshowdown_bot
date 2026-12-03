@@ -47,6 +47,7 @@ export function createArenaPort(overrides: Partial<BattlePokemonStats> = {}) {
   return {
     resolveBattlePokemon: vi.fn((pokemon: PokemonEntity) => makeBattleStats(pokemon, overrides)),
     recordBattleOutcome: vi.fn(async () => ({})),
+    awardBattleBalls: vi.fn(async () => null),
   };
 }
 

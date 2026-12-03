@@ -1,4 +1,5 @@
 import { createEmptyStages } from "../../domain/battle/battleEngine.js";
+import { hasAnyBallReward, type BallRewardDelta } from "../../domain/battle/battleRewards.js";
 import { buildMovesetForPokemon } from "../../domain/battle/moveCatalog.js";
 import { computeCombatStats } from "../../domain/battle/statDerivation.js";
 import type { BattlePokemonStats } from "../../domain/battle/types.js";
@@ -92,5 +93,18 @@ export class BattleService {
     }
 
     return { winner: updatedWinner, loser: updatedLoser, upgradedPokemon };
+  }
+
+  public async awardBattleBalls(
+    winnerTelegramId: number | bigint,
+    balls: BallRewardDelta,
+  ): Promise<UserEntity | null> {
+    if (!hasAnyBallReward(balls)) return null;
+    return this.userDataSource.addBalls(winnerTelegramId, {
+      ...(balls.pokeballs > 0 ? { pokeballs: balls.pokeballs } : {}),
+      ...(balls.greatballs > 0 ? { greatballs: balls.greatballs } : {}),
+      ...(balls.ultraballs > 0 ? { ultraballs: balls.ultraballs } : {}),
+      ...(balls.masterballs > 0 ? { masterballs: balls.masterballs } : {}),
+    });
   }
 }

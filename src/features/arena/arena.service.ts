@@ -2,6 +2,13 @@ import { randomInt } from "node:crypto";
 
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
 import {
+  calculateBattleReward,
+  hasAnyBallReward,
+  PVP_PAIR_COOLDOWN_MS,
+  rewardBucketForMode,
+  type BallRewardDelta,
+} from "../../domain/battle/battleRewards.js";
+import {
   buildCpuTeam,
   chooseCpuAction,
   CPU_TRAINER_TELEGRAM_ID,
@@ -80,6 +87,7 @@ export interface ArenaBattlePort {
     loserTelegramId: number | bigint,
     winningPokemonId?: number,
   ): Promise<unknown>;
+  awardBattleBalls?(winnerTelegramId: number | bigint, balls: BallRewardDelta): Promise<unknown>;
 }
 
 export interface ArenaServiceOptions {
@@ -99,6 +107,8 @@ export class ArenaService {
   private readonly store = new ArenaRoomStore();
   private readonly listeners = new Map<string, Set<ArenaListener>>();
   private readonly quickMatchQueue = new Map<BattleFormat, QuickMatchEntry[]>();
+  private readonly dailyRewardCounts = new Map<string, number>();
+  private readonly pairRewardCooldowns = new Map<string, number>();
   private readonly battleService: ArenaBattlePort;
   private readonly rng: () => number;
   private readonly now: () => number;
@@ -165,6 +175,7 @@ export class ArenaService {
       finishReason: null,
       winnerTelegramId: null,
       rankingRecorded: false,
+      reward: null,
       rematchCode: null,
       turnTimer: null,
     };
@@ -692,6 +703,8 @@ export class ArenaService {
     }
     this.listeners.clear();
     this.quickMatchQueue.clear();
+    this.dailyRewardCounts.clear();
+    this.pairRewardCooldowns.clear();
     this.store.clear();
   }
 
@@ -814,35 +827,47 @@ export class ArenaService {
 
     // Practice matches against the CPU are never ranked.
     const shouldRank = ranked && room.mode !== "cpu";
+    const winner =
+      winnerTelegramId !== null
+        ? (room.participants.find((participant) => participant.telegramId === winnerTelegramId) ??
+          null)
+        : null;
+    const loser =
+      winnerTelegramId !== null
+        ? (room.participants.find((participant) => participant.telegramId !== winnerTelegramId) ??
+          null)
+        : null;
 
-    if (shouldRank && winnerTelegramId !== null) {
-      const winner = room.participants.find(
-        (participant) => participant.telegramId === winnerTelegramId,
-      );
-      const loser = room.participants.find(
-        (participant) => participant.telegramId !== winnerTelegramId,
-      );
+    let winnerNewTotalWins: number | undefined;
+    let mvpPokemonName: string | undefined;
 
-      if (winner && loser) {
-        const winningTrainer = room.state
-          ? this.trainerProfileOf(room.state, winner.telegramId)
-          : null;
-        const activePokemonId = winningTrainer
-          ? (BattleEngine.getActivePokemon(winningTrainer).id ?? winner.pokemonIds[0])
-          : winner.pokemonIds[0];
+    if (shouldRank && winner && loser) {
+      const winningTrainer = room.state
+        ? this.trainerProfileOf(room.state, winner.telegramId)
+        : null;
+      const activePokemon = winningTrainer ? BattleEngine.getActivePokemon(winningTrainer) : null;
+      const activePokemonId = activePokemon?.id ?? winner.pokemonIds[0];
 
-        try {
-          await this.battleService.recordBattleOutcome(
-            winner.telegramId,
-            loser.telegramId,
-            activePokemonId ?? undefined,
-          );
-          room.rankingRecorded = true;
-        } catch (error) {
-          this.logger.error("arena ranking update failed", { error, code: room.code });
-        }
+      try {
+        const outcome = await this.battleService.recordBattleOutcome(
+          winner.telegramId,
+          loser.telegramId,
+          activePokemonId ?? undefined,
+        );
+        room.rankingRecorded = true;
+        const parsed = this.extractOutcomeSummary(outcome);
+        winnerNewTotalWins = parsed.winnerWins;
+        mvpPokemonName = parsed.upgradedPokemonName ?? activePokemon?.name;
+      } catch (error) {
+        this.logger.error("arena ranking update failed", { error, code: room.code });
       }
     }
+
+    await this.applyVictoryRewards(room, reason, winnerTelegramId, loser?.telegramId ?? null, {
+      winnerNewTotalWins,
+      mvpPokemonName,
+      mvpCatchBoost: shouldRank && room.rankingRecorded ? 1 : 0,
+    });
 
     this.emit({ type: "finished", room });
 
@@ -853,6 +878,96 @@ export class ArenaService {
         this.logger.error("arena onFinished hook failed", { error, code: room.code });
       }
     }
+  }
+
+  private extractOutcomeSummary(outcome: unknown): {
+    winnerWins?: number | undefined;
+    upgradedPokemonName?: string | undefined;
+  } {
+    if (typeof outcome !== "object" || outcome === null) return {};
+    const record = outcome as {
+      winner?: { wins?: unknown } | null;
+      upgradedPokemon?: { name?: unknown; nickname?: unknown } | null;
+    };
+    const winnerWins = typeof record.winner?.wins === "number" ? record.winner.wins : undefined;
+    const upgradedPokemonName =
+      typeof record.upgradedPokemon?.nickname === "string" && record.upgradedPokemon.nickname
+        ? record.upgradedPokemon.nickname
+        : typeof record.upgradedPokemon?.name === "string"
+          ? record.upgradedPokemon.name
+          : undefined;
+    return { winnerWins, upgradedPokemonName };
+  }
+
+  private async applyVictoryRewards(
+    room: ArenaRoom,
+    reason: ArenaFinishReason,
+    winnerTelegramId: number | null,
+    loserTelegramId: number | null,
+    meta: {
+      winnerNewTotalWins?: number | undefined;
+      mvpPokemonName?: string | undefined;
+      mvpCatchBoost: number;
+    },
+  ): Promise<void> {
+    const now = this.now();
+    const isDraw = winnerTelegramId === null;
+    const isCpuWinner = winnerTelegramId === CPU_TRAINER_TELEGRAM_ID;
+    const dailyKey =
+      winnerTelegramId !== null && !isCpuWinner
+        ? this.dailyRewardKey(winnerTelegramId, room.mode, now)
+        : null;
+    const dailyRewardsUsed = dailyKey ? (this.dailyRewardCounts.get(dailyKey) ?? 0) : 0;
+
+    const pairKey =
+      room.mode !== "cpu" && winnerTelegramId !== null && loserTelegramId !== null && !isCpuWinner
+        ? `${winnerTelegramId}:${loserTelegramId}`
+        : null;
+    const lastPairRewardAt = pairKey ? this.pairRewardCooldowns.get(pairKey) : undefined;
+    const pairOnCooldown =
+      lastPairRewardAt !== undefined && now - lastPairRewardAt < PVP_PAIR_COOLDOWN_MS;
+
+    const reward = calculateBattleReward({
+      mode: room.mode,
+      format: room.format,
+      finishReason: reason,
+      turnCount: room.state?.turnCount ?? 0,
+      isDraw,
+      isCpuWinner,
+      winnerNewTotalWins: meta.winnerNewTotalWins,
+      mvpPokemonName: meta.mvpPokemonName,
+      mvpCatchBoost: meta.mvpCatchBoost,
+      dailyRewardsUsed,
+      pairOnCooldown,
+    });
+
+    if (reward.granted && winnerTelegramId !== null && hasAnyBallReward(reward.balls)) {
+      try {
+        if (this.battleService.awardBattleBalls) {
+          await this.battleService.awardBattleBalls(winnerTelegramId, reward.balls);
+        }
+        if (dailyKey) {
+          this.dailyRewardCounts.set(dailyKey, dailyRewardsUsed + 1);
+        }
+        if (pairKey) {
+          this.pairRewardCooldowns.set(pairKey, now);
+        }
+      } catch (error) {
+        this.logger.error("arena reward payout failed", { error, code: room.code });
+        room.reward = null;
+        return;
+      }
+    }
+
+    room.reward = reward;
+  }
+
+  private utcDayKey(timestampMs: number): string {
+    return new Date(timestampMs).toISOString().slice(0, 10);
+  }
+
+  private dailyRewardKey(telegramId: number, mode: ArenaRoomMode, timestampMs: number): string {
+    return `${this.utcDayKey(timestampMs)}:${telegramId}:${rewardBucketForMode(mode)}`;
   }
 
   private transitionToFinished(
@@ -925,6 +1040,19 @@ export class ArenaService {
       const fresh = queue.filter((entry) => now - entry.queuedAt < ARENA_QUEUE_TTL_MS);
       if (fresh.length === 0) this.quickMatchQueue.delete(format);
       else this.quickMatchQueue.set(format, fresh);
+    }
+
+    const todayPrefix = `${this.utcDayKey(now)}:`;
+    for (const key of this.dailyRewardCounts.keys()) {
+      if (!key.startsWith(todayPrefix)) {
+        this.dailyRewardCounts.delete(key);
+      }
+    }
+
+    for (const [pairKey, rewardedAt] of this.pairRewardCooldowns) {
+      if (now - rewardedAt >= PVP_PAIR_COOLDOWN_MS) {
+        this.pairRewardCooldowns.delete(pairKey);
+      }
     }
   }
 

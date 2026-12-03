@@ -1,4 +1,5 @@
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
+import type { BattleRewardGrant } from "../../domain/battle/battleRewards.js";
 import type {
   BattleEvent,
   BattleFormat,
@@ -80,6 +81,7 @@ export interface ArenaLogDto {
 export interface ArenaResultDto {
   winnerTelegramId: string | null;
   reason: ArenaFinishReason;
+  reward: BattleRewardGrant | null;
 }
 
 export interface ArenaRoomDto {
@@ -130,6 +132,12 @@ export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
         ? {
             winnerTelegramId: room.winnerTelegramId === null ? null : String(room.winnerTelegramId),
             reason: room.finishReason,
+            reward: room.reward
+              ? {
+                  ...room.reward,
+                  balls: { ...room.reward.balls },
+                }
+              : null,
           }
         : null,
     rematchCode: room.rematchCode,

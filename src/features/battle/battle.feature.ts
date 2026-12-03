@@ -16,6 +16,26 @@ export interface BattleFeatureDeps {
   webAppUrl?: string | undefined;
 }
 
+function formatRewardSummary(room: ArenaRoom): string {
+  const reward = room.reward;
+  if (!reward || !reward.granted) return "";
+
+  const items: string[] = [];
+  if (reward.balls.pokeballs > 0) items.push(`+${reward.balls.pokeballs} 🔴 Pokéball`);
+  if (reward.balls.greatballs > 0) items.push(`+${reward.balls.greatballs} 🔵 Great Ball`);
+  if (reward.balls.ultraballs > 0) items.push(`+${reward.balls.ultraballs} 🟡 Ultra Ball`);
+  if (reward.balls.masterballs > 0) items.push(`+${reward.balls.masterballs} 🟣 Master Ball`);
+  if (reward.mvpCatchBoost > 0 && reward.mvpPokemonName) {
+    items.push(`⬆️ ${escapeMarkdown(reward.mvpPokemonName)} (+${reward.mvpCatchBoost})`);
+  }
+
+  if (items.length === 0) return "";
+  const milestoneNote = reward.milestoneWins
+    ? ` · 🏅 *${reward.milestoneWins}-Win Milestone!*`
+    : "";
+  return `\n🎁 *Rewards:* ${items.join(", ")}${milestoneNote}`;
+}
+
 export function formatArenaBattleResult(room: ArenaRoom): string | null {
   if (!room.state) return null;
 
@@ -31,14 +51,15 @@ export function formatArenaBattleResult(room: ArenaRoom): string | null {
     const winnerPokemon = escapeMarkdown(BattleEngine.getActivePokemon(winner).name);
     const loserName = escapeMarkdown(loser.name);
     const loserPokemon = escapeMarkdown(BattleEngine.getActivePokemon(loser).name);
+    const rewardLine = formatRewardSummary(room);
 
     if (room.finishReason === "forfeit") {
-      return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) by forfeit in Arena \`#${room.code}\`!`;
+      return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) by forfeit in Arena \`#${room.code}\`!${rewardLine}`;
     }
     if (room.finishReason === "abandoned") {
-      return `🏆 *${winnerName}* (${winnerPokemon}) won against *${loserName}* (${loserPokemon}) by abandonment in Arena \`#${room.code}\`!`;
+      return `🏆 *${winnerName}* (${winnerPokemon}) won against *${loserName}* (${loserPokemon}) by abandonment in Arena \`#${room.code}\`!${rewardLine}`;
     }
-    return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) in Arena \`#${room.code}\`!`;
+    return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) in Arena \`#${room.code}\`!${rewardLine}`;
   }
 
   const nameA = escapeMarkdown(trainerA.name);

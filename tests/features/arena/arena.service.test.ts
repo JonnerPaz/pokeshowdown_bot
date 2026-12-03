@@ -384,4 +384,117 @@ describe("ArenaService (3v3 / 6v6 simultaneous singles)", () => {
     expect(watched.status).toBe("open");
     service.destroy();
   });
+
+  it("awards Pokeballs, tracks milestones, and enforces early-forfeit and pair-cooldown guards", async () => {
+    let now = Date.parse("2026-06-01T12:00:00.000Z");
+    const port = createArenaPort();
+    port.resolveBattlePokemon = vi.fn((pokemon) =>
+      makeBattleStats(
+        pokemon,
+        pokemon.id === 11
+          ? { currentHp: 500, maxHp: 500, attack: 300, specialAttack: 300, speed: 200 }
+          : { currentHp: 10, maxHp: 10, defense: 10, specialDefense: 10, speed: 10 },
+      ),
+    );
+    port.recordBattleOutcome = vi.fn(async () => ({
+      winner: { wins: 5 },
+      upgradedPokemon: { name: "Pikachu" },
+    }));
+
+    const service = new ArenaService({
+      battleService: port,
+      rng: () => 0.5,
+      now: () => now,
+      sweepIntervalMs: 0,
+    });
+    const ash = makeTrainer(1, "ash");
+    const gary = makeTrainer(2, "gary");
+
+    // 1) Early forfeit on turn 1 skips item rewards
+    const earlyRoom = service.createRoom(ash, null, "3v3");
+    service.joinRoom(earlyRoom.code, gary);
+    await service.pickTeam(earlyRoom.code, ash, [11]);
+    await service.pickTeam(earlyRoom.code, gary, [21]);
+    await service.leaveRoom(earlyRoom.code, gary);
+
+    expect(earlyRoom.reward?.granted).toBe(false);
+    expect(earlyRoom.reward?.skipReason).toBe("early_forfeit");
+    expect(port.awardBattleBalls).not.toHaveBeenCalled();
+
+    // 2) Knockout win grants 3v3 PvP balls + 5-win Ultra Ball milestone
+    const koRoom = service.createRoom(ash, null, "3v3");
+    service.joinRoom(koRoom.code, gary);
+    await service.pickTeam(koRoom.code, ash, [11]);
+    await service.pickTeam(koRoom.code, gary, [21]);
+    await service.submitAction(koRoom.code, ash, { type: "move", moveIndex: 0 });
+    await service.submitAction(koRoom.code, gary, { type: "move", moveIndex: 0 });
+
+    expect(koRoom.status).toBe("finished");
+    expect(koRoom.reward?.granted).toBe(true);
+    expect(koRoom.reward?.milestoneWins).toBe(5);
+    expect(koRoom.reward?.balls).toEqual({
+      pokeballs: 2,
+      greatballs: 1,
+      ultraballs: 1,
+      masterballs: 0,
+    });
+    expect(serializeRoom(koRoom).result?.reward?.milestoneWins).toBe(5);
+    expect(port.awardBattleBalls).toHaveBeenCalledTimes(1);
+
+    // 3) Immediate rematch against the same rival triggers pair cooldown (no duplicate balls)
+    now += 60_000;
+    const rematchRoom = service.createRoom(ash, null, "3v3");
+    service.joinRoom(rematchRoom.code, gary);
+    await service.pickTeam(rematchRoom.code, ash, [11]);
+    await service.pickTeam(rematchRoom.code, gary, [21]);
+    await service.submitAction(rematchRoom.code, ash, { type: "move", moveIndex: 0 });
+    await service.submitAction(rematchRoom.code, gary, { type: "move", moveIndex: 0 });
+
+    expect(rematchRoom.reward?.granted).toBe(false);
+    expect(rematchRoom.reward?.skipReason).toBe("pair_cooldown");
+    expect(port.awardBattleBalls).toHaveBeenCalledTimes(1);
+    service.destroy();
+  });
+
+  it("awards unranked CPU victory Pokeballs up to the 3/day cap", async () => {
+    const port = createArenaPort({
+      currentHp: 500,
+      maxHp: 500,
+      attack: 400,
+      specialAttack: 400,
+      speed: 400,
+    });
+    const service = new ArenaService({
+      battleService: port,
+      rng: () => 0.5,
+      now: () => Date.parse("2026-06-01T12:00:00.000Z"),
+      sweepIntervalMs: 0,
+    });
+    const ash = makeTrainer(1, "ash");
+
+    const playAndWinCpu = async () => {
+      const room = service.createCpuRoom(ash, "3v3");
+      await service.pickTeam(room.code, ash, [11]);
+      for (let i = 0; i < 6 && room.status === "battle"; i++) {
+        await service.submitAction(room.code, ash, { type: "move", moveIndex: 0 });
+      }
+      return room;
+    };
+
+    const r1 = await playAndWinCpu();
+    const r2 = await playAndWinCpu();
+    const r3 = await playAndWinCpu();
+    const r4 = await playAndWinCpu();
+
+    expect(r1.reward?.granted).toBe(true);
+    expect(r1.reward?.balls.pokeballs).toBe(1);
+    expect(r1.reward?.dailyCount).toBe(1);
+    expect(r2.reward?.dailyCount).toBe(2);
+    expect(r3.reward?.dailyCount).toBe(3);
+    expect(r4.reward?.granted).toBe(false);
+    expect(r4.reward?.skipReason).toBe("daily_cap");
+    expect(port.awardBattleBalls).toHaveBeenCalledTimes(3);
+    expect(port.recordBattleOutcome).not.toHaveBeenCalled();
+    service.destroy();
+  });
 });

@@ -1,3 +1,4 @@
+import type { BattleRewardGrant } from "../../domain/battle/battleRewards.js";
 import type {
   BattleAction,
   BattleEvent,
@@ -61,6 +62,7 @@ export interface ArenaRoom {
   finishReason: ArenaFinishReason | null;
   winnerTelegramId: number | null;
   rankingRecorded: boolean;
+  reward: BattleRewardGrant | null;
   rematchCode: string | null;
   turnTimer: NodeJS.Timeout | null;
 }
