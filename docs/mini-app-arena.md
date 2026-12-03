@@ -257,17 +257,29 @@ Ticket validation uses `missing_ticket`, `malformed_ticket`,
 
 ## Client
 
-The Mini App client lives in `src/presentation/web/client/`:
+The Mini App client lives in `src/presentation/web/client/` and uses a Retro
+Handheld RPG (GBA/DS-inspired) presentation layer with zero runtime framework
+dependencies and self-hosted fonts (`@fontsource/silkscreen`,
+`@fontsource/chakra-petch`, `@fontsource/jetbrains-mono`):
 
-- `main.ts` owns state and actions.
-- `render.ts` contains pure templates.
+- `main.ts` owns state, playback scheduling, audio unlock, and actions.
+- `render.ts` contains pure escaped HTML templates for Home, Lobby, Battle Stage,
+  Result, and Error screens.
+- `playback.ts` compiles `lastRoundEvents` into beat-by-beat choreography with
+  intermediate HP states, captions, VFX, SFX, and haptic cues.
+- `vfx.ts` renders type-colored beams, impact bursts, Protect domes, status
+  particles, Pokéball flashes, and GBA-style ability banners.
+- `sound.ts` synthesizes lightweight chiptune SFX via the browser Web Audio API
+  with a persisted mute toggle.
+- `icons.ts` provides crisp inline SVG icons (Pokéball pips, move categories, UI
+  glyphs).
 - `api.ts` sends the init-data header.
 - `sse.ts` manages the native stream and ticket renewal.
 - `i18n.ts` ships English and Spanish copy.
-- `telegram.ts` applies theme colors and haptics.
+- `telegram.ts` applies theme colors, BackButton, and haptics.
 
-The client uses Telegram's theme parameters, confirms closing during an active
-battle, and shows home, lobby/pick, live battle, result, and error screens.
+The client adapts to Telegram's light/dark theme, confirms closing during an
+active battle, and lets players tap to skip/fast-forward round animations.
 
 Build it with:
 

@@ -264,7 +264,11 @@ describe("mini app renderer & localized logs", () => {
       confirmLeave: false,
       copiedCode: true,
       quickMatchQueuedFormat: null,
-      roundAnimation: null,
+      battleTab: "fight",
+      logOpen: false,
+      statsInspectSide: null,
+      soundMuted: false,
+      playback: null,
     };
 
     const lobbyHtml = renderScreen(baseState, t);
@@ -298,15 +302,78 @@ describe("mini app renderer & localized logs", () => {
     const battleHtml = renderScreen(
       {
         ...baseState,
-        roundAnimation: {
+        statsInspectSide: "mine",
+        playback: {
           revision: 2,
-          damagedTrainerIds: ["2"],
-          critTrainerIds: ["2"],
-          healedTrainerIds: [],
-          buffTrainerIds: [],
-          floatByTrainerId: { "2": "-30 HP" },
-          prevHpPercentByTrainerId: { "1": 100, "2": 100 },
+          stepIndex: 0,
+          totalSteps: 1,
+          step: {
+            id: 1,
+            caption: "Pikachu recibio 30 de dano (golpe critico).",
+            durationMs: 520,
+            vfx: {
+              kind: "crit",
+              side: "rival",
+              moveType: "electric",
+              floatText: "CRITICO! -30",
+              floatTone: "crit",
+            },
+            sfx: "hitCrit",
+            haptic: "heavy",
+            shakeStage: true,
+            mine: {
+              activeIndex: 0,
+              currentHp: 110,
+              maxHp: 140,
+              status: null,
+              faintedIndices: [],
+            },
+            rival: {
+              activeIndex: 0,
+              currentHp: 80,
+              maxHp: 140,
+              status: null,
+              faintedIndices: [],
+            },
+            minePrevHpPct: 79,
+            rivalPrevHpPct: 100,
+          },
         },
+        room: {
+          ...baseState.room!,
+          status: "battle",
+          turn: {
+            phase: "action",
+            pendingReadyTelegramIds: [],
+            requiredSwitchTelegramIds: [],
+            deadline: null,
+          },
+          battle: {
+            battleId: "ABC234",
+            format: "3v3",
+            turnCount: 2,
+            isFinished: false,
+            winnerTelegramId: null,
+            lastRoundEvents: [],
+            trainerA: { telegramId: "1", name: "ash", activeIndex: 0, pokemon: mon, team: [mon] },
+            trainerB: { telegramId: "2", name: "gary", activeIndex: 0, pokemon: mon, team: [mon] },
+          },
+        },
+      },
+      t,
+    );
+
+    expect(battleHtml).toContain("battle-stage stage-shake");
+    expect(battleHtml).toContain("Hab.: static");
+    expect(battleHtml).toContain("stats-popover");
+    expect(battleHtml).toContain("<dt>ATQ</dt><dd>75</dd>");
+    expect(battleHtml).toContain("anim-hit anim-crit");
+    expect(battleHtml).toContain("CRITICO! -30");
+    expect(battleHtml).toContain("rpg-textbox");
+
+    const finishedHtml = renderScreen(
+      {
+        ...baseState,
         room: {
           ...baseState.room!,
           status: "finished",
@@ -325,12 +392,8 @@ describe("mini app renderer & localized logs", () => {
       },
       t,
     );
-
-    expect(battleHtml).toContain("Hab.: static");
-    expect(battleHtml).toContain("ATQ 75");
-    expect(battleHtml).toContain("hit-shake hit-crit");
-    expect(battleHtml).toContain("-30 HP");
-    expect(battleHtml).toContain('data-command="rematch"');
+    expect(finishedHtml).toContain("confetti-burst");
+    expect(finishedHtml).toContain('data-command="rematch"');
 
     // Spectator view hides rematch/forfeit and shows spectator badge
     const spectatorHtml = renderScreen(
@@ -367,5 +430,22 @@ describe("mini app renderer & localized logs", () => {
     expect(spectatorHtml).toContain("Modo espectador");
     expect(spectatorHtml).toContain('data-command="leave-spectate"');
     expect(spectatorHtml).not.toContain("data-move-index");
+
+    // Waiting PvP lobby with no rival offers a direct 1-tap switch to CPU practice
+    const waitingLobbyHtml = renderScreen(
+      {
+        ...baseState,
+        room: {
+          ...baseState.room!,
+          status: "open",
+          mode: "pvp",
+          participants: [baseState.room!.participants[0]!],
+          battle: null,
+        },
+      },
+      t,
+    );
+    expect(waitingLobbyHtml).toContain('data-command="switch-to-cpu"');
+    expect(waitingLobbyHtml).toContain("Practicar vs CPU");
   });
 });
