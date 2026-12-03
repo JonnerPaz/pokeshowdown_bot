@@ -1,5 +1,6 @@
 import { createEmptyStages } from "../../domain/battle/battleEngine.js";
 import { hasAnyBallReward, type BallRewardDelta } from "../../domain/battle/battleRewards.js";
+import { recommendHeldItem } from "../../domain/battle/heldItems.js";
 import { buildMovesetForPokemon } from "../../domain/battle/moveCatalog.js";
 import { computeCombatStats } from "../../domain/battle/statDerivation.js";
 import type { BattlePokemonStats } from "../../domain/battle/types.js";
@@ -25,7 +26,8 @@ export class BattleService {
     const stats = computeCombatStats(pokemon.name, pokemon.types, pokemon.timesCaught);
     const primaryType = pokemon.types[0] ?? "normal";
     const spriteUrl = pokemon.isShiny ? pokemon.sprites.frontShiny : pokemon.sprites.frontDefault;
-    const moves = buildMovesetForPokemon(pokemon.types, stats);
+    const moves = buildMovesetForPokemon(pokemon.types, stats, pokemon.name);
+    const heldItem = recommendHeldItem(stats);
 
     return {
       id: pokemon.id,
@@ -52,6 +54,11 @@ export class BattleService {
       isShiny: pokemon.isShiny,
       timesCaught: pokemon.timesCaught,
       spriteUrl: spriteUrl || undefined,
+      heldItem,
+      heldItemConsumed: false,
+      lockedMoveId: null,
+      confusionTurns: 0,
+      flinched: false,
     };
   }
 

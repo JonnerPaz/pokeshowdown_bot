@@ -5,6 +5,8 @@ import type {
   BattleFormat,
   BattlePokemonStats,
   BattleState,
+  BattleWeather,
+  SideHazards,
   TrainerBattleProfile,
 } from "../../domain/battle/types.js";
 import type {
@@ -54,6 +56,8 @@ export interface ArenaBattleDto {
   winnerTelegramId: string | null;
   trainerA: ArenaBattleTrainerDto;
   trainerB: ArenaBattleTrainerDto;
+  weather?: BattleWeather | null | undefined;
+  hazards?: { trainerA: SideHazards; trainerB: SideHazards } | undefined;
   lastRoundEvents: BattleEvent[];
 }
 
@@ -195,6 +199,16 @@ export function serializeBattle(state: BattleState): ArenaBattleDto {
         : String(state.winnerTrainerId),
     trainerA: serializeTrainer(state.trainerA),
     trainerB: serializeTrainer(state.trainerB),
+    weather: state.weather ? { ...state.weather } : null,
+    hazards: state.hazards
+      ? {
+          trainerA: { ...state.hazards.trainerA },
+          trainerB: { ...state.hazards.trainerB },
+        }
+      : {
+          trainerA: { stealthRock: false, spikes: 0 },
+          trainerB: { stealthRock: false, spikes: 0 },
+        },
     lastRoundEvents: state.lastRoundEvents.map((event) => ({ ...event })),
   };
 }
