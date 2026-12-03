@@ -71,9 +71,11 @@ Rooms are created with a six-character code. The alphabet excludes `0`, `O`,
 - Leaving during `open` removes the joiner; the creator closes the lobby.
 - Leaving during `battle` forfeits the match for the leaving trainer.
 
-### Ranking
+### Ranking & Victory Rewards
 
-`BattleService.recordBattleOutcome()` is the only ranking writer.
+`BattleService.recordBattleOutcome()` is the only ranking writer, and
+`BattleService.awardBattleBalls()` atomically adds Pokéball rewards via
+`UserDataSource.addBalls()`.
 
 | Finish reason | Ranked? | Effects                                                                   |
 | :------------ | :------ | :------------------------------------------------------------------------ |
@@ -83,6 +85,17 @@ Rooms are created with a six-character code. The alphabet excludes `0`, `O`,
 | `turn_limit`  | No      | Draw; no win/loss or catch-count changes.                                 |
 
 \* A double absence has no winner and is unranked.
+
+Victory Pokéball payouts (`src/domain/battle/battleRewards.ts`):
+
+| Mode             | `3v3`                          | `6v6`                                           | Daily cap (UTC) |
+| :--------------- | :----------------------------- | :---------------------------------------------- | :-------------- |
+| **PvP Private**  | `+2` Pokéball, `+1` Great Ball | `+3` Pokéball, `+2` Great Ball, `+1` Ultra Ball | 5 / day (PvP+Q) |
+| **Quick Match**  | `+3` Pokéball, `+1` Great Ball | `+4` Pokéball, `+2` Great Ball, `+1` Ultra Ball | 5 / day (PvP+Q) |
+| **CPU Practice** | `+1` Pokéball _(unranked)_     | `+2` Pokéball, `+1` Great Ball _(unranked)_     | 3 / day         |
+
+- **Ranked win milestones:** `+1` Ultra Ball every **5** total wins and `+1` Master Ball every **25** total wins.
+- **Anti-farming guards:** no item drops on draws, early forfeits (`turnCount < 2`), exceeded daily caps, or PvP rematches against the same rival within 10 minutes. The room's `result.reward` field reports granted items or skip reason to the Mini App and group announcements.
 
 ### Timeouts and cleanup
 

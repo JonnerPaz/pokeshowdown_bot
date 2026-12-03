@@ -377,7 +377,19 @@ describe("mini app renderer & localized logs", () => {
         room: {
           ...baseState.room!,
           status: "finished",
-          result: { winnerTelegramId: "1", reason: "knockout" },
+          result: {
+            winnerTelegramId: "1",
+            reason: "knockout",
+            reward: {
+              granted: true,
+              balls: { pokeballs: 2, greatballs: 1, ultraballs: 1, masterballs: 0 },
+              milestoneWins: 5,
+              mvpPokemonName: "Pikachu",
+              mvpCatchBoost: 1,
+              dailyCount: 1,
+              dailyCap: 5,
+            },
+          },
           battle: {
             battleId: "ABC234",
             format: "3v3",
@@ -393,6 +405,11 @@ describe("mini app renderer & localized logs", () => {
       t,
     );
     expect(finishedHtml).toContain("confetti-burst");
+    expect(finishedHtml).toContain("reward-box");
+    expect(finishedHtml).toContain("+2 Pokeball");
+    expect(finishedHtml).toContain("+1 Superball");
+    expect(finishedHtml).toContain("Hito de 5 victorias!");
+    expect(finishedHtml).toContain("+1 captura · Pikachu");
     expect(finishedHtml).toContain('data-command="rematch"');
 
     // Spectator view hides rematch/forfeit and shows spectator badge

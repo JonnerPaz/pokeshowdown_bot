@@ -2332,6 +2332,102 @@ ul {
   text-transform: uppercase;
 }
 
+.reward-box {
+  margin: 12px 0 4px;
+  padding: 10px 12px;
+  border: 2px solid var(--gold);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--gold) 10%, var(--surface-inset));
+  text-align: left;
+}
+
+.reward-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.reward-daily {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  color: var(--hint);
+}
+
+.reward-milestone {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(250, 204, 21, 0.22);
+  color: var(--gold);
+  font-family: var(--font-pixel);
+  font-size: 0.56rem;
+}
+
+:root[data-theme="light"] .reward-milestone {
+  color: #b45309;
+}
+
+.reward-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reward-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border: 1.5px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.reward-chip .ball-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid #0f172a;
+}
+
+.reward-chip.is-pokeball .ball-dot {
+  background: #ef4444;
+}
+
+.reward-chip.is-greatball .ball-dot {
+  background: #3b82f6;
+}
+
+.reward-chip.is-ultraball .ball-dot {
+  background: #facc15;
+}
+
+.reward-chip.is-masterball .ball-dot {
+  background: #a855f7;
+}
+
+.reward-chip.is-mvp {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.reward-note {
+  margin: 10px 0 4px;
+  padding: 7px 10px;
+  border: 1.5px dashed var(--border);
+  border-radius: 8px;
+  background: var(--surface-inset);
+  color: var(--hint);
+  font-size: 0.76rem;
+}
+
 .confetti-burst {
   position: absolute;
   inset: 0;

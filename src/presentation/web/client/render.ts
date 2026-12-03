@@ -1,3 +1,4 @@
+import type { BattleRewardGrant } from "../../../domain/battle/battleRewards.js";
 import { getTypeEffectiveness } from "../../../domain/battle/typeEffectiveness.js";
 import type {
   BattleMove,
@@ -882,6 +883,63 @@ function renderLog(room: ArenaRoomDto, t: Translator): string {
   return `<ol class="battle-log">${entries}</ol>`;
 }
 
+function renderVictoryRewards(reward: BattleRewardGrant | null, t: Translator): string {
+  if (!reward) return "";
+
+  if (!reward.granted) {
+    if (reward.skipReason === "daily_cap") {
+      return `<div class="reward-note">${escapeHtml(t("rewardSkippedCap", { count: reward.dailyCount, cap: reward.dailyCap }))}</div>`;
+    }
+    if (reward.skipReason === "early_forfeit") {
+      return `<div class="reward-note">${escapeHtml(t("rewardSkippedForfeit"))}</div>`;
+    }
+    if (reward.skipReason === "pair_cooldown") {
+      return `<div class="reward-note">${escapeHtml(t("rewardSkippedCooldown"))}</div>`;
+    }
+    return "";
+  }
+
+  const chips: string[] = [];
+  if (reward.balls.pokeballs > 0) {
+    chips.push(
+      `<span class="reward-chip is-pokeball"><span class="ball-dot"></span>+${reward.balls.pokeballs} ${escapeHtml(t("rewardPokeball"))}</span>`,
+    );
+  }
+  if (reward.balls.greatballs > 0) {
+    chips.push(
+      `<span class="reward-chip is-greatball"><span class="ball-dot"></span>+${reward.balls.greatballs} ${escapeHtml(t("rewardGreatball"))}</span>`,
+    );
+  }
+  if (reward.balls.ultraballs > 0) {
+    chips.push(
+      `<span class="reward-chip is-ultraball"><span class="ball-dot"></span>+${reward.balls.ultraballs} ${escapeHtml(t("rewardUltraball"))}</span>`,
+    );
+  }
+  if (reward.balls.masterballs > 0) {
+    chips.push(
+      `<span class="reward-chip is-masterball"><span class="ball-dot"></span>+${reward.balls.masterballs} ${escapeHtml(t("rewardMasterball"))}</span>`,
+    );
+  }
+  if (reward.mvpCatchBoost > 0 && reward.mvpPokemonName) {
+    chips.push(
+      `<span class="reward-chip is-mvp">${uiIcon("sparkle", "tiny-icon")} ${escapeHtml(t("rewardMvpBoost", { boost: reward.mvpCatchBoost, pokemon: reward.mvpPokemonName }))}</span>`,
+    );
+  }
+
+  const milestone = reward.milestoneWins
+    ? `<div class="reward-milestone">${uiIcon("trophy", "tiny-icon")} ${escapeHtml(t("rewardMilestone", { wins: reward.milestoneWins }))}</div>`
+    : "";
+
+  return `<div class="reward-box">
+    <div class="reward-head">
+      <span class="pixel-label">${escapeHtml(t("rewardsTitle"))}</span>
+      <span class="reward-daily">${escapeHtml(t("rewardDailyProgress", { count: reward.dailyCount, cap: reward.dailyCap }))}</span>
+    </div>
+    ${milestone}
+    <div class="reward-chips">${chips.join("")}</div>
+  </div>`;
+}
+
 function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): string {
   const myId = myTelegramId(state);
   const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
@@ -930,6 +988,11 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
       </dl>`
     : "";
 
+  const rewardsPanel =
+    !isSpectator && winnerId !== null && winnerId === myId
+      ? renderVictoryRewards(room.result?.reward ?? null, t)
+      : "";
+
   const rematchLabel = room.rematchCode ? t("rematchPending") : t("rematch");
 
   return `<section class="rpg-box result-card ${outcome}">
@@ -938,6 +1001,7 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
       <h2>${escapeHtml(t(outcome))}</h2>
       <p class="muted">${escapeHtml(t(reasonKey))}</p>
       ${spotlight}
+      ${rewardsPanel}
       ${recap}
     </section>
     <div class="footer-actions">

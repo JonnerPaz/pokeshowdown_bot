@@ -160,6 +160,17 @@ const en = {
   createHintShort: "Private room + invite code",
   quickMatchHint: "Auto-pair with an online rival",
   practiceCpuHint: "Instant unranked vs ArenaBot",
+  rewardsTitle: "Victory Rewards",
+  rewardPokeball: "Pokeball",
+  rewardGreatball: "Great Ball",
+  rewardUltraball: "Ultra Ball",
+  rewardMasterball: "Master Ball",
+  rewardMvpBoost: "+{boost} catch · {pokemon}",
+  rewardMilestone: "{wins}-Win Milestone Bonus!",
+  rewardDailyProgress: "Daily rewards: {count}/{cap}",
+  rewardSkippedCap: "Daily reward limit reached ({count}/{cap}).",
+  rewardSkippedForfeit: "Quick forfeit — no item rewards granted.",
+  rewardSkippedCooldown: "Recent rematch with this rival — wins still counted.",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -325,6 +336,17 @@ const es: Record<TranslationKey, string> = {
   createHintShort: "Sala privada con codigo",
   quickMatchHint: "Emparejamiento automatico",
   practiceCpuHint: "Combate inmediato vs ArenaBot",
+  rewardsTitle: "Recompensas de victoria",
+  rewardPokeball: "Pokeball",
+  rewardGreatball: "Superball",
+  rewardUltraball: "Ultraball",
+  rewardMasterball: "Masterball",
+  rewardMvpBoost: "+{boost} captura · {pokemon}",
+  rewardMilestone: "Hito de {wins} victorias!",
+  rewardDailyProgress: "Recompensas hoy: {count}/{cap}",
+  rewardSkippedCap: "Tope diario de recompensas alcanzado ({count}/{cap}).",
+  rewardSkippedForfeit: "Rendicion rapida: sin recompensa de objetos.",
+  rewardSkippedCooldown: "Revancha reciente con este rival: la victoria si cuenta.",
 };
 
 const dictionaries: Record<Language, Record<TranslationKey, string>> = { en, es };
