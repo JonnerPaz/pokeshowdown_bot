@@ -46,26 +46,29 @@ Besides from that, this mode requires the following:
 
 ## Configuration
 
-| Variable                  | Required         | Default       | Purpose                                                                          |
-| :------------------------ | :--------------- | :------------ | :------------------------------------------------------------------------------- |
-| `API_KEY`                 | Yes              | —             | Telegram bot token.                                                              |
-| `PORT`                    | No               | `5000`        | HTTP port for health, the Mini App, and webhook traffic.                         |
-| `BOT_MODE`                | No               | inferred      | `polling` or `webhook`.                                                          |
-| `DROP_PENDING_UPDATES`    | No               | `false`       | Drop queued Telegram updates on startup.                                         |
-| `WEBHOOK_URL`             | Webhook mode     | —             | Public HTTPS URL registered with Telegram.                                       |
-| `WEBHOOK_SECRET`          | Webhook mode     | —             | Secret token Telegram sends with webhook requests.                               |
-| `WEBAPP_URL`              | For the Mini App | empty         | Public HTTPS origin. Empty disables `/api`, static serving, and the menu button. |
-| `WEBAPP_AUTH_MAX_AGE_SEC` | No               | `86400`       | Maximum accepted age of Telegram `initData`.                                     |
-| `ARENA_TURN_TIMEOUT_SEC`  | No               | `90`          | Arena turn deadline in seconds.                                                  |
-| `DATABASE_URL`            | No               | Compose-built | Full PostgreSQL connection string.                                               |
-| `POSTGRES_USER`           | Compose          | `postgres`    | Database user for the bundled service.                                           |
-| `POSTGRES_PASSWORD`       | Compose          | `postgres`    | Database password for the bundled service.                                       |
-| `POSTGRES_DB`             | Compose          | `pokemons`    | Database name for the bundled service.                                           |
-| `DB_HOST`                 | No               | `db`          | Database hostname used by the Compose stack.                                     |
-| `DB_PORT`                 | No               | `5432`        | Database port used by the Compose stack.                                         |
-| `DB_MAX_ATTEMPTS`         | No               | `40`          | Migration retry count in the container entrypoint.                               |
-| `SHINY_ODDS`              | No               | `512`         | Shiny encounter odds.                                                            |
-| `SPAWN_POOL_SIZE`         | No               | `1025`        | Species pool size for random spawns.                                             |
+| Variable                    | Required         | Default       | Purpose                                                                               |
+| :-------------------------- | :--------------- | :------------ | :------------------------------------------------------------------------------------ |
+| `API_KEY`                   | Yes              | —             | Telegram bot token.                                                                   |
+| `PORT`                      | No               | `5000`        | HTTP port for health, the Mini App, and webhook traffic.                              |
+| `BOT_MODE`                  | No               | inferred      | `polling` or `webhook`.                                                               |
+| `DROP_PENDING_UPDATES`      | No               | `false`       | Drop queued Telegram updates on startup.                                              |
+| `WEBHOOK_URL`               | Webhook mode     | —             | Public HTTPS URL registered with Telegram.                                            |
+| `WEBHOOK_SECRET`            | Webhook mode     | —             | Secret token Telegram sends with webhook requests.                                    |
+| `WEBAPP_URL`                | For the Mini App | empty         | Public HTTPS origin. Empty disables `/api`, static serving, and the menu button.      |
+| `WEBAPP_AUTH_MAX_AGE_SEC`   | No               | `86400`       | Maximum accepted age of Telegram `initData`.                                          |
+| `ARENA_TURN_TIMEOUT_SEC`    | No               | `90`          | Arena turn deadline in seconds.                                                       |
+| `DATABASE_URL`              | No               | Compose-built | Full PostgreSQL connection string.                                                    |
+| `POSTGRES_USER`             | Compose          | `postgres`    | Database user for the bundled service.                                                |
+| `POSTGRES_PASSWORD`         | Compose          | `postgres`    | Database password for the bundled service.                                            |
+| `POSTGRES_DB`               | Compose          | `pokemons`    | Database name for the bundled service.                                                |
+| `DB_HOST`                   | No               | `db`          | Database hostname used by the Compose stack.                                          |
+| `DB_PORT`                   | No               | `5432`        | Database port used by the Compose stack.                                              |
+| `DB_MAX_ATTEMPTS`           | No               | `40`          | Migration retry count in the container entrypoint.                                    |
+| `SHINY_ODDS`                | No               | `512`         | Shiny encounter odds.                                                                 |
+| `SPAWN_POOL_SIZE`           | No               | `1025`        | Species pool size for random spawns.                                                  |
+| `GENERATE_ALLOWED_USERNAME` | No               | empty         | Telegram `@username` allowed to view and run restricted admin commands (fail-closed). |
+
+See [Commands](commands.md#restricted-admin-commands-generate_allowed_username) for the full list of restricted admin commands (`/adminhelp`, `/giveballs`, `/givepokemon`, `/userinfo`, `/resetdaily`, `/adminstats`, `/generate_pokemon`).
 
 See `env-sample.env` for the complete sample, including container-specific
 variables. **Never commit real values**.

@@ -35,7 +35,7 @@ describe("System Commands Integration (/start, /help)", () => {
     expect(helpText).not.toContain("/generar_pokemon");
   });
 
-  it("shows /generate_pokemon in /help only for the configured developer username", async () => {
+  it("separates admin commands from /help and shows /adminhelp only to the developer in private", async () => {
     const { dispatchCommand, client } = await createTestBot({
       generateAllowedUsername: "@DevOwner",
     });
@@ -44,13 +44,21 @@ describe("System Commands Integration (/start, /help)", () => {
     const regularHelp = client.getSentMessages()[0]?.text ?? "";
     expect(regularHelp).not.toContain("/generate_pokemon");
     expect(regularHelp).not.toContain("/generar_pokemon");
+    expect(regularHelp).not.toContain("/adminhelp");
 
     client.clear();
 
     await dispatchCommand("/help", { fromId: 203, username: "devowner" });
     const devHelp = client.getSentMessages()[0]?.text ?? "";
-    expect(devHelp).toContain("/generate_pokemon");
-    expect(devHelp).toContain("/generar_pokemon");
+    expect(devHelp).toContain("/adminhelp");
+    expect(devHelp).not.toContain("/giveballs");
+
+    client.clear();
+
+    await dispatchCommand("/adminhelp", { fromId: 203, username: "devowner" });
+    const adminHelp = client.getSentMessages()[0]?.text ?? "";
+    expect(adminHelp).toContain("/generate_pokemon");
+    expect(adminHelp).toContain("/generar_pokemon");
   });
 
   it("handles commands in both private chats and group chats", async () => {

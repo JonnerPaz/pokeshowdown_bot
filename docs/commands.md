@@ -18,12 +18,13 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Encounters, bag, and daily rewards
 
-| English             | Spanish            | Description                                                            |
-| :------------------ | :----------------- | :--------------------------------------------------------------------- |
-| `/generate_pokemon` | `/generar_pokemon` | Spawn a wild Pokémon encounter.                                        |
-| `/spawns`           | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
-| `/bag`              | `/mochila`         | View Pokéballs and the item inventory.                                 |
-| `/daily`            | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
+| English           | Spanish            | Description                                                            |
+| :---------------- | :----------------- | :--------------------------------------------------------------------- |
+| English           | Spanish            | Description                                                            |
+| :---------------- | :----------------- | :--------------------------------------------------------------------- |
+| `/spawns`         | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
+| `/bag`            | `/mochila`         | View Pokéballs and the item inventory.                                 |
+| `/daily`          | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
 
 ## Collection and progression
 
@@ -78,3 +79,22 @@ Inline queries work from any chat where the bot can be mentioned:
 
 Inline responses are visible to the chat where they are shared. Do not use them
 to expose private trainer details in an untrusted group.
+
+---
+
+## Restricted Admin Commands (`GENERATE_ALLOWED_USERNAME`)
+
+The following commands are strictly separated from player commands. They are
+excluded from public Telegram command menus and `/help`, and only the Telegram
+username configured in `GENERATE_ALLOWED_USERNAME` can view (`/adminhelp` in
+private chat) and execute them (fail-closed when unset):
+
+| English                                       | Spanish                                           | Description                                                                                          |
+| :-------------------------------------------- | :------------------------------------------------ | :--------------------------------------------------------------------------------------------------- |
+| `/adminhelp`                                  | `/ayuda_admin`                                    | Show admin-only commands and usage (private chat only).                                              |
+| `/generate_pokemon`                           | `/generar_pokemon`                                | Spawn a wild Pokémon encounter.                                                                      |
+| `/giveballs <@user\|id> <ball\|all> <amount>` | `/regalar_bolas <@user\|id> <ball\|all> <amount>` | Gift Pokéballs (`pokeball`/`greatball`/`ultraball`/`masterball`/`all`, 1–999) or reply to a trainer. |
+| `/givepokemon <@user\|id> <species> [shiny]`  | `/regalar_pokemon <@user\|id> <especie> [shiny]`  | Gift a specific Pokémon (or stack `timesCaught` if owned).                                           |
+| `/userinfo <@user\|id>`                       | `/info_entrenador <@user\|id>`                    | Inspect trainer ID, W/L record, bag, streak, and Pokémon.                                            |
+| `/resetdaily <@user\|id>`                     | `/reiniciar_diario <@user\|id>`                   | Reset a trainer's `/daily` cooldown immediately.                                                     |
+| `/adminstats`                                 | `/estadisticas_admin`                             | View total trainers, Pokémon, groups, and active Arenas.                                             |

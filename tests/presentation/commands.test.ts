@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  adminCommands,
   commands,
+  getAdminCommands,
   getAllCommands,
   getCommandRegistrations,
+  RESTRICTED_COMMANDS,
+  userCommands,
 } from "../../src/presentation/controllers/commands.js";
 
 describe("Command Registrations", () => {
@@ -23,14 +27,17 @@ describe("Command Registrations", () => {
       groupRegistrations.some((registration) => registration.language_code === undefined),
     ).toBe(true);
 
-    const expectedPublicCount = Object.keys(commands).length - 1;
+    const expectedPublicCount = Object.keys(userCommands).length;
+    expect(expectedPublicCount).toBe(Object.keys(commands).length - RESTRICTED_COMMANDS.size);
     for (const registration of registrations) {
       expect(registration.commands).toHaveLength(expectedPublicCount);
-      expect(
-        registration.commands.some(
-          (c) => c.command === "generate_pokemon" || c.command === "generar_pokemon",
-        ),
-      ).toBe(false);
+      for (const adminKey of Object.keys(adminCommands) as Array<keyof typeof adminCommands>) {
+        const enCmd = adminCommands[adminKey].en.command;
+        const esCmd = adminCommands[adminKey].es.command;
+        expect(registration.commands.some((c) => c.command === enCmd || c.command === esCmd)).toBe(
+          false,
+        );
+      }
       for (const command of registration.commands) {
         expect(command.command.length).toBeGreaterThan(0);
         expect(command.description.length).toBeGreaterThan(0);
@@ -61,5 +68,7 @@ describe("Command Registrations", () => {
     expect(getAllCommands("en", { includeRestricted: true })).toHaveLength(
       Object.keys(commands).length,
     );
+    expect(getAdminCommands("en")).toHaveLength(Object.keys(adminCommands).length);
+    expect(getAdminCommands("es")).toHaveLength(Object.keys(adminCommands).length);
   });
 });

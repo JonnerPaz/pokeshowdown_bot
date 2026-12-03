@@ -1,5 +1,6 @@
 import type {
   GroupChatDataSource,
+  GroupChatStats,
   UpsertGroupChatData,
 } from "../../src/domain/datasource/groupChat.datasource.js";
 import type {
@@ -11,7 +12,7 @@ import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../src/domain/items/ballTypes.js";
-import { MAX_PKMN_PARTY } from "../../src/domain/data/constants.js";
+import { GROUP_SCHEDULED_MAX_MISSED, MAX_PKMN_PARTY } from "../../src/domain/data/constants.js";
 import { normalizeTelegramUsername } from "../../src/features/common/stringHelper.js";
 
 export class InMemoryUserDataSource implements UserDataSource {
@@ -197,6 +198,10 @@ export class InMemoryUserDataSource implements UserDataSource {
         return a.losses - b.losses;
       })
       .slice(0, limit);
+  }
+
+  public async countUsers(): Promise<number> {
+    return this.users.size;
   }
 
   public async deleteUserByTelegramId(telegramId: number | bigint): Promise<void> {
@@ -472,6 +477,14 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     await this.updatePokemon(partyMon, { isInParty: false });
   }
 
+  public async countPokemons(): Promise<number> {
+    let count = 0;
+    for (const user of this.userDataSource.users.values()) {
+      count += user.pokemons.length;
+    }
+    return count;
+  }
+
   public clear(): void {
     this.pokemons.clear();
     this.nextPokemonId = 1;
@@ -625,6 +638,26 @@ export class InMemoryGroupChatDataSource implements GroupChatDataSource {
 
   public async deleteGroup(chatId: bigint): Promise<void> {
     this.groups.delete(chatId);
+  }
+
+  public async getGroupStats(
+    maxConsecutiveMissed: number = GROUP_SCHEDULED_MAX_MISSED,
+  ): Promise<GroupChatStats> {
+    let enabled = 0;
+    let paused = 0;
+    for (const group of this.groups.values()) {
+      if (group.scheduledSpawnsEnabled) {
+        enabled += 1;
+        if (group.consecutiveMissed >= maxConsecutiveMissed) {
+          paused += 1;
+        }
+      }
+    }
+    return {
+      total: this.groups.size,
+      enabled,
+      paused,
+    };
   }
 
   public clear(): void {
