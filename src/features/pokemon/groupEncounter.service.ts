@@ -85,6 +85,11 @@ export class GroupEncounterService {
     return this.chatActivity.size;
   }
 
+  /** Number of currently active wild group encounters. */
+  public get activeEncounterCount(): number {
+    return this.activeEncounters.size;
+  }
+
   constructor(options: GroupEncounterServiceOptions = {}) {
     this.spawnMessageMin = options.spawnMessageMin ?? GROUP_SPAWN_MESSAGE_MIN;
     this.spawnMessageMax = options.spawnMessageMax ?? GROUP_SPAWN_MESSAGE_MAX;

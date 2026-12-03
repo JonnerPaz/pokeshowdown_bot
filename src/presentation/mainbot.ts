@@ -6,6 +6,7 @@ import { Bot, type BotConfig } from "grammy";
 import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
+import { createAdminFeature } from "../features/admin/admin.feature.js";
 import type { ArenaService } from "../features/arena/arena.service.js";
 import { createAuthFeature } from "../features/auth/auth.feature.js";
 import { createBattleFeature, formatArenaBattleResult } from "../features/battle/battle.feature.js";
@@ -106,6 +107,17 @@ export class MainBot {
     this.bot.use(createProfileFeature({ userDataSource: deps.userDataSource }));
     this.bot.use(
       createInlineFeature({ pokeApi: deps.pokeApi, userDataSource: deps.userDataSource }),
+    );
+    this.bot.use(
+      createAdminFeature({
+        userDataSource: deps.userDataSource,
+        pokemonDataSource: deps.pokemonDataSource,
+        groupChatDataSource: deps.groupChatDataSource,
+        pokeApi: deps.pokeApi,
+        groupEncounterService: deps.groupEncounterService,
+        arena: deps.arena,
+        generateAllowedUsername: deps.generateAllowedUsername,
+      }),
     );
   }
 

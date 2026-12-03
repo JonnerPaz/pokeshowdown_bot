@@ -117,6 +117,10 @@ export class ArenaService {
   private readonly onFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   private sweepTimer: NodeJS.Timeout | null = null;
 
+  public getRoomCount(): number {
+    return this.store.size;
+  }
+
   constructor(options: ArenaServiceOptions) {
     this.battleService = options.battleService;
     this.rng = options.rng ?? Math.random;

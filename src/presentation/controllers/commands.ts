@@ -1,7 +1,7 @@
 import { LanguageCodes } from "@grammyjs/commands";
 import type { LanguageCode } from "grammy/types";
 
-export const commands = {
+export const userCommands = {
   START: {
     [LanguageCodes.English]: {
       command: "start",
@@ -40,16 +40,6 @@ export const commands = {
     [LanguageCodes.Spanish]: {
       command: "ayuda",
       description: "Muestra todos los comandos",
-    },
-  },
-  POKEMON_GENERATE: {
-    [LanguageCodes.English]: {
-      command: "generate_pokemon",
-      description: "Generates a random pokemon",
-    },
-    [LanguageCodes.Spanish]: {
-      command: "generar_pokemon",
-      description: "Genera un pokemon aleatorio",
     },
   },
   MY_POKEMONS: {
@@ -214,6 +204,84 @@ export const commands = {
   },
 } as const;
 
+export const adminCommands = {
+  POKEMON_GENERATE: {
+    [LanguageCodes.English]: {
+      command: "generate_pokemon",
+      description: "Generates a random pokemon",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "generar_pokemon",
+      description: "Genera un pokemon aleatorio",
+    },
+  },
+  ADMIN_GIVE_BALLS: {
+    [LanguageCodes.English]: {
+      command: "giveballs",
+      description: "[Admin] Gift Pokeballs to a trainer",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "regalar_bolas",
+      description: "[Admin] Regalar Pokeballs a un entrenador",
+    },
+  },
+  ADMIN_GIVE_POKEMON: {
+    [LanguageCodes.English]: {
+      command: "givepokemon",
+      description: "[Admin] Gift a specific Pokemon to a trainer",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "regalar_pokemon",
+      description: "[Admin] Regalar un Pokemon especifico a un entrenador",
+    },
+  },
+  ADMIN_USER_INFO: {
+    [LanguageCodes.English]: {
+      command: "userinfo",
+      description: "[Admin] Inspect a trainer account and inventory",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "info_entrenador",
+      description: "[Admin] Inspeccionar cuenta e inventario de un entrenador",
+    },
+  },
+  ADMIN_RESET_DAILY: {
+    [LanguageCodes.English]: {
+      command: "resetdaily",
+      description: "[Admin] Reset a trainer daily claim cooldown",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "reiniciar_diario",
+      description: "[Admin] Reiniciar el cooldown diario de un entrenador",
+    },
+  },
+  ADMIN_STATS: {
+    [LanguageCodes.English]: {
+      command: "adminstats",
+      description: "[Admin] View bot-wide operational statistics",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "estadisticas_admin",
+      description: "[Admin] Ver estadisticas operativas del bot",
+    },
+  },
+  ADMIN_HELP: {
+    [LanguageCodes.English]: {
+      command: "adminhelp",
+      description: "[Admin] Show admin-only commands and usage",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "ayuda_admin",
+      description: "[Admin] Mostrar comandos exclusivos de administrador",
+    },
+  },
+} as const;
+
+export const commands = {
+  ...userCommands,
+  ...adminCommands,
+} as const;
+
 export type CommandKeys = keyof typeof commands;
 export type Languages = keyof (typeof commands)[CommandKeys];
 
@@ -229,7 +297,18 @@ export function getDescription(command: CommandKeys, language: Languages = "en")
   return commands[command][language].description;
 }
 
-const RESTRICTED_COMMANDS = new Set<CommandKeys>(["POKEMON_GENERATE"]);
+export const RESTRICTED_COMMANDS = new Set<CommandKeys>(
+  Object.keys(adminCommands) as Array<keyof typeof adminCommands>,
+);
+
+export function getAdminCommands(language: Languages = "en") {
+  return (
+    Object.values(adminCommands) as Array<(typeof adminCommands)[keyof typeof adminCommands]>
+  ).map((command) => ({
+    command: command[language].command,
+    description: command[language].description,
+  }));
+}
 
 export function getAllCommands(
   language: Languages = "en",

@@ -17,13 +17,12 @@ export function createSystemFeature(deps: SystemFeatureDeps = {}): Composer<AppC
   registerFeatureCommand(commandGroup, "HELP", async (ctx: AppContext) => {
     try {
       let msg = `List of commands of @${ctx.me.username}:\n`;
-      const includeRestricted = isAllowedDeveloperUsername(
-        ctx.from?.username,
-        deps.generateAllowedUsername,
-      );
+      const isAdminPrivate =
+        ctx.chat?.type === "private" &&
+        isAllowedDeveloperUsername(ctx.from?.username, deps.generateAllowedUsername);
 
-      const engCommands = getAllCommands("en", { includeRestricted });
-      const spaCommmands = getAllCommands("es", { includeRestricted });
+      const engCommands = getAllCommands("en", { includeRestricted: false });
+      const spaCommmands = getAllCommands("es", { includeRestricted: false });
 
       msg += "English Commands:\n";
       engCommands.forEach((command) => {
@@ -34,6 +33,11 @@ export function createSystemFeature(deps: SystemFeatureDeps = {}): Composer<AppC
       spaCommmands.forEach((command) => {
         msg += `/${command.command} - ${command.description}\n`;
       });
+
+      if (isAdminPrivate) {
+        msg += "\nAdmin commands (private only): /adminhelp (/ayuda_admin)\n";
+      }
+
       await ctx.reply(msg + "\nFor more information, type /start");
     } catch (error) {
       await displayCommandError(error as Error, ctx);

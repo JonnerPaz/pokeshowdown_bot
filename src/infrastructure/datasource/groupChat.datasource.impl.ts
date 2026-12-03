@@ -1,6 +1,8 @@
 import { prisma } from "../../data/postgres/index.js";
+import { GROUP_SCHEDULED_MAX_MISSED } from "../../domain/data/constants.js";
 import {
   GroupChatDataSource,
+  type GroupChatStats,
   type UpsertGroupChatData,
 } from "../../domain/datasource/groupChat.datasource.js";
 import { GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
@@ -116,5 +118,21 @@ export class GroupChatDataSourceImpl implements GroupChatDataSource {
 
   public async deleteGroup(chatId: bigint): Promise<void> {
     await prisma.groupChat.deleteMany({ where: { chatId } });
+  }
+
+  public async getGroupStats(
+    maxConsecutiveMissed: number = GROUP_SCHEDULED_MAX_MISSED,
+  ): Promise<GroupChatStats> {
+    const [total, enabled, paused] = await Promise.all([
+      prisma.groupChat.count(),
+      prisma.groupChat.count({ where: { scheduledSpawnsEnabled: true } }),
+      prisma.groupChat.count({
+        where: {
+          scheduledSpawnsEnabled: true,
+          consecutiveMissed: { gte: maxConsecutiveMissed },
+        },
+      }),
+    ]);
+    return { total, enabled, paused };
   }
 }

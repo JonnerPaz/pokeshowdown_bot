@@ -29,4 +29,5 @@ export abstract class PokemonDataSource {
     partyPokemonId: number,
     userId?: number,
   ): Promise<void>;
+  abstract countPokemons(): Promise<number>;
 }

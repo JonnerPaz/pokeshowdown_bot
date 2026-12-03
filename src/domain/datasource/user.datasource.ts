@@ -44,5 +44,6 @@ export abstract class UserDataSource {
    */
   abstract claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean>;
   abstract getLeaderboard(limit?: number): Promise<UserEntity[]>;
+  abstract countUsers(): Promise<number>;
   abstract deleteUserByTelegramId(telegramId: number | bigint): Promise<void>;
 }

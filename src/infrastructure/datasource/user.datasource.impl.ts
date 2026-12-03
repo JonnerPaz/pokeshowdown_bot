@@ -255,6 +255,10 @@ export class UserDataSourceImpl implements UserDataSource {
     return users.map((user) => this.hydrateUser(user));
   }
 
+  public async countUsers(): Promise<number> {
+    return prisma.user.count();
+  }
+
   public async deleteUserByTelegramId(telegramId: number | bigint): Promise<void> {
     await prisma.user.delete({ where: { telegramId: BigInt(telegramId) } });
   }

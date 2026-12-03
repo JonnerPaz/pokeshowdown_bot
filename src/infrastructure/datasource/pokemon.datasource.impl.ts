@@ -400,4 +400,8 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
       });
     });
   }
+
+  public async countPokemons(): Promise<number> {
+    return prisma.pokemon.count();
+  }
 }

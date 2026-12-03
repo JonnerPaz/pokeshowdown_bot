@@ -7,6 +7,12 @@ export interface UpsertGroupChatData {
   now?: Date | undefined;
 }
 
+export interface GroupChatStats {
+  total: number;
+  enabled: number;
+  paused: number;
+}
+
 export abstract class GroupChatDataSource {
   abstract upsertGroup(chatId: bigint, data?: UpsertGroupChatData): Promise<GroupChatEntity>;
   abstract findGroupByChatId(chatId: bigint): Promise<GroupChatEntity | null>;
@@ -20,4 +26,5 @@ export abstract class GroupChatDataSource {
   abstract setScheduledSpawnsEnabled(chatId: bigint, enabled: boolean): Promise<GroupChatEntity>;
   abstract migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void>;
   abstract deleteGroup(chatId: bigint): Promise<void>;
+  abstract getGroupStats(maxConsecutiveMissed?: number): Promise<GroupChatStats>;
 }
