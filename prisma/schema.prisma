@@ -44,3 +44,15 @@ model Pokemon {
 
   user      User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
+
+model GroupChat {
+  id                     Int       @id @default(autoincrement())
+  chatId                 BigInt    @unique @map("chat_id")
+  title                  String?
+  scheduledSpawnsEnabled Boolean   @default(true) @map("scheduled_spawns_enabled")
+  lastSpawnAt            DateTime? @map("last_spawn_at") @db.Timestamp(6)
+  lastMessageAt          DateTime? @map("last_message_at") @db.Timestamp(6)
+  consecutiveMissed      Int       @default(0) @map("consecutive_missed")
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt              DateTime  @updatedAt @default(now()) @map("updated_at") @db.Timestamp(6)
+}
