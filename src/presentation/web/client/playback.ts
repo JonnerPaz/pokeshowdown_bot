@@ -1,8 +1,10 @@
+import { getHeldItemName } from "../../../domain/battle/heldItems.js";
 import type {
   BattleEvent,
   PokemonType,
   StatStageKey,
   StatusCondition,
+  WeatherType,
 } from "../../../domain/battle/types.js";
 import type {
   ArenaBattleDto,
@@ -67,6 +69,19 @@ function localizedStatName(stat: StatStageKey, t: Translator): string {
   }
 }
 
+function localizedWeatherName(weather: WeatherType, t: Translator): string {
+  switch (weather) {
+    case "sun":
+      return t("weatherSun");
+    case "rain":
+      return t("weatherRain");
+    case "sand":
+      return t("weatherSand");
+    case "snow":
+      return t("weatherSnow");
+  }
+}
+
 export function formatBattleEventCaption(event: BattleEvent, t: Translator): string {
   switch (event.kind) {
     case "switched":
@@ -100,12 +115,16 @@ export function formatBattleEventCaption(event: BattleEvent, t: Translator): str
       return t("logImmune", { target: event.targetName });
     case "damage": {
       const notes: string[] = [];
+      if (event.hitCount && event.hitCount > 1) {
+        notes.push(t("logHitsNote", { hits: event.hitCount }));
+      }
       if (event.isCritical) notes.push(t("logCritNote"));
       if (event.typeMultiplier >= 2) notes.push(t("logSuperEffNote"));
       else if (event.typeMultiplier > 0 && event.typeMultiplier < 1) {
         notes.push(t("logNotVeryEffNote"));
       }
       if (event.sturdySaved) notes.push(t("logSturdyNote"));
+      if (event.focusSashSaved) notes.push(t("logFocusSashNote"));
       return t("logDamage", {
         target: event.targetName,
         damage: event.damage,
@@ -136,6 +155,42 @@ export function formatBattleEventCaption(event: BattleEvent, t: Translator): str
       });
     case "fainted":
       return t("logFainted", { pokemon: event.pokemonName });
+    case "weather_changed":
+      return t("logWeatherChanged", { weather: localizedWeatherName(event.weather, t) });
+    case "weather_ended":
+      return t("logWeatherEnded", { weather: localizedWeatherName(event.weather, t) });
+    case "weather_damage":
+      return t("logWeatherDamage", {
+        pokemon: event.pokemonName,
+        damage: event.damage,
+        weather: localizedWeatherName(event.weather, t),
+      });
+    case "hazard_set":
+      return event.hazard === "stealth-rock"
+        ? t("logHazardStealthRock")
+        : t("logHazardSpikes", { layers: event.layers ?? 1 });
+    case "hazard_damage":
+      return t("logHazardDamage", {
+        pokemon: event.pokemonName,
+        damage: event.damage,
+        hazard: event.hazard === "stealth-rock" ? "Stealth Rock" : "Spikes",
+      });
+    case "hazard_cleared":
+      return t("logHazardCleared", { pokemon: event.pokemonName });
+    case "item_triggered":
+      return t("logItemTriggered", {
+        pokemon: event.pokemonName,
+        item: getHeldItemName(event.item),
+        detail: event.detail,
+      });
+    case "flinched":
+      return t("logFlinched", { pokemon: event.pokemonName });
+    case "confusion_inflicted":
+      return t("logConfusionInflicted", { target: event.targetName });
+    case "confusion_hit":
+      return t("logConfusionHit", { pokemon: event.pokemonName, damage: event.damage });
+    case "confusion_cured":
+      return t("logConfusionCured", { pokemon: event.pokemonName });
   }
 }
 
@@ -506,6 +561,134 @@ export function buildPlaybackTimeline(
         sfx = "faint";
         haptic = "warning";
         durationMs = 1350;
+        break;
+      }
+
+      case "weather_changed": {
+        const typeMap: Record<WeatherType, PokemonType> = {
+          sun: "fire",
+          rain: "water",
+          sand: "rock",
+          snow: "ice",
+        };
+        vfx = { kind: "aura", side: "mine", moveType: typeMap[event.weather] };
+        sfx = "statUp";
+        durationMs = 1050;
+        break;
+      }
+
+      case "weather_ended": {
+        vfx = null;
+        sfx = "tap";
+        durationMs = 850;
+        break;
+      }
+
+      case "weather_damage": {
+        const side = sideOf(event.trainerId);
+        const targetState = stateOf(side);
+        targetState.currentHp = event.remainingHp;
+        targetState.maxHp = event.maxHp;
+        vfx = {
+          kind: "hit",
+          side,
+          moveType: "rock",
+          floatText: `-${event.damage}`,
+          floatTone: "damage",
+        };
+        sfx = "hitResist";
+        durationMs = 1000;
+        break;
+      }
+
+      case "hazard_set": {
+        const side = sideOf(event.targetTrainerId);
+        vfx = {
+          kind: "aura",
+          side,
+          moveType: event.hazard === "stealth-rock" ? "rock" : "ground",
+        };
+        sfx = "statDown";
+        durationMs = 980;
+        break;
+      }
+
+      case "hazard_damage": {
+        const side = sideOf(event.trainerId);
+        const targetState = stateOf(side);
+        targetState.currentHp = event.remainingHp;
+        targetState.maxHp = event.maxHp;
+        vfx = {
+          kind: "hit",
+          side,
+          moveType: event.hazard === "stealth-rock" ? "rock" : "ground",
+          floatText: `-${event.damage}`,
+          floatTone: "damage",
+        };
+        sfx = "hitNormal";
+        durationMs = 1050;
+        break;
+      }
+
+      case "hazard_cleared": {
+        const side = sideOf(event.trainerId);
+        vfx = { kind: "heal", side };
+        sfx = "statUp";
+        durationMs = 950;
+        break;
+      }
+
+      case "item_triggered": {
+        const side = sideOf(event.trainerId);
+        vfx = {
+          kind: "ability",
+          side,
+          abilityName: getHeldItemName(event.item),
+          trainerName: event.pokemonName,
+        };
+        sfx = "tap";
+        durationMs = 1000;
+        break;
+      }
+
+      case "flinched": {
+        const side = sideOf(event.trainerId);
+        vfx = { kind: "miss", side };
+        sfx = "miss";
+        durationMs = 950;
+        break;
+      }
+
+      case "confusion_inflicted": {
+        const side = sideOf(event.targetTrainerId);
+        vfx = { kind: "aura", side, moveType: "psychic" };
+        sfx = "statDown";
+        durationMs = 1000;
+        break;
+      }
+
+      case "confusion_hit": {
+        const side = sideOf(event.trainerId);
+        const targetState = stateOf(side);
+        targetState.currentHp = event.remainingHp;
+        targetState.maxHp = event.maxHp;
+        vfx = {
+          kind: "hit",
+          side,
+          moveType: "psychic",
+          floatText: `-${event.damage}`,
+          floatTone: "damage",
+        };
+        sfx = "hitNormal";
+        durationMs = 1050;
+        break;
+      }
+
+      case "confusion_cured": {
+        const side = sideOf(event.trainerId);
+        vfx = { kind: "heal", side };
+        sfx = "heal";
+        durationMs = 900;
         break;
       }
     }

@@ -1,8 +1,11 @@
 import type { BattleRewardGrant } from "../../../domain/battle/battleRewards.js";
+import { getHeldItemName, isChoiceItem } from "../../../domain/battle/heldItems.js";
 import { getTypeEffectiveness } from "../../../domain/battle/typeEffectiveness.js";
 import type {
   BattleMove,
   BattlePokemonStats,
+  BattleWeather,
+  SideHazards,
   StatStageKey,
   StatusCondition,
 } from "../../../domain/battle/types.js";
@@ -474,6 +477,7 @@ function renderHudPlate(
   side: BattleSide,
   override: TrainerDisplayOverride | null,
   prevHpPct: number | undefined,
+  hazards: SideHazards | null,
   t: Translator,
 ): string {
   const display = resolveDisplayPokemon(trainer, override);
@@ -496,6 +500,18 @@ function renderHudPlate(
   const statusPill = status
     ? `<span class="status-pill ${STATUS_BADGE[status].cls}">${STATUS_BADGE[status].label}</span>`
     : "";
+  const confusionPill =
+    (pokemon.confusionTurns ?? 0) > 0 ? `<span class="status-pill status-cnf">CNF</span>` : "";
+
+  const hazardPills: string[] = [];
+  if (hazards?.stealthRock) {
+    hazardPills.push(`<span class="hazard-chip">${escapeHtml(t("hazardStealthRock"))}</span>`);
+  }
+  if (hazards && hazards.spikes > 0) {
+    hazardPills.push(
+      `<span class="hazard-chip">${escapeHtml(t("hazardSpikes", { layers: hazards.spikes }))}</span>`,
+    );
+  }
 
   const stagePills = (Object.keys(STAGE_LABELS) as StatStageKey[])
     .filter((key) => pokemon.stages[key] !== 0)
@@ -505,6 +521,11 @@ function renderHudPlate(
       return `<span class="stage-chip ${val > 0 ? "stage-up" : "stage-down"}">${sign}${STAGE_LABELS[key]}</span>`;
     })
     .join("");
+
+  const itemTag =
+    pokemon.heldItem && !pokemon.heldItemConsumed
+      ? `<span class="item-tag">${escapeHtml(getHeldItemName(pokemon.heldItem))}</span>`
+      : "";
 
   const hpText = side === "mine" ? `${currentHp}/${maxHp}` : `${percent}%`;
 
@@ -536,11 +557,25 @@ function renderHudPlate(
       <span class="hp-numbers">${hpText}</span>
     </div>
     <div class="hud-tags">
-      ${statusPill}
+      ${statusPill}${confusionPill}${hazardPills.join("")}
       <span class="ability-tag">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(pokemon.ability)}</span>
+      ${itemTag}
       ${stagePills}
     </div>
   </article>`;
+}
+
+function renderWeatherPill(weather: BattleWeather | null | undefined, t: Translator): string {
+  if (!weather) return "";
+  const label =
+    weather.type === "sun"
+      ? t("weatherSun")
+      : weather.type === "rain"
+        ? t("weatherRain")
+        : weather.type === "sand"
+          ? t("weatherSand")
+          : t("weatherSnow");
+  return `<div class="weather-pill is-${weather.type}">${escapeHtml(label)} · ${weather.turnsLeft}t</div>`;
 }
 
 function renderStatsPopover(
@@ -549,11 +584,15 @@ function renderStatsPopover(
   t: Translator,
 ): string {
   const mon = trainer.pokemon;
+  const itemText =
+    mon.heldItem && !mon.heldItemConsumed
+      ? ` · ${t("itemLabel")}: ${getHeldItemName(mon.heldItem)}`
+      : "";
   return `<div class="stats-popover side-${side}" role="dialog" aria-label="${escapeHtml(mon.name)}">
     <div class="popover-head">
       <div>
         <strong>${escapeHtml(mon.name)}</strong>
-        <span class="popover-ability">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(mon.ability)}</span>
+        <span class="popover-ability">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(mon.ability)}${escapeHtml(itemText)}</span>
       </div>
       <button type="button" class="popover-close" data-command="inspect-stats" data-side="${side}" aria-label="${escapeHtml(t("closeLog"))}">${uiIcon("close", "tiny-icon")}</button>
     </div>
@@ -636,6 +675,19 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
         t,
       );
 
+  const mineIsTrainerA = mine.telegramId === battle.trainerA.telegramId;
+  const mineHazards = battle.hazards
+    ? mineIsTrainerA
+      ? battle.hazards.trainerA
+      : battle.hazards.trainerB
+    : null;
+  const rivalHazards = battle.hazards
+    ? mineIsTrainerA
+      ? battle.hazards.trainerB
+      : battle.hazards.trainerA
+    : null;
+  const weatherClass = battle.weather ? `weather-${battle.weather.type}` : "";
+
   return `<section class="battle-topbar">
       <div class="battle-round-pill">
         <span class="pixel-label">${escapeHtml(t("turn"))} ${battle.turnCount}</span>
@@ -657,12 +709,13 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
       </div>
     </section>
 
-    <section class="battle-stage ${step?.shakeStage ? "stage-shake" : ""} ${isPlaying ? "is-playing" : ""}" ${stageCommand}>
+    <section class="battle-stage ${weatherClass} ${step?.shakeStage ? "stage-shake" : ""} ${isPlaying ? "is-playing" : ""}" ${stageCommand}>
       <div class="stage-sky" aria-hidden="true"></div>
       <div class="stage-horizon" aria-hidden="true"></div>
       <div class="stage-ground" aria-hidden="true"></div>
+      ${renderWeatherPill(battle.weather, t)}
 
-      ${renderHudPlate(rival, "rival", step?.rival ?? null, step?.rivalPrevHpPct, t)}
+      ${renderHudPlate(rival, "rival", step?.rival ?? null, step?.rivalPrevHpPct, rivalHazards, t)}
 
       <div class="stage-fighter is-rival">
         <div class="battle-pad is-rival" aria-hidden="true"></div>
@@ -678,7 +731,7 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
         </div>
       </div>
 
-      ${renderHudPlate(mine, "mine", step?.mine ?? null, step?.minePrevHpPct, t)}
+      ${renderHudPlate(mine, "mine", step?.mine ?? null, step?.minePrevHpPct, mineHazards, t)}
 
       <div class="vfx-layer">${renderStageVfx(vfx)}</div>
       ${inspectTrainer && state.statsInspectSide ? renderStatsPopover(inspectTrainer, state.statsInspectSide, t) : ""}
@@ -708,8 +761,20 @@ function renderCommandDeck(
   forcedSwitch: boolean,
   t: Translator,
 ): string {
+  const lockedId =
+    isChoiceItem(mine.pokemon.heldItem) && !mine.pokemon.heldItemConsumed
+      ? (mine.pokemon.lockedMoveId ?? null)
+      : null;
   const moveButtons = mine.pokemon.moves
-    .map((move, idx) => renderMoveButton(move, idx, rival.pokemon, movesDisabled, t))
+    .map((move, idx) =>
+      renderMoveButton(
+        move,
+        idx,
+        rival.pokemon,
+        movesDisabled || (lockedId !== null && move.id !== lockedId),
+        t,
+      ),
+    )
     .join("");
 
   const healthyBenchCount = mine.team.filter(

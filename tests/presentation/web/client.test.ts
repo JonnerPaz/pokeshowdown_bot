@@ -354,8 +354,19 @@ describe("mini app renderer & localized logs", () => {
             turnCount: 2,
             isFinished: false,
             winnerTelegramId: null,
+            weather: { type: "rain", turnsLeft: 4 },
+            hazards: {
+              trainerA: { stealthRock: true, spikes: 2 },
+              trainerB: { stealthRock: false, spikes: 0 },
+            },
             lastRoundEvents: [],
-            trainerA: { telegramId: "1", name: "ash", activeIndex: 0, pokemon: mon, team: [mon] },
+            trainerA: {
+              telegramId: "1",
+              name: "ash",
+              activeIndex: 0,
+              pokemon: { ...mon, heldItem: "leftovers" },
+              team: [{ ...mon, heldItem: "leftovers" }],
+            },
             trainerB: { telegramId: "2", name: "gary", activeIndex: 0, pokemon: mon, team: [mon] },
           },
         },
@@ -363,7 +374,11 @@ describe("mini app renderer & localized logs", () => {
       t,
     );
 
-    expect(battleHtml).toContain("battle-stage stage-shake");
+    expect(battleHtml).toContain("battle-stage weather-rain stage-shake");
+    expect(battleHtml).toContain("weather-pill is-rain");
+    expect(battleHtml).toContain("Lluvia · 4t");
+    expect(battleHtml).toContain("Leftovers");
+    expect(battleHtml).toContain("hazard-chip");
     expect(battleHtml).toContain("Hab.: static");
     expect(battleHtml).toContain("stats-popover");
     expect(battleHtml).toContain("<dt>ATQ</dt><dd>75</dd>");

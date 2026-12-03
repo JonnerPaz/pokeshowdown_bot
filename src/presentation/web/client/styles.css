@@ -1500,6 +1500,78 @@ ul {
 .status-frz {
   background: #0284c7;
 }
+.status-cnf {
+  background: #db2777;
+}
+
+.hazard-chip {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px solid rgba(180, 83, 9, 0.7);
+  border-radius: 4px;
+  background: rgba(180, 83, 9, 0.28);
+  color: #fbbf24;
+  font-family: var(--font-pixel);
+  font-size: 0.44rem;
+}
+
+.item-tag {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-size: 0.58rem;
+  font-weight: 700;
+}
+
+.weather-pill {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  padding: 3px 9px;
+  border: 2px solid #0f172a;
+  border-radius: 999px;
+  font-family: var(--font-pixel);
+  font-size: 0.52rem;
+  color: #ffffff;
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.45);
+}
+
+.weather-pill.is-sun {
+  background: linear-gradient(90deg, #f97316, #eab308);
+  color: #1c1917;
+}
+
+.weather-pill.is-rain {
+  background: linear-gradient(90deg, #2563eb, #0ea5e9);
+}
+
+.weather-pill.is-sand {
+  background: linear-gradient(90deg, #b45309, #d97706);
+}
+
+.weather-pill.is-snow {
+  background: linear-gradient(90deg, #0284c7, #67e8f9);
+  color: #0f172a;
+}
+
+.battle-stage.weather-sun .stage-sky {
+  filter: saturate(1.25) brightness(1.08);
+}
+
+.battle-stage.weather-rain .stage-sky {
+  filter: saturate(0.85) brightness(0.88);
+}
+
+.battle-stage.weather-sand .stage-sky {
+  filter: sepia(0.32) brightness(0.95);
+}
+
+.battle-stage.weather-snow .stage-sky {
+  filter: hue-rotate(-10deg) brightness(1.08);
+}
 
 .stage-chip {
   padding: 1px 5px;

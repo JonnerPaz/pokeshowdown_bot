@@ -33,16 +33,23 @@ calls during battles).
 - **Spectator Mode:** Allow additional group members opening a `startapp` link for
   an already-full room to watch the live SSE stream in read-only mode.
 
-## 3. Engine Depth & Stat Fidelity
+## 3. Engine Depth & Stat Fidelity (Completed)
 
-- **Persist base stats at catch/evolution time:** Store PokeAPI base stats in
-  PostgreSQL when catching or evolving so outlier species (such as _Blissey_ or
-  _Shuckle_) use exact stats while still keeping **zero PokeAPI calls** during
-  battles (with `deriveBaseStats` as fallback).
+- **Species stat fidelity (zero PokeAPI calls):** Curated canonical base stats
+  (`SPECIES_BASE_STATS` in `src/domain/battle/statDerivation.ts`) for ~45
+  iconic and outlier species (such as _Blissey_, _Shuckle_, _Snorlax_,
+  _Alakazam_, _Gengar_, _Tyranitar_, _Garchomp_), with optional persisted base
+  stat hook and deterministic `deriveBaseStats` fallback.
 - **Additional Showdown mechanics:**
-  - Held items (_Leftovers_, _Focus Sash_, _Life Orb_, _Choice Scarf/Band/Specs_).
-  - Weather and entry hazards (_Stealth Rock_, _Spikes_, _Rain_, _Sun_).
-  - Flinching, confusion, multi-hit moves, and per-species move customization.
+  - Held items (`src/domain/battle/heldItems.ts`: _Leftovers_, _Focus Sash_,
+    _Life Orb_, _Choice Band/Specs/Scarf_, _Rocky Helmet_) with role-based
+    assignment and Choice-lock enforcement.
+  - Weather (_Sun_, _Rain_, _Sandstorm_, _Snow_ via moves and switch-in
+    abilities) and entry hazards (_Stealth Rock_, _Spikes_, _Rapid Spin_ clear).
+  - Flinching, confusion, weighted 2–5 multi-hit moves, and per-species
+    signature moves (`SPECIES_SIGNATURE_MOVE`).
+  - Full Mini App stage HUD badges (weather pill, hazard chips, held item,
+    confusion badge) and localized EN/ES playback captions.
 
 ## 4. Match History & Client Test Coverage
 
