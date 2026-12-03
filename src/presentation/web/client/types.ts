@@ -1,21 +1,19 @@
 import type { BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
 import type { SerializedProfile } from "../serialize.js";
+import type { PlaybackStep } from "./playback.js";
 import type { RoomStreamStatus } from "./sse.js";
+import type { BattleSide } from "./vfx.js";
 
 export type View = "home" | "room" | "error";
 export type StreamState = "off" | RoomStreamStatus;
+export type BattleTab = "fight" | "switch";
 
-export interface RoundAnimationState {
+export interface PlaybackFrame {
   revision: number;
-  damagedTrainerIds: string[];
-  critTrainerIds: string[];
-  healedTrainerIds: string[];
-  buffTrainerIds: string[];
-  /** Floating badge text per trainerId (e.g. "-42 HP", "+24 HP"). */
-  floatByTrainerId: Record<string, string>;
-  /** Previous HP percentage per trainerId so HP bars transition smoothly after render. */
-  prevHpPercentByTrainerId: Record<string, number>;
+  step: PlaybackStep;
+  stepIndex: number;
+  totalSteps: number;
 }
 
 export interface AppState {
@@ -33,5 +31,9 @@ export interface AppState {
   confirmLeave: boolean;
   copiedCode: boolean;
   quickMatchQueuedFormat: BattleFormat | null;
-  roundAnimation: RoundAnimationState | null;
+  battleTab: BattleTab;
+  logOpen: boolean;
+  statsInspectSide: BattleSide | null;
+  soundMuted: boolean;
+  playback: PlaybackFrame | null;
 }

@@ -1,6 +1,5 @@
 import { getTypeEffectiveness } from "../../../domain/battle/typeEffectiveness.js";
 import type {
-  BattleEvent,
   BattleMove,
   BattlePokemonStats,
   StatStageKey,
@@ -15,8 +14,11 @@ import type {
 import type { ArenaFinishReason } from "../../../features/arena/arena.types.js";
 import type { SerializedPokemon, SerializedProfile } from "../serialize.js";
 import { escapeHtml, initialOf, spriteImg, stripBattleMarkdown, typeChips } from "./dom.js";
-import type { Translator, TranslationKey } from "./i18n.js";
+import type { TranslationKey, Translator } from "./i18n.js";
+import { moveCategoryIcon, pokeballIcon, uiIcon } from "./icons.js";
+import { formatBattleEventCaption, type TrainerDisplayOverride } from "./playback.js";
 import type { AppState } from "./types.js";
+import { renderStageVfx, type BattleSide, type StageVfxCue, typeHexColor } from "./vfx.js";
 
 const REASON_KEYS: Record<ArenaFinishReason, TranslationKey> = {
   knockout: "reasonKnockout",
@@ -26,10 +28,11 @@ const REASON_KEYS: Record<ArenaFinishReason, TranslationKey> = {
 };
 
 const LOG_ICONS: Record<string, string> = {
-  round: "&#9876;",
-  switch: "&#128260;",
-  timeout: "&#9203;",
-  system: "&#128227;",
+  move: "&#9876;",
+  switch: "&#8644;",
+  status: "&#10022;",
+  timeout: "&#9201;",
+  system: "&#9670;",
 };
 
 const STATUS_BADGE: Record<StatusCondition, { label: string; cls: string }> = {
@@ -49,9 +52,9 @@ const STAGE_LABELS: Record<StatStageKey, string> = {
 };
 
 export function renderLoading(t: Translator): string {
-  return `<div class="app-shell"><main class="screen"><section class="card loading-card">
-    <div class="spinner" aria-hidden="true"></div>
-    <p>${escapeHtml(t("loading"))}</p>
+  return `<div class="app-shell"><main class="screen"><section class="rpg-box loading-card">
+    <div class="pokeball-loader" aria-hidden="true"></div>
+    <p class="pixel-label">${escapeHtml(t("loading"))}</p>
   </section></main></div>`;
 }
 
@@ -65,23 +68,34 @@ function shell(
   state: AppState,
   t: Translator,
   content: string,
-  options: { title: string; subtitle?: string; connection?: boolean },
+  options: { title: string; subtitle?: string; connection?: boolean; compact?: boolean },
 ): string {
   const subtitle = options.subtitle
     ? `<p class="topbar-subtitle">${escapeHtml(options.subtitle)}</p>`
     : "";
+  const soundLabel = state.soundMuted ? t("soundOff") : t("soundOn");
 
-  return `<div class="app-shell">
+  return `<div class="app-shell ${options.compact ? "is-battle-shell" : ""}">
     ${state.busy ? '<div class="busy-bar" aria-hidden="true"></div>' : ""}
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">&#9889;</span>
-        <div>
+        <span class="brand-mark" aria-hidden="true">${uiIcon("pokeball", "brand-icon")}</span>
+        <div class="brand-copy">
           <h1>${escapeHtml(options.title)}</h1>
           ${subtitle}
         </div>
       </div>
-      ${options.connection ? connectionBadge(state, t) : ""}
+      <div class="topbar-right">
+        ${options.connection ? connectionBadge(state, t) : ""}
+        <button
+          type="button"
+          class="icon-pill ${state.soundMuted ? "is-muted" : ""}"
+          data-command="sound-toggle"
+          title="${escapeHtml(soundLabel)}"
+          aria-label="${escapeHtml(soundLabel)}"
+          aria-pressed="${!state.soundMuted}"
+        >${uiIcon(state.soundMuted ? "soundOff" : "soundOn")}</button>
+      </div>
     </header>
     <main class="screen">
       ${renderNotice(state)}
@@ -108,6 +122,30 @@ function renderNotice(state: AppState): string {
   return `<div class="notice" role="alert">${escapeHtml(state.notice)}</div>`;
 }
 
+function renderPartyDock(party: SerializedPokemon[], t: Translator): string {
+  if (party.length === 0) {
+    return `<p class="warning">${escapeHtml(t("emptyParty"))}</p>`;
+  }
+
+  const slots = Array.from({ length: 6 }, (_, index) => {
+    const pokemon = party[index];
+    if (!pokemon) {
+      return `<div class="dock-slot is-empty" aria-hidden="true"><span class="dock-empty-dot"></span></div>`;
+    }
+    const name = pokemon.nickname ?? pokemon.name;
+    const src = pokemon.isShiny ? pokemon.sprites.frontShiny : pokemon.sprites.frontDefault;
+    const level = Math.min(100, 20 + pokemon.timesCaught * 5);
+    const primaryColor = typeHexColor(pokemon.types[0]);
+    return `<div class="dock-slot" style="--slot-accent: ${primaryColor}" title="${escapeHtml(name)}">
+      ${pokemon.isShiny ? `<span class="dock-shiny">${uiIcon("sparkle", "tiny-icon")}</span>` : ""}
+      ${spriteImg(src, name, "dock-sprite")}
+      <span class="dock-lv">Lv${level}</span>
+    </div>`;
+  });
+
+  return `<div class="party-dock" aria-label="${escapeHtml(t("party"))}">${slots.join("")}</div>`;
+}
+
 function renderHome(state: AppState, t: Translator): string {
   const profile = state.profile;
   if (!profile) return renderLoading(t);
@@ -116,59 +154,67 @@ function renderHome(state: AppState, t: Translator): string {
   const battles = user.wins + user.losses;
   const winRate = battles === 0 ? 0 : Math.round((user.wins / battles) * 100);
   const canCreate = party.length > 0 && !state.busy;
-  const partyStrip =
-    party.length > 0
-      ? `<div class="party-strip">${party
-          .map((pokemon) =>
-            spriteImg(
-              pokemon.isShiny ? pokemon.sprites.frontShiny : pokemon.sprites.frontDefault,
-              pokemon.nickname ?? pokemon.name,
-              "strip-sprite",
-            ),
-          )
-          .join("")}</div>`
-      : `<p class="warning">${escapeHtml(t("emptyParty"))}</p>`;
 
-  const content = `<section class="card profile-card">
-      <div class="profile-head">
-        <div class="avatar">${escapeHtml(initialOf(user.username))}</div>
-        <div class="profile-meta">
+  const modePanel = state.quickMatchQueuedFormat
+    ? `<div class="queue-box">
+        <div class="radar-spinner" aria-hidden="true">${uiIcon("radar", "radar-icon")}</div>
+        <p class="pixel-label">${escapeHtml(t("quickMatchSearching", { format: state.quickMatchQueuedFormat }))}</p>
+        <button type="button" class="btn btn-ghost btn-block" data-command="cancel-quick-match" ${state.busy ? "disabled" : ""}>${escapeHtml(t("cancelSearch"))}</button>
+      </div>`
+    : `<div class="mode-grid">
+        <button type="button" class="mode-card is-pvp" data-command="create" ${canCreate ? "" : "disabled"}>
+          <span class="mode-icon">${uiIcon("pvp")}</span>
+          <span class="mode-copy">
+            <strong>${escapeHtml(t("createRoom"))}</strong>
+            <small>${escapeHtml(t("createHintShort"))}</small>
+          </span>
+        </button>
+        <button type="button" class="mode-card is-quick" data-command="quick-match" ${canCreate ? "" : "disabled"}>
+          <span class="mode-icon">${uiIcon("radar")}</span>
+          <span class="mode-copy">
+            <strong>${escapeHtml(t("quickMatch"))}</strong>
+            <small>${escapeHtml(t("quickMatchHint"))}</small>
+          </span>
+        </button>
+        <button type="button" class="mode-card is-cpu" data-command="create-cpu" ${canCreate ? "" : "disabled"}>
+          <span class="mode-icon">${uiIcon("cpu")}</span>
+          <span class="mode-copy">
+            <strong>${escapeHtml(t("practiceCpu"))}</strong>
+            <small>${escapeHtml(t("practiceCpuHint"))}</small>
+          </span>
+        </button>
+      </div>`;
+
+  const content = `<section class="rpg-box trainer-card">
+      <div class="trainer-banner">
+        <div class="trainer-avatar">${escapeHtml(initialOf(user.username))}</div>
+        <div class="trainer-meta">
+          <span class="eyebrow">${escapeHtml(t("trainer"))}</span>
           <h2>@${escapeHtml(user.username)}</h2>
-          <p>${escapeHtml(t("trainer"))}</p>
         </div>
+        <div class="trainer-badge">${uiIcon("pokeball", "tiny-icon")} ${party.length}/6</div>
       </div>
       <dl class="stat-grid">
-        <div><dt>${user.wins}</dt><dd>${escapeHtml(t("wins"))}</dd></div>
-        <div><dt>${user.losses}</dt><dd>${escapeHtml(t("losses"))}</dd></div>
-        <div><dt>${winRate}%</dt><dd>${escapeHtml(t("winRate"))}</dd></div>
+        <div class="stat-cell"><dt>${user.wins}</dt><dd>${escapeHtml(t("wins"))}</dd></div>
+        <div class="stat-cell"><dt>${user.losses}</dt><dd>${escapeHtml(t("losses"))}</dd></div>
+        <div class="stat-cell"><dt>${winRate}%</dt><dd>${escapeHtml(t("winRate"))}</dd></div>
       </dl>
-      ${partyStrip}
+      ${renderPartyDock(party, t)}
     </section>
 
-    <section class="card">
-      <h2>${escapeHtml(t("createRoom"))}</h2>
-      <p class="muted">${escapeHtml(t("createHint"))}</p>
-      <div class="format-picker" role="radiogroup" aria-label="${escapeHtml(t("formatLabel"))}">
-        <button type="button" class="btn format-btn ${state.selectedFormat === "3v3" ? "active" : ""}" data-command="format" data-format="3v3" ${state.busy ? "disabled" : ""}>${escapeHtml(t("format3v3"))}</button>
-        <button type="button" class="btn format-btn ${state.selectedFormat === "6v6" ? "active" : ""}" data-command="format" data-format="6v6" ${state.busy ? "disabled" : ""}>${escapeHtml(t("format6v6"))}</button>
+    <section class="rpg-box">
+      <div class="section-head">
+        <h2>${escapeHtml(t("formatLabel"))}</h2>
+        <div class="format-picker" role="radiogroup" aria-label="${escapeHtml(t("formatLabel"))}">
+          <button type="button" class="format-btn ${state.selectedFormat === "3v3" ? "active" : ""}" data-command="format" data-format="3v3" ${state.busy ? "disabled" : ""}>3v3</button>
+          <button type="button" class="format-btn ${state.selectedFormat === "6v6" ? "active" : ""}" data-command="format" data-format="6v6" ${state.busy ? "disabled" : ""}>6v6</button>
+        </div>
       </div>
-      ${
-        state.quickMatchQueuedFormat
-          ? `<div class="queue-box">
-              <div class="spinner" aria-hidden="true"></div>
-              <p>${escapeHtml(t("quickMatchSearching", { format: state.quickMatchQueuedFormat }))}</p>
-              <button type="button" class="btn btn-ghost btn-block" data-command="cancel-quick-match" ${state.busy ? "disabled" : ""}>${escapeHtml(t("cancelSearch"))}</button>
-            </div>`
-          : `<div class="home-mode-actions">
-              <button type="button" class="btn btn-primary btn-block" data-command="create" ${canCreate ? "" : "disabled"}>${escapeHtml(t("createRoom"))}</button>
-              <button type="button" class="btn btn-secondary btn-block" data-command="quick-match" ${canCreate ? "" : "disabled"}>${escapeHtml(t("quickMatch"))}</button>
-              <button type="button" class="btn btn-ghost btn-block" data-command="create-cpu" ${canCreate ? "" : "disabled"}>${escapeHtml(t("practiceCpu"))}</button>
-            </div>`
-      }
+      ${modePanel}
     </section>
 
-    <section class="card">
-      <h2>${escapeHtml(t("joinRoom"))}</h2>
+    <section class="rpg-box">
+      <h2 class="compact-heading">${escapeHtml(t("joinRoom"))}</h2>
       <form class="join-form" data-command="join-form">
         <input
           name="code"
@@ -192,20 +238,25 @@ function renderRoom(state: AppState, t: Translator): string {
   const room = state.room;
   if (!room) return renderHome(state, t);
 
+  const isPlayingFinalRound = room.status === "finished" && state.playback !== null;
+  const isBattleView = room.status === "battle" || isPlayingFinalRound;
+
   const content =
     room.status === "open"
       ? renderLobby(state, room, t)
-      : room.status === "battle"
+      : isBattleView
         ? renderBattle(state, room, t)
         : renderFinished(state, room, t);
 
   const phaseLabel = room.status === "open" ? t("lobby") : t("battle");
   const spectatorSuffix =
     room.spectatorCount > 0 ? ` · ${t("spectatorsWatching", { count: room.spectatorCount })}` : "";
+
   return shell(state, t, content, {
     title: `#${room.code}`,
     subtitle: `${phaseLabel} · ${room.format}${spectatorSuffix}`,
     connection: true,
+    compact: isBattleView,
   });
 }
 
@@ -222,15 +273,19 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
 
   const headerCard =
     room.mode === "cpu"
-      ? `<section class="card code-card">
-          <span class="eyebrow">${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</span>
+      ? `<section class="rpg-box code-card is-cpu">
+          <span class="eyebrow">${uiIcon("cpu", "tiny-icon")} ${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</span>
         </section>`
-      : `<section class="card code-card">
-          <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</span>
-          <div class="room-code">${escapeHtml(room.code)}</div>
-          <div class="code-actions">
-            <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
-            <button type="button" class="btn btn-small btn-primary" data-command="share">${escapeHtml(t("shareInvite"))}</button>
+      : `<section class="rpg-box code-card">
+          <div class="code-strip">
+            <div>
+              <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</span>
+              <div class="room-code">${escapeHtml(room.code)}</div>
+            </div>
+            <div class="code-actions">
+              <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${uiIcon(state.copiedCode ? "check" : "copy", "btn-icon")} ${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
+              <button type="button" class="btn btn-small btn-primary" data-command="share">${uiIcon("share", "btn-icon")} ${escapeHtml(t("shareInvite"))}</button>
+            </div>
           </div>
         </section>`;
 
@@ -238,11 +293,19 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
 
     <section class="duel-slots">
       ${me ? renderParticipantSlot(me, !isSpectator, t) : ""}
-      <div class="vs" aria-hidden="true">VS</div>
+      <div class="vs-medallion" aria-hidden="true">VS</div>
       ${
         rival
           ? renderParticipantSlot(rival, false, t)
-          : `<article class="slot empty"><span class="slot-role">${escapeHtml(t("rival"))}</span><p>${escapeHtml(t("waitingRival"))}</p></article>`
+          : `<article class="slot empty">
+              <span class="slot-role">${escapeHtml(t("rival"))}</span>
+              <p>${escapeHtml(t("waitingRival"))}</p>
+              ${
+                !isSpectator && room.mode === "pvp"
+                  ? `<button type="button" class="btn btn-small btn-cpu" data-command="switch-to-cpu" ${state.busy ? "disabled" : ""}>${uiIcon("cpu", "btn-icon")} ${escapeHtml(t("practiceCpu"))}</button>`
+                  : ""
+              }
+            </article>`
       }
     </section>
 
@@ -253,8 +316,8 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
     <div class="footer-actions">
       ${
         isSpectator
-          ? `<button type="button" class="btn btn-ghost" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>`
-          : `<button type="button" class="btn btn-ghost" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveRoom"))}</button>`
+          ? `<button type="button" class="btn btn-ghost btn-block" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>`
+          : `<button type="button" class="btn btn-ghost btn-block" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveRoom"))}</button>`
       }
     </div>
     ${!isSpectator && state.confirmLeave ? renderConfirm(t("leaveConfirm"), "leave-confirm", "leave-cancel", t("leave"), t("cancel"), state.busy) : ""}`;
@@ -280,7 +343,7 @@ function renderParticipantSlot(
         ? `<div class="slot-team">${team
             .map((mon) => spriteImg(mon.spriteUrl, mon.name, "slot-mini-sprite"))
             .join("")}</div>`
-        : `<div class="slot-placeholder" aria-hidden="true">&#9679;</div>`
+        : `<div class="slot-placeholder" aria-hidden="true">${uiIcon("pokeball", "slot-ball")}</div>`
     }
   </article>`;
 }
@@ -304,7 +367,7 @@ function renderPartyPicker(
 
   const canConfirm = selectedIds.length >= 1 && selectedIds.length <= maxTeam && !state.busy;
 
-  return `<section class="card">
+  return `<section class="rpg-box">
     <h2>${escapeHtml(t("pickTeam", { max: maxSelectable }))}</h2>
     <p class="muted">${escapeHtml(t("pickTeamHint"))}</p>
     <div class="party-grid">${cards.join("")}</div>
@@ -329,22 +392,179 @@ function renderPartyCard(
   const level = Math.min(100, 20 + pokemon.timesCaught * 5);
   const isSelected = selectionOrder !== -1;
   const badgeText = selectionOrder === 0 ? `1 · ${t("leadBadge")}` : `#${selectionOrder + 1}`;
+  const accent = typeHexColor(pokemon.types[0]);
 
   return `<button
       type="button"
       class="party-card ${isSelected ? "selected" : ""}"
+      style="--card-accent: ${accent}"
       data-command="toggle-pick"
       data-pokemon-id="${pokemon.id}"
       ${state.busy ? "disabled" : ""}
       aria-pressed="${isSelected}"
       title="${escapeHtml(name)}"
     >
-      ${spriteImg(source, name, "party-sprite")}
+      <div class="party-card-stage">
+        ${spriteImg(source, name, "party-sprite")}
+      </div>
       <span class="party-name">${pokemon.isShiny ? "&#10022; " : ""}${escapeHtml(name)}</span>
-      <span class="party-level">Lv. ${level}</span>
+      <span class="party-level">Lv.${level}</span>
       <span class="party-types">${typeChips(pokemon.types)}</span>
       ${isSelected ? `<span class="party-check">${escapeHtml(badgeText)}</span>` : ""}
     </button>`;
+}
+
+function resolveDisplayPokemon(
+  trainer: ArenaBattleTrainerDto,
+  override: TrainerDisplayOverride | null,
+): {
+  pokemon: BattlePokemonStats;
+  activeIndex: number;
+  currentHp: number;
+  maxHp: number;
+  status: StatusCondition | null;
+  faintedIndices: Set<number>;
+} {
+  if (!override) {
+    const fainted = new Set<number>();
+    trainer.team.forEach((mon, idx) => {
+      if (mon.currentHp <= 0) fainted.add(idx);
+    });
+    return {
+      pokemon: trainer.pokemon,
+      activeIndex: trainer.activeIndex,
+      currentHp: trainer.pokemon.currentHp,
+      maxHp: trainer.pokemon.maxHp,
+      status: trainer.pokemon.status,
+      faintedIndices: fainted,
+    };
+  }
+
+  const activeMon = trainer.team[override.activeIndex] ?? trainer.pokemon;
+  return {
+    pokemon: activeMon,
+    activeIndex: override.activeIndex,
+    currentHp: override.currentHp,
+    maxHp: override.maxHp,
+    status: override.status,
+    faintedIndices: new Set(override.faintedIndices),
+  };
+}
+
+function spriteAnimationClass(
+  side: BattleSide,
+  vfx: StageVfxCue | null,
+  isFainted: boolean,
+): string {
+  if (vfx) {
+    if (vfx.kind === "lunge" && vfx.side === side) return `anim-lunge-${side}`;
+    if (vfx.kind === "crit" && vfx.side === side) return "anim-hit anim-crit";
+    if (vfx.kind === "hit" && vfx.side === side) return "anim-hit";
+    if (vfx.kind === "switch" && vfx.side === side) return "anim-sendout";
+    if (vfx.kind === "faint" && vfx.side === side) return "anim-faint";
+    if (vfx.kind === "miss" && vfx.side === side) return "anim-dodge";
+  }
+  if (isFainted) return "is-fainted";
+  return `idle-float-${side}`;
+}
+
+function renderHudPlate(
+  trainer: ArenaBattleTrainerDto,
+  side: BattleSide,
+  override: TrainerDisplayOverride | null,
+  prevHpPct: number | undefined,
+  t: Translator,
+): string {
+  const display = resolveDisplayPokemon(trainer, override);
+  const { pokemon, currentHp, maxHp, status, activeIndex, faintedIndices } = display;
+  const percent = maxHp > 0 ? Math.max(0, Math.min(100, Math.round((currentHp / maxHp) * 100))) : 0;
+  const startPercent = prevHpPct !== undefined ? prevHpPct : percent;
+  const hpState = percent <= 25 ? "low" : percent <= 50 ? "mid" : "high";
+
+  const pokeballs = trainer.team
+    .map((_, idx) => {
+      const ballState = faintedIndices.has(idx)
+        ? "fainted"
+        : idx === activeIndex
+          ? "active"
+          : "alive";
+      return pokeballIcon(ballState);
+    })
+    .join("");
+
+  const statusPill = status
+    ? `<span class="status-pill ${STATUS_BADGE[status].cls}">${STATUS_BADGE[status].label}</span>`
+    : "";
+
+  const stagePills = (Object.keys(STAGE_LABELS) as StatStageKey[])
+    .filter((key) => pokemon.stages[key] !== 0)
+    .map((key) => {
+      const val = pokemon.stages[key];
+      const sign = val > 0 ? `+${val}` : String(val);
+      return `<span class="stage-chip ${val > 0 ? "stage-up" : "stage-down"}">${sign}${STAGE_LABELS[key]}</span>`;
+    })
+    .join("");
+
+  const hpText = side === "mine" ? `${currentHp}/${maxHp}` : `${percent}%`;
+
+  return `<article class="hud-plate is-${side}">
+    <div class="hud-top">
+      <div class="hud-identity">
+        <strong class="hud-name">${pokemon.isShiny ? "&#10022;" : ""}${escapeHtml(pokemon.name)}</strong>
+        <span class="hud-lv">Lv${pokemon.level}</span>
+      </div>
+      <button
+        type="button"
+        class="hud-info-btn"
+        data-command="inspect-stats"
+        data-side="${side}"
+        title="${escapeHtml(t("inspectStats"))}"
+        aria-label="${escapeHtml(t("inspectStats"))}"
+      >${uiIcon("info", "tiny-icon")}</button>
+    </div>
+    <div class="hud-sub">
+      <span class="hud-trainer">@${escapeHtml(trainer.name)}</span>
+      <span class="hud-balls" aria-hidden="true">${pokeballs}</span>
+    </div>
+    <div class="hp-bar-shell">
+      <span class="hp-tag">${escapeHtml(t("hp"))}</span>
+      <div class="hp-track">
+        <div class="hp-trail" style="width: ${startPercent}%" data-target-width="${percent}"></div>
+        <div class="hp-fill ${hpState}" style="width: ${startPercent}%" data-target-width="${percent}"></div>
+      </div>
+      <span class="hp-numbers">${hpText}</span>
+    </div>
+    <div class="hud-tags">
+      ${statusPill}
+      <span class="ability-tag">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(pokemon.ability)}</span>
+      ${stagePills}
+    </div>
+  </article>`;
+}
+
+function renderStatsPopover(
+  trainer: ArenaBattleTrainerDto,
+  side: BattleSide,
+  t: Translator,
+): string {
+  const mon = trainer.pokemon;
+  return `<div class="stats-popover side-${side}" role="dialog" aria-label="${escapeHtml(mon.name)}">
+    <div class="popover-head">
+      <div>
+        <strong>${escapeHtml(mon.name)}</strong>
+        <span class="popover-ability">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(mon.ability)}</span>
+      </div>
+      <button type="button" class="popover-close" data-command="inspect-stats" data-side="${side}" aria-label="${escapeHtml(t("closeLog"))}">${uiIcon("close", "tiny-icon")}</button>
+    </div>
+    <div class="popover-types">${typeChips(mon.types)}</div>
+    <dl class="popover-stats">
+      <div><dt>${escapeHtml(t("statAtk"))}</dt><dd>${mon.attack}</dd></div>
+      <div><dt>${escapeHtml(t("statDef"))}</dt><dd>${mon.defense}</dd></div>
+      <div><dt>${escapeHtml(t("statSpa"))}</dt><dd>${mon.specialAttack}</dd></div>
+      <div><dt>${escapeHtml(t("statSpd"))}</dt><dd>${mon.specialDefense}</dd></div>
+      <div><dt>${escapeHtml(t("statSpe"))}</dt><dd>${mon.speed}</dd></div>
+    </dl>
+  </div>`;
 }
 
 function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): string {
@@ -357,6 +577,13 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
   const turn = room.turn;
   const deadline = turn?.deadline ?? null;
 
+  const isPlaying = state.playback !== null;
+  const step = state.playback?.step ?? null;
+  const vfx = step?.vfx ?? null;
+
+  const mineDisplay = resolveDisplayPokemon(mine, step?.mine ?? null);
+  const rivalDisplay = resolveDisplayPokemon(rival, step?.rival ?? null);
+
   const isSwitchPhase = turn?.phase === "switch";
   const iMustSwitch = Boolean(
     !isSpectator && myId && turn?.requiredSwitchTelegramIds.includes(myId),
@@ -365,71 +592,157 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
     !isSpectator && myId && turn?.pendingReadyTelegramIds.includes(myId),
   );
 
-  let bannerText = isSpectator ? t("spectatorBadge") : t("chooseMove");
-  let bannerMine = !isSpectator;
-  if (!isSpectator && isSwitchPhase) {
-    bannerText = iMustSwitch ? t("mustSwitch") : t("rivalSwitching");
-    bannerMine = iMustSwitch;
-  } else if (!isSpectator && iAlreadySubmitted) {
-    bannerText = t("actionLocked");
-    bannerMine = false;
+  let dialogueText = t("whatWillDo", { pokemon: mineDisplay.pokemon.name });
+  if (step) {
+    dialogueText = step.caption;
+  } else if (isSpectator) {
+    dialogueText = t("spectatorBadge");
+  } else if (isSwitchPhase) {
+    dialogueText = iMustSwitch ? t("mustSwitch") : t("rivalSwitching");
+  } else if (iAlreadySubmitted) {
+    dialogueText = t("actionLocked");
   }
 
-  const movesDisabled = state.busy || isSwitchPhase || iAlreadySubmitted;
-  const switchDisabled = state.busy || iAlreadySubmitted || (isSwitchPhase && !iMustSwitch);
+  const movesDisabled = state.busy || isPlaying || isSwitchPhase || iAlreadySubmitted;
+  const switchDisabled =
+    state.busy || isPlaying || iAlreadySubmitted || (isSwitchPhase && !iMustSwitch);
+  const activeTab = iMustSwitch ? "switch" : state.battleTab;
 
-  const moveButtons = !isSpectator
-    ? mine.pokemon.moves
-        .map((move, idx) => renderMoveButton(move, idx, rival.pokemon, movesDisabled, t))
-        .join("")
-    : "";
+  const mineSpriteClass = spriteAnimationClass("mine", vfx, mineDisplay.currentHp <= 0);
+  const rivalSpriteClass = spriteAnimationClass("rival", vfx, rivalDisplay.currentHp <= 0);
 
-  const benchButtons = !isSpectator
-    ? renderBenchSwitcher(mine, switchDisabled, isSwitchPhase && iMustSwitch, t)
-    : "";
+  const inspectTrainer =
+    state.statsInspectSide === "mine" ? mine : state.statsInspectSide === "rival" ? rival : null;
 
-  return `<section class="turn-banner ${bannerMine ? "mine" : ""}">
-      <div class="turn-main"><span class="turn-dot" aria-hidden="true"></span><strong>${escapeHtml(bannerText)}</strong></div>
-      <div class="turn-meta">
-        <span>${escapeHtml(t("turn"))} ${battle.turnCount}</span>
+  const stageCommand = isPlaying ? 'data-command="skip-playback"' : "";
+
+  const commandDeck = isSpectator
+    ? `<div class="spectator-bar">
+        <span class="spectator-pill">${uiIcon("eye", "tiny-icon")} ${escapeHtml(t("spectatorBadge"))}</span>
+        <button type="button" class="btn btn-small btn-ghost" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>
+      </div>
+      <section class="rpg-box log-card">
+        <h2>${escapeHtml(t("battleLog"))}</h2>
+        ${renderLog(room, t)}
+      </section>`
+    : renderCommandDeck(
+        mine,
+        rival,
+        activeTab,
+        movesDisabled,
+        switchDisabled,
+        isSwitchPhase && iMustSwitch,
+        t,
+      );
+
+  return `<section class="battle-topbar">
+      <div class="battle-round-pill">
+        <span class="pixel-label">${escapeHtml(t("turn"))} ${battle.turnCount}</span>
         ${
           deadline
             ? `<span class="countdown" data-countdown="${escapeHtml(deadline)}" title="${escapeHtml(t("timeLeft"))}">--:--</span>`
             : ""
         }
       </div>
+      <div class="battle-top-actions">
+        <button type="button" class="mini-hud-btn ${state.logOpen ? "is-active" : ""}" data-command="toggle-log">
+          ${uiIcon("log", "tiny-icon")} ${escapeHtml(t("logToggle"))}
+        </button>
+        ${
+          !isSpectator
+            ? `<button type="button" class="mini-hud-btn is-danger" data-command="leave" ${state.busy ? "disabled" : ""} title="${escapeHtml(t("forfeit"))}" aria-label="${escapeHtml(t("forfeit"))}">${uiIcon("flag", "tiny-icon")}</button>`
+            : ""
+        }
+      </div>
     </section>
 
-    <section class="arena">
-      ${renderFighter(mine, !isSpectator, !isSpectator && !iAlreadySubmitted, state, t)}
-      <div class="arena-mid" aria-hidden="true">VS</div>
-      ${renderFighter(rival, false, false, state, t)}
+    <section class="battle-stage ${step?.shakeStage ? "stage-shake" : ""} ${isPlaying ? "is-playing" : ""}" ${stageCommand}>
+      <div class="stage-sky" aria-hidden="true"></div>
+      <div class="stage-horizon" aria-hidden="true"></div>
+      <div class="stage-ground" aria-hidden="true"></div>
+
+      ${renderHudPlate(rival, "rival", step?.rival ?? null, step?.rivalPrevHpPct, t)}
+
+      <div class="stage-fighter is-rival">
+        <div class="battle-pad is-rival" aria-hidden="true"></div>
+        <div class="fighter-sprite-wrap ${rivalSpriteClass}">
+          ${spriteImg(rivalDisplay.pokemon.spriteUrl, rivalDisplay.pokemon.name, "stage-sprite is-rival")}
+        </div>
+      </div>
+
+      <div class="stage-fighter is-mine">
+        <div class="battle-pad is-mine" aria-hidden="true"></div>
+        <div class="fighter-sprite-wrap ${mineSpriteClass}">
+          ${spriteImg(mineDisplay.pokemon.spriteUrl, mineDisplay.pokemon.name, "stage-sprite is-mine")}
+        </div>
+      </div>
+
+      ${renderHudPlate(mine, "mine", step?.mine ?? null, step?.minePrevHpPct, t)}
+
+      <div class="vfx-layer">${renderStageVfx(vfx)}</div>
+      ${inspectTrainer && state.statsInspectSide ? renderStatsPopover(inspectTrainer, state.statsInspectSide, t) : ""}
     </section>
 
-    ${
-      !isSpectator && !isSwitchPhase
-        ? `<section class="card">
-            <h2 class="section-label">${escapeHtml(t("movesHeading"))}</h2>
-            <div class="actions" aria-label="${escapeHtml(t("movesHeading"))}">${moveButtons}</div>
-          </section>`
-        : ""
-    }
+    <button type="button" class="rpg-textbox ${isPlaying ? "is-skippable" : ""}" ${isPlaying ? 'data-command="skip-playback"' : "disabled"}>
+      <span class="rpg-textbox-text">${escapeHtml(dialogueText)}</span>
+      <span class="rpg-textbox-meta">
+        ${isPlaying ? `<span class="skip-hint">${escapeHtml(t("tapToSkip"))}</span>` : ""}
+        <span class="rpg-caret" aria-hidden="true">&#9660;</span>
+      </span>
+    </button>
 
-    ${benchButtons}
-
-    <div class="footer-actions">
-      ${
-        isSpectator
-          ? `<button type="button" class="btn btn-ghost btn-block" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>`
-          : `<button type="button" class="btn btn-danger btn-block" data-command="leave" ${state.busy ? "disabled" : ""}>${escapeHtml(t("forfeit"))}</button>`
-      }
-    </div>
     ${!isSpectator && state.confirmLeave ? renderConfirm(t("forfeitConfirm"), "leave-confirm", "leave-cancel", t("forfeit"), t("cancel"), state.busy) : ""}
 
-    <section class="card log-card">
-      <h2>${escapeHtml(t("battleLog"))}</h2>
-      ${renderLog(room, t)}
-    </section>`;
+    ${commandDeck}
+
+    ${state.logOpen && !isSpectator ? renderLogDrawer(room, t) : ""}`;
+}
+
+function renderCommandDeck(
+  mine: ArenaBattleTrainerDto,
+  rival: ArenaBattleTrainerDto,
+  activeTab: "fight" | "switch",
+  movesDisabled: boolean,
+  switchDisabled: boolean,
+  forcedSwitch: boolean,
+  t: Translator,
+): string {
+  const moveButtons = mine.pokemon.moves
+    .map((move, idx) => renderMoveButton(move, idx, rival.pokemon, movesDisabled, t))
+    .join("");
+
+  const healthyBenchCount = mine.team.filter(
+    (mon, idx) => idx !== mine.activeIndex && mon.currentHp > 0,
+  ).length;
+
+  return `<section class="command-deck ${forcedSwitch ? "is-forced-switch" : ""}">
+    <div class="deck-tabs" role="tablist">
+      <button
+        type="button"
+        role="tab"
+        class="deck-tab is-fight ${activeTab === "fight" ? "active" : ""}"
+        data-command="battle-tab"
+        data-tab="fight"
+        aria-selected="${activeTab === "fight"}"
+        ${forcedSwitch ? "disabled" : ""}
+      >${uiIcon("sword", "btn-icon")} ${escapeHtml(t("tabFight"))}</button>
+      <button
+        type="button"
+        role="tab"
+        class="deck-tab is-switch ${activeTab === "switch" ? "active" : ""}"
+        data-command="battle-tab"
+        data-tab="switch"
+        aria-selected="${activeTab === "switch"}"
+      >${uiIcon("switch", "btn-icon")} ${escapeHtml(t("tabSwitch"))} <span class="tab-count">${healthyBenchCount}</span></button>
+    </div>
+    <div class="deck-body">
+      ${
+        activeTab === "fight"
+          ? `<div class="moves-grid" aria-label="${escapeHtml(t("movesHeading"))}">${moveButtons}</div>`
+          : renderBenchSwitcher(mine, switchDisabled, t)
+      }
+    </div>
+  </section>`;
 }
 
 function renderMoveButton(
@@ -439,13 +752,7 @@ function renderMoveButton(
   disabled: boolean,
   t: Translator,
 ): string {
-  const categoryLabel =
-    move.category === "physical"
-      ? t("physical")
-      : move.category === "special"
-        ? t("specialCat")
-        : t("statusCat");
-
+  const typeColor = typeHexColor(move.type);
   let effBadge = "";
   if (move.category !== "status") {
     const mult = getTypeEffectiveness(move.type, rivalActive.types);
@@ -454,25 +761,26 @@ function renderMoveButton(
     else if (mult < 1) effBadge = `<span class="eff-badge eff-resist">${mult}x</span>`;
   }
 
-  const meta =
-    move.category === "status"
-      ? `${categoryLabel} · PP ${move.pp}/${move.maxPp}`
-      : `${categoryLabel} · ${t("powerShort")} ${move.power} · PP ${move.pp}/${move.maxPp}`;
-
+  const powerMeta = move.category === "status" ? "—" : `${t("powerShort")} ${move.power}`;
   const isOutOfPp = move.pp <= 0;
+
   return `<button
       type="button"
-      class="action move-btn"
+      class="move-card"
+      style="--move-accent: ${typeColor}"
       data-move-index="${index}"
       ${disabled || isOutOfPp ? "disabled" : ""}
     >
       <div class="move-top">
-        <span class="action-name">${escapeHtml(move.name)}</span>
+        <span class="move-name">${escapeHtml(move.name)}</span>
         ${effBadge}
       </div>
       <div class="move-bottom">
-        <span class="type" data-type="${escapeHtml(move.type)}">${escapeHtml(move.type)}</span>
-        <span class="action-hint">${escapeHtml(meta)}</span>
+        <span class="move-type-group">
+          <span class="type" data-type="${escapeHtml(move.type)}">${escapeHtml(move.type)}</span>
+          ${moveCategoryIcon(move.category)}
+        </span>
+        <span class="move-meta">${escapeHtml(powerMeta)} · ${move.pp}/${move.maxPp}</span>
       </div>
     </button>`;
 }
@@ -480,20 +788,26 @@ function renderMoveButton(
 function renderBenchSwitcher(
   mine: ArenaBattleTrainerDto,
   disabled: boolean,
-  forced: boolean,
   t: Translator,
 ): string {
   const bench = mine.team
     .map((mon, idx) => ({ mon, idx }))
     .filter(({ idx }) => idx !== mine.activeIndex);
 
-  if (bench.length === 0) return "";
+  if (bench.length === 0) {
+    return `<p class="muted center">${escapeHtml(t("noBenchAvailable"))}</p>`;
+  }
 
   const hasHealthy = bench.some(({ mon }) => mon.currentHp > 0);
+  if (!hasHealthy) {
+    return `<p class="muted center">${escapeHtml(t("noBenchAvailable"))}</p>`;
+  }
+
   const items = bench
     .map(({ mon, idx }) => {
       const fainted = mon.currentHp <= 0;
       const hpPct = mon.maxHp > 0 ? Math.round((mon.currentHp / mon.maxHp) * 100) : 0;
+      const hpState = hpPct <= 25 ? "low" : hpPct <= 50 ? "mid" : "high";
       const statusBadge = mon.status
         ? `<span class="status-pill ${STATUS_BADGE[mon.status].cls}">${STATUS_BADGE[mon.status].label}</span>`
         : "";
@@ -505,205 +819,36 @@ function renderBenchSwitcher(
       >
         ${spriteImg(mon.spriteUrl, mon.name, "bench-sprite")}
         <div class="bench-info">
-          <strong>${escapeHtml(mon.name)}</strong>
-          <span>Lv.${mon.level} · ${hpPct}% ${statusBadge}</span>
+          <div class="bench-row">
+            <strong>${escapeHtml(mon.name)}</strong>
+            <span class="bench-lv">Lv${mon.level}</span>
+          </div>
+          <div class="bench-hp-row">
+            <div class="mini-hp-track"><div class="mini-hp-fill ${hpState}" style="width: ${hpPct}%"></div></div>
+            <span>${hpPct}%</span>
+            ${statusBadge}
+          </div>
         </div>
       </button>`;
     })
     .join("");
 
-  return `<section class="card ${forced ? "forced-switch-card" : ""}">
-    <h2 class="section-label">${escapeHtml(t("switchHeading"))}</h2>
-    ${hasHealthy ? `<div class="bench-grid">${items}</div>` : `<p class="muted">${escapeHtml(t("noBenchAvailable"))}</p>`}
-  </section>`;
+  return `<div class="bench-grid">${items}</div>`;
 }
 
-function renderFighter(
-  trainer: ArenaBattleTrainerDto,
-  isMe: boolean,
-  active: boolean,
-  state: AppState,
-  t: Translator,
-): string {
-  const pokemon = trainer.pokemon;
-  const percent =
-    pokemon.maxHp > 0
-      ? Math.max(0, Math.min(100, Math.round((pokemon.currentHp / pokemon.maxHp) * 100)))
-      : 0;
-  const hpState = percent <= 25 ? "low" : percent <= 50 ? "mid" : "high";
-
-  const anim = state.roundAnimation;
-  const isDamaged = Boolean(anim?.damagedTrainerIds.includes(trainer.telegramId));
-  const isCrit = Boolean(anim?.critTrainerIds.includes(trainer.telegramId));
-  const isHealed = Boolean(anim?.healedTrainerIds.includes(trainer.telegramId));
-  const isBuffed = Boolean(anim?.buffTrainerIds.includes(trainer.telegramId));
-  const animClasses = [
-    isDamaged ? "hit-shake" : "",
-    isCrit ? "hit-crit" : "",
-    isHealed || isBuffed ? "buff-pulse" : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-
-  const floatBadge = anim?.floatByTrainerId[trainer.telegramId];
-  const prevPercent = anim?.prevHpPercentByTrainerId[trainer.telegramId];
-  const initialWidth = prevPercent !== undefined ? prevPercent : percent;
-
-  const teamDots = trainer.team
-    .map((mon, idx) => {
-      const cls =
-        mon.currentHp <= 0
-          ? "team-dot fainted"
-          : idx === trainer.activeIndex
-            ? "team-dot active"
-            : "team-dot alive";
-      return `<span class="${cls}" title="${escapeHtml(mon.name)}"></span>`;
-    })
-    .join("");
-
-  const statusPill = pokemon.status
-    ? `<span class="status-pill ${STATUS_BADGE[pokemon.status].cls}">${STATUS_BADGE[pokemon.status].label}</span>`
-    : "";
-
-  const stagePills = (Object.keys(STAGE_LABELS) as StatStageKey[])
-    .filter((key) => pokemon.stages[key] !== 0)
-    .map((key) => {
-      const val = pokemon.stages[key];
-      const sign = val > 0 ? `+${val}` : String(val);
-      return `<span class="buff ${val > 0 ? "stage-up" : "stage-down"}">${sign} ${STAGE_LABELS[key]}</span>`;
-    })
-    .join("");
-
-  const statsStrip = `<div class="fighter-stats">
-    <span>${escapeHtml(t("statAtk"))} ${pokemon.attack}</span>
-    <span>${escapeHtml(t("statDef"))} ${pokemon.defense}</span>
-    <span>${escapeHtml(t("statSpa"))} ${pokemon.specialAttack}</span>
-    <span>${escapeHtml(t("statSpd"))} ${pokemon.specialDefense}</span>
-    <span>${escapeHtml(t("statSpe"))} ${pokemon.speed}</span>
-  </div>`;
-
-  return `<article class="fighter ${isMe ? "is-me" : ""} ${active ? "active" : ""} ${pokemon.currentHp <= 0 ? "fainted" : ""} ${animClasses}">
-    <div class="fighter-head">
-      <span class="fighter-role">${escapeHtml(isMe ? t("you") : t("rival"))}</span>
-      <span class="fighter-trainer">@${escapeHtml(trainer.name)}</span>
+function renderLogDrawer(room: ArenaRoomDto, t: Translator): string {
+  return `<div class="log-backdrop" data-command="toggle-log"></div>
+  <aside class="log-drawer rpg-box" role="dialog" aria-label="${escapeHtml(t("battleLog"))}">
+    <div class="log-drawer-head">
+      <h2>${uiIcon("log", "btn-icon")} ${escapeHtml(t("battleLog"))}</h2>
+      <button type="button" class="btn btn-small btn-ghost" data-command="toggle-log">${uiIcon("close", "tiny-icon")} ${escapeHtml(t("closeLog"))}</button>
     </div>
-    <div class="team-dots" aria-hidden="true">${teamDots}</div>
-    <div class="sprite-stage">
-      ${spriteImg(pokemon.spriteUrl, pokemon.name, "fighter-sprite")}
-      ${floatBadge ? `<span class="damage-float ${isHealed ? "is-heal" : isCrit ? "is-crit" : ""}">${escapeHtml(floatBadge)}</span>` : ""}
-    </div>
-    <h3 class="fighter-name">${pokemon.isShiny ? "&#10022; " : ""}${escapeHtml(pokemon.name)} <small>Lv.${pokemon.level}</small></h3>
-    <div class="fighter-ability">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(pokemon.ability)}</div>
-    <div class="type-row">${typeChips(pokemon.types)}${statusPill}</div>
-    <div class="hp-row"><span>${escapeHtml(t("hp"))}</span><strong>${pokemon.currentHp} / ${pokemon.maxHp}</strong></div>
-    <div class="hp-track"><div class="hp-fill ${hpState}" style="width: ${initialWidth}%" data-target-width="${percent}"></div></div>
-    ${statsStrip}
-    ${stagePills ? `<div class="buff-row">${stagePills}</div>` : ""}
-    ${pokemon.currentHp <= 0 ? '<div class="ko">K.O.</div>' : ""}
-  </article>`;
-}
-
-function localizedStatusName(status: StatusCondition, t: Translator): string {
-  switch (status) {
-    case "burn":
-      return t("statusBurn");
-    case "paralysis":
-      return t("statusParalysis");
-    case "poison":
-      return t("statusPoison");
-    case "sleep":
-      return t("statusSleep");
-    case "freeze":
-      return t("statusFreeze");
-  }
-}
-
-function localizedStatName(stat: StatStageKey, t: Translator): string {
-  switch (stat) {
-    case "attack":
-      return t("statAtk");
-    case "defense":
-      return t("statDef");
-    case "specialAttack":
-      return t("statSpa");
-    case "specialDefense":
-      return t("statSpd");
-    case "speed":
-      return t("statSpe");
-  }
-}
-
-function formatBattleEvent(event: BattleEvent, t: Translator): string {
-  switch (event.kind) {
-    case "switched":
-      return t("logSwitched", { trainer: event.trainerName, pokemon: event.pokemonName });
-    case "ability_triggered":
-      return t("logAbilityTriggered", {
-        pokemon: event.pokemonName,
-        ability: event.ability,
-        detail: event.detail,
-      });
-    case "status_blocked":
-      if (event.status === "sleep")
-        return t("logStatusBlockedSleep", { pokemon: event.pokemonName });
-      if (event.status === "freeze") {
-        return t("logStatusBlockedFreeze", { pokemon: event.pokemonName });
-      }
-      return t("logStatusBlockedPar", { pokemon: event.pokemonName });
-    case "status_cured":
-      if (event.status === "sleep") return t("logStatusCuredSleep", { pokemon: event.pokemonName });
-      return t("logStatusCuredFreeze", { pokemon: event.pokemonName });
-    case "move_used":
-      return t("logMoveUsed", { pokemon: event.pokemonName, move: event.moveName });
-    case "missed":
-      return t("logMissed", { pokemon: event.pokemonName, move: event.moveName });
-    case "protected":
-      return t("logProtected", { pokemon: event.pokemonName });
-    case "immune":
-      return t("logImmune", { target: event.targetName });
-    case "damage": {
-      const notes: string[] = [];
-      if (event.isCritical) notes.push(t("logCritNote"));
-      if (event.typeMultiplier >= 2) notes.push(t("logSuperEffNote"));
-      else if (event.typeMultiplier > 0 && event.typeMultiplier < 1) {
-        notes.push(t("logNotVeryEffNote"));
-      }
-      if (event.sturdySaved) notes.push(t("logSturdyNote"));
-      return t("logDamage", {
-        target: event.targetName,
-        damage: event.damage,
-        notes: notes.length > 0 ? ` (${notes.join(", ")})` : "",
-      });
-    }
-    case "status_inflicted":
-      return t("logStatusInflicted", {
-        target: event.targetName,
-        status: localizedStatusName(event.status, t),
-      });
-    case "stat_change": {
-      const stat = localizedStatName(event.stat, t);
-      if (event.stages >= 2) return t("logStatRoseSharply", { target: event.targetName, stat });
-      if (event.stages > 0) return t("logStatRose", { target: event.targetName, stat });
-      if (event.stages <= -2) return t("logStatFellSharply", { target: event.targetName, stat });
-      return t("logStatFell", { target: event.targetName, stat });
-    }
-    case "heal":
-      return t("logHeal", { pokemon: event.pokemonName, amount: event.amount });
-    case "recoil":
-      return t("logRecoil", { pokemon: event.pokemonName, damage: event.damage });
-    case "status_damage":
-      return t("logStatusDamage", {
-        pokemon: event.pokemonName,
-        damage: event.damage,
-        status: localizedStatusName(event.status, t),
-      });
-    case "fainted":
-      return t("logFainted", { pokemon: event.pokemonName });
-  }
+    ${renderLog(room, t)}
+  </aside>`;
 }
 
 export function formatLogEntryText(entry: ArenaLogDto, t: Translator): string {
-  if (entry.event) return formatBattleEvent(entry.event, t);
+  if (entry.event) return formatBattleEventCaption(entry.event, t);
   if (entry.eventKey === "battle_started" && entry.params) {
     return t("logBattleStarted", entry.params);
   }
@@ -725,7 +870,7 @@ function renderLog(room: ArenaRoomDto, t: Translator): string {
   }
 
   const entries = room.log
-    .slice(-16)
+    .slice(-24)
     .map(
       (entry) => `<li class="log-entry ${escapeHtml(entry.action)}">
         <span class="log-icon" aria-hidden="true">${LOG_ICONS[entry.action] ?? "&#9679;"}</span>
@@ -740,33 +885,64 @@ function renderLog(room: ArenaRoomDto, t: Translator): string {
 function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): string {
   const myId = myTelegramId(state);
   const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
-  const winner = room.result?.winnerTelegramId ?? null;
+  const winnerId = room.result?.winnerTelegramId ?? null;
   const outcome =
-    winner === null ? "draw" : isSpectator ? "victory" : winner === myId ? "victory" : "defeat";
-  const icon =
-    outcome === "victory" ? "&#127942;" : outcome === "defeat" ? "&#128128;" : "&#129309;";
+    winnerId === null ? "draw" : isSpectator ? "victory" : winnerId === myId ? "victory" : "defeat";
+  const iconName = outcome === "victory" ? "trophy" : outcome === "defeat" ? "skull" : "handshake";
   const reasonKey = room.result ? REASON_KEYS[room.result.reason] : "reasonKnockout";
   const battle = room.battle;
 
-  const arena = battle
-    ? `<section class="arena finished">
-        ${renderFighter(battle.trainerA, battle.trainerA.telegramId === myId, false, state, t)}
-        <div class="arena-mid" aria-hidden="true">VS</div>
-        ${renderFighter(battle.trainerB, battle.trainerB.telegramId === myId, false, state, t)}
-      </section>`
+  const winnerTrainer =
+    battle && winnerId
+      ? battle.trainerA.telegramId === winnerId
+        ? battle.trainerA
+        : battle.trainerB
+      : null;
+
+  const spotlightMon =
+    winnerTrainer?.team.find((mon) => mon.currentHp > 0) ?? winnerTrainer?.pokemon ?? null;
+  const aliveCount = winnerTrainer
+    ? winnerTrainer.team.filter((mon) => mon.currentHp > 0).length
+    : 0;
+
+  const confetti =
+    outcome === "victory"
+      ? `<div class="confetti-burst" aria-hidden="true">${"<span></span>".repeat(12)}</div>`
+      : "";
+
+  const spotlight =
+    spotlightMon && winnerTrainer
+      ? `<div class="winner-spotlight">
+          <div class="battle-pad is-spotlight" aria-hidden="true"></div>
+          ${spriteImg(spotlightMon.spriteUrl, spotlightMon.name, "spotlight-sprite")}
+          <div class="spotlight-caption">
+            <strong>@${escapeHtml(winnerTrainer.name)}</strong>
+            <span>${escapeHtml(spotlightMon.name)} · Lv.${spotlightMon.level}</span>
+          </div>
+        </div>`
+      : "";
+
+  const recap = battle
+    ? `<dl class="recap-strip">
+        <div><dt>${battle.turnCount}</dt><dd>${escapeHtml(t("turnsPlayed"))}</dd></div>
+        ${winnerTrainer ? `<div><dt>${aliveCount}/${winnerTrainer.team.length}</dt><dd>${escapeHtml(t("remainingTeam"))}</dd></div>` : ""}
+        <div><dt>${escapeHtml(room.format)}</dt><dd>${escapeHtml(t("formatLabel"))}</dd></div>
+      </dl>`
     : "";
 
   const rematchLabel = room.rematchCode ? t("rematchPending") : t("rematch");
 
-  return `<section class="card result-card ${outcome}">
-      <div class="result-icon" aria-hidden="true">${icon}</div>
+  return `<section class="rpg-box result-card ${outcome}">
+      ${confetti}
+      <div class="result-icon" aria-hidden="true">${uiIcon(iconName, "result-svg")}</div>
       <h2>${escapeHtml(t(outcome))}</h2>
       <p class="muted">${escapeHtml(t(reasonKey))}</p>
+      ${spotlight}
+      ${recap}
     </section>
-    ${arena}
     <div class="footer-actions">
       ${!isSpectator && battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
-      ${!isSpectator ? `<button type="button" class="btn ${battle ? "btn-ghost" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>` : ""}
+      ${!isSpectator ? `<button type="button" class="btn ${battle ? "btn-secondary" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>` : ""}
       <button type="button" class="btn btn-ghost btn-block" data-command="home">${escapeHtml(t("backHome"))}</button>
     </div>`;
 }
@@ -779,11 +955,11 @@ function renderConfirm(
   cancelLabel: string,
   busy: boolean,
 ): string {
-  return `<div class="confirm" role="alertdialog">
+  return `<div class="confirm rpg-box" role="alertdialog">
     <p>${escapeHtml(message)}</p>
     <div class="confirm-actions">
-      <button type="button" class="btn btn-ghost" data-command="${cancelCommand}" ${busy ? "disabled" : ""}>${escapeHtml(cancelLabel)}</button>
-      <button type="button" class="btn btn-danger" data-command="${confirmCommand}" ${busy ? "disabled" : ""}>${escapeHtml(confirmLabel)}</button>
+      <button type="button" class="btn btn-small btn-ghost" data-command="${cancelCommand}" ${busy ? "disabled" : ""}>${escapeHtml(cancelLabel)}</button>
+      <button type="button" class="btn btn-small btn-danger" data-command="${confirmCommand}" ${busy ? "disabled" : ""}>${escapeHtml(confirmLabel)}</button>
     </div>
   </div>`;
 }
@@ -793,8 +969,8 @@ function renderError(state: AppState, t: Translator): string {
     ? `<button type="button" class="btn btn-primary btn-block" data-command="retry">${escapeHtml(t("retry"))}</button>`
     : "";
 
-  return `<div class="app-shell"><main class="screen"><section class="card fatal">
-    <div class="fatal-icon" aria-hidden="true">&#9888;</div>
+  return `<div class="app-shell"><main class="screen"><section class="rpg-box fatal">
+    <div class="fatal-icon" aria-hidden="true">!</div>
     <h2>${escapeHtml(t("appTitle"))}</h2>
     <p>${escapeHtml(state.error ?? t("noticeError"))}</p>
     ${retry}
@@ -810,7 +986,8 @@ function trainersFor(
   trainerB: ArenaBattleTrainerDto,
   myId: string | null,
 ): { mine: ArenaBattleTrainerDto; rival: ArenaBattleTrainerDto } {
-  if (trainerA.telegramId === myId) return { mine: trainerA, rival: trainerB };
-  if (trainerB.telegramId === myId) return { mine: trainerB, rival: trainerA };
+  if (myId && trainerB.telegramId === myId) {
+    return { mine: trainerB, rival: trainerA };
+  }
   return { mine: trainerA, rival: trainerB };
 }

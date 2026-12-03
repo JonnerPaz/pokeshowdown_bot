@@ -1,14 +1,21 @@
+import "@fontsource/silkscreen/400.css";
+import "@fontsource/silkscreen/700.css";
+import "@fontsource/chakra-petch/500.css";
+import "@fontsource/chakra-petch/600.css";
+import "@fontsource/chakra-petch/700.css";
+import "@fontsource/jetbrains-mono/600.css";
+import "@fontsource/jetbrains-mono/700.css";
 import "./styles.css";
 
 import type { BattleAction, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
 import { ApiError, ArenaApi } from "./api.js";
 import { createTranslator, detectLanguage, translateError } from "./i18n.js";
+import { buildPlaybackTimeline, type HapticCue, type PlaybackStep } from "./playback.js";
 import { renderLoading, renderScreen } from "./render.js";
+import { SoundEngine } from "./sound.js";
 import { subscribeToRoom } from "./sse.js";
-import { getTelegramWebApp } from "./telegram.js";
-import type { TelegramThemeParams } from "./telegram.js";
-import type { RoundAnimationState } from "./types.js";
+import { getTelegramWebApp, type TelegramThemeParams } from "./telegram.js";
 import type { AppState } from "./types.js";
 
 const THEME_VARIABLES: Array<[string, keyof TelegramThemeParams]> = [
@@ -31,6 +38,7 @@ const initData = telegram?.initData ?? "";
 const language = detectLanguage(telegram?.initDataUnsafe.user?.language_code);
 const t = createTranslator(language);
 const api = new ArenaApi(initData);
+const sound = new SoundEngine();
 
 document.documentElement.lang = language;
 
@@ -48,15 +56,22 @@ const state: AppState = {
   confirmLeave: false,
   copiedCode: false,
   quickMatchQueuedFormat: null,
-  roundAnimation: null,
+  battleTab: "fight",
+  logOpen: false,
+  statsInspectSide: null,
+  soundMuted: sound.isMuted(),
+  playback: null,
 };
 
 let stopStream: (() => void) | null = null;
 let lastErrorCode: string | null = null;
-let animClearTimer: number | null = null;
+let playbackQueue: PlaybackStep[] = [];
+let playbackRevision: number | null = null;
+let playbackTimer: number | null = null;
 let copyResetTimer: number | null = null;
 let quickMatchPollTimer: number | null = null;
 const refreshedRooms = new Set<string>();
+const celebratedRooms = new Set<string>();
 
 function applyTheme(): void {
   if (!telegram) return;
@@ -85,7 +100,9 @@ function render(): void {
 }
 
 function animateHpBars(): void {
-  const fills = appRoot.querySelectorAll<HTMLElement>(".hp-fill[data-target-width]");
+  const fills = appRoot.querySelectorAll<HTMLElement>(
+    ".hp-fill[data-target-width], .hp-trail[data-target-width]",
+  );
   if (fills.length === 0) return;
 
   requestAnimationFrame(() => {
@@ -105,6 +122,16 @@ function isSpectating(room: ArenaRoomDto | null): boolean {
 }
 
 function handleBackButton(): void {
+  if (state.logOpen) {
+    state.logOpen = false;
+    render();
+    return;
+  }
+  if (state.statsInspectSide) {
+    state.statsInspectSide = null;
+    render();
+    return;
+  }
   if (state.view !== "room" || !state.room) return;
   if (state.confirmLeave) {
     state.confirmLeave = false;
@@ -138,6 +165,7 @@ function showLoading(): void {
 }
 
 function showFatal(message: string, retryable: boolean): void {
+  clearPlayback();
   stopStream?.();
   stopStream = null;
   state.view = "error";
@@ -236,83 +264,84 @@ async function withBusy<T>(operation: () => Promise<T>): Promise<BusyResult<T>> 
   }
 }
 
-function hpPercentOf(currentHp: number, maxHp: number): number {
-  if (maxHp <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((currentHp / maxHp) * 100)));
+function clearPlayback(): void {
+  if (playbackTimer !== null) {
+    window.clearTimeout(playbackTimer);
+    playbackTimer = null;
+  }
+  playbackQueue = [];
+  playbackRevision = null;
+  state.playback = null;
 }
 
-function buildRoundAnimation(
-  previousRoom: ArenaRoomDto | null,
-  nextRoom: ArenaRoomDto,
-): RoundAnimationState | null {
-  const nextBattle = nextRoom.battle;
-  if (!nextBattle) return null;
-  if (!previousRoom?.battle || previousRoom.code !== nextRoom.code) return null;
-  if (nextRoom.revision <= previousRoom.revision) return null;
+function playFinishedFanfare(room: ArenaRoomDto): void {
+  if (room.status !== "finished" || celebratedRooms.has(room.code)) return;
+  celebratedRooms.add(room.code);
+  const myId = state.profile?.user.telegramId ?? null;
+  const winnerId = room.result?.winnerTelegramId ?? null;
+  if (winnerId === null) {
+    sound.play("confirm");
+    return;
+  }
+  if (!myId || isSpectating(room) || winnerId === myId) {
+    sound.play("victory");
+    haptic("success");
+  } else {
+    sound.play("defeat");
+    haptic("warning");
+  }
+}
 
-  const events = nextBattle.lastRoundEvents;
-  if (events.length === 0) return null;
-
-  const damaged = new Set<string>();
-  const crit = new Set<string>();
-  const healed = new Set<string>();
-  const buffed = new Set<string>();
-  const floatTotals = new Map<string, number>();
-
-  for (const ev of events) {
-    if (ev.kind === "damage") {
-      const id = String(ev.targetTrainerId);
-      damaged.add(id);
-      if (ev.isCritical) crit.add(id);
-      floatTotals.set(id, (floatTotals.get(id) ?? 0) - ev.damage);
-    } else if (ev.kind === "recoil" || ev.kind === "status_damage") {
-      const id = String(ev.trainerId);
-      damaged.add(id);
-      floatTotals.set(id, (floatTotals.get(id) ?? 0) - ev.damage);
-    } else if (ev.kind === "heal") {
-      const id = String(ev.trainerId);
-      healed.add(id);
-      floatTotals.set(id, (floatTotals.get(id) ?? 0) + ev.amount);
-    } else if (ev.kind === "stat_change") {
-      buffed.add(String(ev.targetTrainerId));
-    }
+function presentPlaybackStep(index: number): void {
+  const step = playbackQueue[index];
+  if (!step || playbackRevision === null) {
+    finishPlayback();
+    return;
   }
 
-  const floatByTrainerId: Record<string, string> = {};
-  for (const [id, net] of floatTotals) {
-    if (net < 0) floatByTrainerId[id] = `${net} HP`;
-    else if (net > 0) floatByTrainerId[id] = `+${net} HP`;
+  state.playback = {
+    revision: playbackRevision,
+    step,
+    stepIndex: index,
+    totalSteps: playbackQueue.length,
+  };
+  if (step.sfx) sound.play(step.sfx);
+  if (step.haptic) triggerPlaybackHaptic(step.haptic);
+  render();
+
+  if (playbackTimer !== null) window.clearTimeout(playbackTimer);
+  playbackTimer = window.setTimeout(() => {
+    presentPlaybackStep(index + 1);
+  }, step.durationMs);
+}
+
+function startPlayback(revision: number, steps: PlaybackStep[]): void {
+  clearPlayback();
+  if (steps.length === 0) return;
+
+  playbackQueue = steps;
+  playbackRevision = revision;
+  presentPlaybackStep(0);
+}
+
+function finishPlayback(): void {
+  const wasPlaying = state.playback !== null;
+  clearPlayback();
+  if (state.room?.status === "finished") {
+    playFinishedFanfare(state.room);
   }
-
-  const prevBattle = previousRoom.battle;
-  const prevHpPercentByTrainerId: Record<string, number> = {
-    [prevBattle.trainerA.telegramId]: hpPercentOf(
-      prevBattle.trainerA.pokemon.currentHp,
-      prevBattle.trainerA.pokemon.maxHp,
-    ),
-    [prevBattle.trainerB.telegramId]: hpPercentOf(
-      prevBattle.trainerB.pokemon.currentHp,
-      prevBattle.trainerB.pokemon.maxHp,
-    ),
-  };
-
-  return {
-    revision: nextRoom.revision,
-    damagedTrainerIds: [...damaged],
-    critTrainerIds: [...crit],
-    healedTrainerIds: [...healed],
-    buffTrainerIds: [...buffed],
-    floatByTrainerId,
-    prevHpPercentByTrainerId,
-  };
+  if (wasPlaying) render();
 }
 
 function enterRoom(room: ArenaRoomDto): void {
+  clearPlayback();
   state.room = room;
   state.view = "room";
   state.confirmLeave = false;
   state.copiedCode = false;
-  state.roundAnimation = null;
+  state.logOpen = false;
+  state.statsInspectSide = null;
+  state.battleTab = "fight";
   const myId = state.profile?.user.telegramId;
   const me = room.participants.find((p) => p.telegramId === myId);
   state.draftTeamIds = me?.pokemonIds.length ? [...me.pokemonIds] : [];
@@ -321,31 +350,40 @@ function enterRoom(room: ArenaRoomDto): void {
   render();
 }
 
+function syncBattleTabForTurn(room: ArenaRoomDto): void {
+  const myId = state.profile?.user.telegramId ?? null;
+  const turn = room.turn;
+  if (!turn || !myId) return;
+
+  if (turn.phase === "switch" && turn.requiredSwitchTelegramIds.includes(myId)) {
+    state.battleTab = "switch";
+  } else if (turn.phase === "action") {
+    state.battleTab = "fight";
+  }
+}
+
 function applyRoom(room: ArenaRoomDto): void {
   if (state.room && state.room.code === room.code && room.revision < state.room.revision) return;
 
   const previousRoom = state.room;
   const previousStatus = previousRoom?.status;
-  const roundAnim = buildRoundAnimation(previousRoom, room);
-  if (roundAnim) {
-    state.roundAnimation = roundAnim;
-    if (animClearTimer !== null) window.clearTimeout(animClearTimer);
-    animClearTimer = window.setTimeout(() => {
-      state.roundAnimation = null;
-      animClearTimer = null;
-      render();
-    }, 1100);
-  }
+  const isNewRevision =
+    previousRoom !== null &&
+    previousRoom.code === room.code &&
+    room.revision > previousRoom.revision;
 
   state.room = room;
   state.view = "room";
+  state.statsInspectSide = null;
   if (previousStatus !== undefined && previousStatus !== room.status) {
     state.confirmLeave = false;
   }
+  syncBattleTabForTurn(room);
   updateClosingConfirmation(room);
 
   if (room.status === "battle" && previousStatus === "open") {
     haptic("success");
+    sound.play("confirm");
   }
 
   if (room.status === "finished") {
@@ -358,6 +396,18 @@ function applyRoom(room: ArenaRoomDto): void {
     }
   }
 
+  if (isNewRevision && room.battle && room.battle.lastRoundEvents.length > 0) {
+    const myId = state.profile?.user.telegramId ?? null;
+    const steps = buildPlaybackTimeline(previousRoom?.battle ?? null, room.battle, myId, t);
+    if (steps.length > 0) {
+      startPlayback(room.revision, steps);
+      return;
+    }
+  }
+
+  if (room.status === "finished") {
+    playFinishedFanfare(room);
+  }
   render();
 }
 
@@ -413,6 +463,7 @@ function startQuickMatchPolling(): void {
         if (res.status === "matched") {
           stopQuickMatchPolling();
           haptic("success");
+          sound.play("confirm");
           enterRoom(res.room);
         } else if (res.status === "idle") {
           stopQuickMatchPolling();
@@ -428,6 +479,8 @@ function startQuickMatchPolling(): void {
 async function createRoom(): Promise<void> {
   stopQuickMatchPolling();
   refreshedRooms.clear();
+  celebratedRooms.clear();
+  sound.play("confirm");
   const result = await withBusy(() => api.createRoom(state.selectedFormat));
   if (!result.ok) return;
   enterRoom(result.value);
@@ -436,19 +489,43 @@ async function createRoom(): Promise<void> {
 async function createCpuRoom(): Promise<void> {
   stopQuickMatchPolling();
   refreshedRooms.clear();
+  celebratedRooms.clear();
+  sound.play("confirm");
   const result = await withBusy(() => api.createCpuRoom(state.selectedFormat));
   if (!result.ok) return;
   enterRoom(result.value);
 }
 
+async function switchToCpuRoom(): Promise<void> {
+  const current = state.room;
+  if (!current || current.status !== "open" || current.mode !== "pvp") return;
+
+  const format = current.format;
+  sound.play("confirm");
+  const result = await withBusy(async () => {
+    await api.leaveRoom(current.code);
+    return api.createCpuRoom(format);
+  });
+  if (!result.ok) return;
+
+  stopQuickMatchPolling();
+  refreshedRooms.clear();
+  celebratedRooms.clear();
+  haptic("selection");
+  enterRoom(result.value);
+}
+
 async function startQuickMatch(): Promise<void> {
   refreshedRooms.clear();
+  celebratedRooms.clear();
+  sound.play("tap");
   const result = await withBusy(() => api.joinQuickMatch(state.selectedFormat));
   if (!result.ok) return;
 
   if (result.value.status === "matched") {
     stopQuickMatchPolling();
     haptic("success");
+    sound.play("confirm");
     enterRoom(result.value.room);
     return;
   }
@@ -460,6 +537,7 @@ async function startQuickMatch(): Promise<void> {
 }
 
 async function cancelQuickMatch(): Promise<void> {
+  sound.play("tap");
   stopQuickMatchPolling();
   await withBusy(() => api.leaveQuickMatch());
   render();
@@ -474,26 +552,28 @@ async function joinRoom(rawCode: string): Promise<void> {
   }
 
   stopQuickMatchPolling();
+  refreshedRooms.clear();
+  celebratedRooms.clear();
+  sound.play("confirm");
   const result = await withBusy(() => api.joinRoom(code));
   if (result.ok) {
     enterRoom(result.value);
     return;
   }
 
-  if (lastErrorCode === "room_full" || lastErrorCode === "invalid_state") {
-    const spectate = await withBusy(() => api.spectateRoom(code));
-    if (spectate.ok) {
-      enterRoom(spectate.value);
-      return;
-    }
-  }
-
   if (lastErrorCode === "already_in_room") {
     await syncCurrentRoom();
+    return;
+  }
+
+  if (lastErrorCode === "room_full" || lastErrorCode === "invalid_state") {
+    const spectate = await withBusy(() => api.spectateRoom(code));
+    if (spectate.ok) enterRoom(spectate.value);
   }
 }
 
 async function leaveSpectate(): Promise<void> {
+  sound.play("tap");
   const code = state.room?.code;
   if (code) {
     await withBusy(() => api.leaveRoom(code));
@@ -524,6 +604,7 @@ function toggleDraftPokemon(pokemonId: number): void {
     return;
   }
 
+  sound.play("tap");
   haptic("selection");
   render();
 }
@@ -531,14 +612,16 @@ function toggleDraftPokemon(pokemonId: number): void {
 async function confirmTeam(): Promise<void> {
   const code = state.room?.code;
   if (!code || state.draftTeamIds.length === 0) return;
+  sound.play("confirm");
   const result = await withBusy(() => api.pickTeam(code, state.draftTeamIds));
   if (result.ok) applyRoom(result.value);
 }
 
 async function submitAction(action: BattleAction): Promise<void> {
   const code = state.room?.code;
-  if (!code) return;
+  if (!code || state.playback !== null) return;
 
+  sound.play("tap");
   const result = await withBusy(() => api.submitAction(code, action));
   if (!result.ok) return;
 
@@ -550,6 +633,7 @@ async function leaveRoom(): Promise<void> {
   const code = state.room?.code;
   if (!code) return;
 
+  sound.play("tap");
   const result = await withBusy(() => api.leaveRoom(code));
   state.confirmLeave = false;
   if (!result.ok) {
@@ -572,6 +656,8 @@ async function requestRematch(): Promise<void> {
   const code = state.room?.code;
   if (!code) return;
   refreshedRooms.clear();
+  celebratedRooms.clear();
+  sound.play("confirm");
   const result = await withBusy(() => api.rematch(code));
   if (!result.ok) return;
   haptic("success");
@@ -609,6 +695,7 @@ async function copyCode(): Promise<void> {
   }
 
   if (copied) {
+    sound.play("tap");
     haptic("selection");
     state.copiedCode = true;
     if (copyResetTimer !== null) window.clearTimeout(copyResetTimer);
@@ -636,6 +723,7 @@ async function resyncActiveRoom(): Promise<void> {
 }
 
 function goHome(): void {
+  clearPlayback();
   stopStream?.();
   stopStream = null;
   state.room = null;
@@ -645,8 +733,10 @@ function goHome(): void {
   state.notice = null;
   state.confirmLeave = false;
   state.copiedCode = false;
-  state.roundAnimation = null;
-  telegram?.disableClosingConfirmation?.();
+  state.logOpen = false;
+  state.statsInspectSide = null;
+  state.battleTab = "fight";
+  updateClosingConfirmation(null);
   render();
 }
 
@@ -654,6 +744,7 @@ function shareCode(): void {
   const code = state.room?.code;
   if (!code) return;
 
+  sound.play("tap");
   const text = t("shareText", { code });
   const botUsername = state.profile?.botUsername;
   const url = botUsername
@@ -680,6 +771,16 @@ function haptic(kind: "impact" | "success" | "selection" | "warning"): void {
   else feedback.notificationOccurred(kind);
 }
 
+function triggerPlaybackHaptic(cue: HapticCue): void {
+  const feedback = telegram?.HapticFeedback;
+  if (!feedback) return;
+  if (cue === "light" || cue === "medium" || cue === "heavy") {
+    feedback.impactOccurred(cue);
+  } else {
+    feedback.notificationOccurred(cue);
+  }
+}
+
 function updateCountdowns(): void {
   const now = Date.now();
 
@@ -690,7 +791,9 @@ function updateCountdowns(): void {
     const deadline = Date.parse(iso);
     if (Number.isNaN(deadline)) continue;
 
-    node.textContent = formatDuration(Math.max(0, deadline - now));
+    const remainingMs = Math.max(0, deadline - now);
+    node.textContent = formatDuration(remainingMs);
+    node.classList.toggle("is-urgent", remainingMs > 0 && remainingMs <= 15_000);
   }
 }
 
@@ -702,12 +805,44 @@ function formatDuration(milliseconds: number): string {
 }
 
 function scrollBattleLog(): void {
-  const log = appRoot?.querySelector<HTMLElement>(".battle-log");
+  const log = appRoot.querySelector<HTMLElement>(".battle-log");
   if (log) log.scrollTop = log.scrollHeight;
 }
 
 function handleCommand(command: string, element: HTMLElement): void {
   switch (command) {
+    case "sound-toggle":
+      state.soundMuted = sound.toggleMuted();
+      haptic("selection");
+      render();
+      break;
+    case "skip-playback":
+      finishPlayback();
+      break;
+    case "battle-tab": {
+      const tab = element.dataset.tab;
+      if (tab === "fight" || tab === "switch") {
+        state.battleTab = tab;
+        sound.play("tap");
+        haptic("selection");
+        render();
+      }
+      break;
+    }
+    case "toggle-log":
+      state.logOpen = !state.logOpen;
+      sound.play("tap");
+      render();
+      break;
+    case "inspect-stats": {
+      const side = element.dataset.side;
+      if (side === "mine" || side === "rival") {
+        state.statsInspectSide = state.statsInspectSide === side ? null : side;
+        sound.play("tap");
+        render();
+      }
+      break;
+    }
     case "retry":
       void boot();
       break;
@@ -715,6 +850,7 @@ function handleCommand(command: string, element: HTMLElement): void {
       const fmt = element.dataset.format;
       if (fmt === "3v3" || fmt === "6v6") {
         state.selectedFormat = fmt as BattleFormat;
+        sound.play("tap");
         haptic("selection");
         render();
       }
@@ -726,6 +862,9 @@ function handleCommand(command: string, element: HTMLElement): void {
       break;
     case "create-cpu":
       void createCpuRoom();
+      break;
+    case "switch-to-cpu":
+      void switchToCpuRoom();
       break;
     case "quick-match":
       void startQuickMatch();
@@ -755,10 +894,12 @@ function handleCommand(command: string, element: HTMLElement): void {
       void confirmTeam();
       break;
     case "leave":
+      sound.play("tap");
       state.confirmLeave = true;
       render();
       break;
     case "leave-cancel":
+      sound.play("tap");
       state.confirmLeave = false;
       render();
       break;
@@ -766,6 +907,7 @@ function handleCommand(command: string, element: HTMLElement): void {
       void leaveRoom();
       break;
     case "home":
+      sound.play("tap");
       goHome();
       break;
     default:
@@ -774,6 +916,7 @@ function handleCommand(command: string, element: HTMLElement): void {
 }
 
 appRoot.addEventListener("click", (event) => {
+  sound.unlock();
   const target = event.target;
   if (!(target instanceof Element)) return;
 
@@ -793,15 +936,16 @@ appRoot.addEventListener("click", (event) => {
     return;
   }
 
-  const commandButton = target.closest<HTMLElement>("button[data-command]");
-  if (!commandButton) return;
+  const commandEl = target.closest<HTMLElement>("[data-command]");
+  if (!commandEl || commandEl instanceof HTMLFormElement) return;
 
   event.preventDefault();
-  const command = commandButton.dataset.command;
-  if (command) handleCommand(command, commandButton);
+  const command = commandEl.dataset.command;
+  if (command) handleCommand(command, commandEl);
 });
 
 appRoot.addEventListener("submit", (event) => {
+  sound.unlock();
   const form = event.target;
   if (!(form instanceof HTMLFormElement) || form.dataset.command !== "join-form") return;
 
