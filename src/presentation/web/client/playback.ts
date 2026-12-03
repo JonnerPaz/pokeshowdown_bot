@@ -264,7 +264,7 @@ export function buildPlaybackTimeline(
     let vfx: StageVfxCue | null = null;
     let sfx: SoundCue | null = null;
     let haptic: HapticCue | null = null;
-    let durationMs = 440;
+    let durationMs = 950;
     let shakeStage = false;
 
     switch (event.kind) {
@@ -283,7 +283,7 @@ export function buildPlaybackTimeline(
         vfx = { kind: "switch", side };
         sfx = "switchBall";
         haptic = "light";
-        durationMs = 520;
+        durationMs = 1150;
         break;
       }
 
@@ -296,7 +296,7 @@ export function buildPlaybackTimeline(
           trainerName: event.pokemonName,
         };
         sfx = "statUp";
-        durationMs = 520;
+        durationMs = 1200;
         break;
       }
 
@@ -311,7 +311,7 @@ export function buildPlaybackTimeline(
             moveType: event.moveType,
           };
           sfx = "attackPhysical";
-          durationMs = 420;
+          durationMs = 950;
         } else if (event.category === "special") {
           vfx = {
             kind: "beam",
@@ -320,11 +320,11 @@ export function buildPlaybackTimeline(
             moveType: event.moveType,
           };
           sfx = "attackSpecial";
-          durationMs = 480;
+          durationMs = 1050;
         } else {
           vfx = { kind: "aura", side, moveType: event.moveType };
           sfx = "attackStatus";
-          durationMs = 420;
+          durationMs = 950;
         }
         break;
       }
@@ -363,7 +363,7 @@ export function buildPlaybackTimeline(
               : "hitNormal";
         haptic = event.isCritical ? "heavy" : isSuper ? "medium" : "light";
         shakeStage = event.isCritical || isSuper;
-        durationMs = event.isCritical ? 600 : 520;
+        durationMs = event.isCritical || isSuper ? 1350 : 1150;
         break;
       }
 
@@ -376,7 +376,7 @@ export function buildPlaybackTimeline(
           floatTone: "neutral",
         };
         sfx = "protect";
-        durationMs = 460;
+        durationMs = 1000;
         break;
       }
 
@@ -389,7 +389,7 @@ export function buildPlaybackTimeline(
           floatTone: "neutral",
         };
         sfx = "miss";
-        durationMs = 420;
+        durationMs = 1000;
         break;
       }
 
@@ -402,7 +402,7 @@ export function buildPlaybackTimeline(
           floatTone: "neutral",
         };
         sfx = "miss";
-        durationMs = 440;
+        durationMs = 1000;
         break;
       }
 
@@ -411,7 +411,7 @@ export function buildPlaybackTimeline(
         stateOf(side).status = event.status;
         vfx = { kind: "status", side, status: event.status };
         sfx = "statDown";
-        durationMs = 480;
+        durationMs = 1050;
         break;
       }
 
@@ -419,7 +419,7 @@ export function buildPlaybackTimeline(
         const side = sideOf(event.trainerId);
         vfx = { kind: "status", side, status: event.status };
         sfx = "miss";
-        durationMs = 440;
+        durationMs = 1000;
         break;
       }
 
@@ -428,7 +428,7 @@ export function buildPlaybackTimeline(
         stateOf(side).status = null;
         vfx = { kind: "heal", side };
         sfx = "heal";
-        durationMs = 420;
+        durationMs = 950;
         break;
       }
 
@@ -442,7 +442,7 @@ export function buildPlaybackTimeline(
           floatTone: isUp ? "heal" : "damage",
         };
         sfx = isUp ? "statUp" : "statDown";
-        durationMs = 460;
+        durationMs = 1050;
         break;
       }
 
@@ -458,7 +458,7 @@ export function buildPlaybackTimeline(
           floatTone: "heal",
         };
         sfx = "heal";
-        durationMs = 480;
+        durationMs = 1050;
         break;
       }
 
@@ -474,7 +474,7 @@ export function buildPlaybackTimeline(
           floatTone: "damage",
         };
         sfx = "hitNormal";
-        durationMs = 450;
+        durationMs = 1050;
         break;
       }
 
@@ -491,7 +491,7 @@ export function buildPlaybackTimeline(
           floatTone: "damage",
         };
         sfx = "hitResist";
-        durationMs = 460;
+        durationMs = 1050;
         break;
       }
 
@@ -505,7 +505,7 @@ export function buildPlaybackTimeline(
         vfx = { kind: "faint", side };
         sfx = "faint";
         haptic = "warning";
-        durationMs = 620;
+        durationMs = 1350;
         break;
       }
     }
