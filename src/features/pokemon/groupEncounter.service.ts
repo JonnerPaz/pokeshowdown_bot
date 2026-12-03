@@ -26,6 +26,15 @@ import { escapeMarkdown } from "../common/stringHelper.js";
 import { getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
 
+export type GroupEncounterSource = "message" | "scheduled";
+
+export interface SpawnGroupPokemonOptions {
+  timeoutMs?: number | undefined;
+  source?: GroupEncounterSource | undefined;
+  onUnattendedFlee?: (() => Promise<void> | void) | undefined;
+  onInteraction?: (() => Promise<void> | void) | undefined;
+}
+
 export interface GroupEncounter {
   id: string;
   chatId: number;
@@ -36,6 +45,9 @@ export interface GroupEncounter {
   /** Set synchronously while an attempt is in flight to serialize concurrent throws. */
   isBusy: boolean;
   expiresAt: number;
+  hadInteraction: boolean;
+  source: GroupEncounterSource;
+  onInteraction?: (() => Promise<void> | void) | undefined;
 }
 
 export interface GroupEncounterServiceOptions {
@@ -145,10 +157,24 @@ export class GroupEncounterService {
     return false;
   }
 
+  public hasActiveEncounter(chatId: number | bigint): boolean {
+    const numericChatId = Number(chatId);
+    if (this.pendingSpawns.has(numericChatId)) {
+      return true;
+    }
+    for (const encounter of this.activeEncounters.values()) {
+      if (encounter.chatId === numericChatId && !encounter.isResolved) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public spawnGroupPokemon(
     api: Api,
     chatId: number | bigint,
     deps: { pokeApi: PokeApiService },
+    options: SpawnGroupPokemonOptions = {},
   ): Promise<GroupEncounter> {
     const numericChatId = Number(chatId);
     const inFlight = this.pendingSpawns.get(numericChatId);
@@ -156,7 +182,7 @@ export class GroupEncounterService {
       return inFlight;
     }
 
-    const spawnPromise = this.executeGroupSpawn(api, numericChatId, deps).finally(() => {
+    const spawnPromise = this.executeGroupSpawn(api, numericChatId, deps, options).finally(() => {
       this.pendingSpawns.delete(numericChatId);
     });
     this.pendingSpawns.set(numericChatId, spawnPromise);
@@ -177,8 +203,12 @@ export class GroupEncounterService {
     api: Api,
     numericChatId: number,
     deps: { pokeApi: PokeApiService },
+    options: SpawnGroupPokemonOptions = {},
   ): Promise<GroupEncounter> {
     this.expireChatEncounters(numericChatId);
+
+    const source: GroupEncounterSource = options.source ?? "message";
+    const timeoutMs = options.timeoutMs ?? this.encounterTimeoutMs;
 
     const pokemon = await deps.pokeApi.createPokemon();
     const captureRate = await deps.pokeApi.getPokemonCaptureRate(pokemon.name);
@@ -186,8 +216,12 @@ export class GroupEncounterService {
 
     const escapedName = escapeMarkdown(pokemon.name);
     const shinyMark = pokemon.isShiny ? " ✨" : "";
+    const headline =
+      source === "scheduled"
+        ? `🌿 *A wild Pokémon wandered into the group!*`
+        : `🌿 *A wild Pokémon appeared!*`;
     const caption =
-      `🌿 *A wild Pokémon appeared!*\n\n` +
+      `${headline}\n\n` +
       `A wild *${escapedName}*${shinyMark} jumped out of the tall grass!\n` +
       `Any trainer in this group can throw a Pokéball to catch it!`;
 
@@ -216,7 +250,10 @@ export class GroupEncounterService {
       captureRate,
       isResolved: false,
       isBusy: false,
-      expiresAt: Date.now() + this.encounterTimeoutMs,
+      expiresAt: Date.now() + timeoutMs,
+      hadInteraction: false,
+      source,
+      onInteraction: options.onInteraction,
     };
 
     const timer = setTimeout(async () => {
@@ -224,6 +261,15 @@ export class GroupEncounterService {
         encounter.isResolved = true;
         this.activeEncounters.delete(encounterId);
         this.encounterTimers.delete(encounterId);
+        if (!encounter.hadInteraction && options.onUnattendedFlee) {
+          await Promise.resolve(options.onUnattendedFlee()).catch((error) => {
+            console.error("groupEncounter.onUnattendedFlee failed", {
+              chatId: numericChatId,
+              encounterId,
+              error,
+            });
+          });
+        }
         const fleeText = `💨 The wild *${escapedName}*${shinyMark} got tired of waiting and fled into the wild!`;
         await api
           .editMessageCaption(numericChatId, sentMsg.message_id, {
@@ -238,7 +284,7 @@ export class GroupEncounterService {
               .catch(() => {});
           });
       }
-    }, this.encounterTimeoutMs);
+    }, timeoutMs);
     if (typeof timer.unref === "function") {
       timer.unref();
     }
@@ -354,6 +400,19 @@ export class GroupEncounterService {
           show_alert: true,
         });
         return;
+      }
+
+      if (!encounter.hadInteraction) {
+        encounter.hadInteraction = true;
+        if (encounter.onInteraction) {
+          void Promise.resolve(encounter.onInteraction()).catch((error) => {
+            console.error("groupEncounter.onInteraction failed", {
+              chatId: encounter.chatId,
+              encounterId,
+              error,
+            });
+          });
+        }
       }
 
       const attempt = rollCatchAttempt(encounter.captureRate, ballType);
