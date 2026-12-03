@@ -27,10 +27,10 @@ When a Pokémon appears, choose a ball:
 | Ultra Ball  | 2.0×             | High-performance ball.  |
 | Master Ball | Guaranteed       | Catches without a roll. |
 
-Catch probability is derived from the species capture rate and the ball
-multiplier, with a minimum chance and a guaranteed Master Ball. A failed throw
-can let the Pokémon break free or flee, so encounters are a resource decision,
-not a guaranteed catch.
+Catch probability is interpolated across species `capture_rate` tiers (`15%–80%`
+with a Pokéball, `22.5%–90%` with a Great Ball, `35%–100%` with an Ultra Ball,
+and `100%` with a Master Ball). A failed throw can let the Pokémon break free or
+flee, so encounters are a resource decision, not a guaranteed catch.
 
 ### Group encounters
 

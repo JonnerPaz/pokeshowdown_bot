@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   createTestBot,
   type TestBotContext,
@@ -85,25 +85,30 @@ describe("PC Storage Box Feature (/box, deposit, withdraw, swap)", () => {
       }),
     );
 
-    // Trigger wild spawn (defaultPokeApi spawns pikachu)
-    const spawnPromise = bot.dispatchCommand("/generate_pokemon", {
-      fromId: userId,
-      username: "full_trainer",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      // Trigger wild spawn (defaultPokeApi spawns pikachu)
+      const spawnPromise = bot.dispatchCommand("/generate_pokemon", {
+        fromId: userId,
+        username: "full_trainer",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    // Throw ball
-    await bot.dispatchCallback("catch", { fromId: userId, username: "full_trainer" });
-    await spawnPromise;
+      // Throw ball
+      await bot.dispatchCallback("catch", { fromId: userId, username: "full_trainer" });
+      await spawnPromise;
 
-    const refreshed = await bot.userDataSource.findUserByTelegramId(userId);
-    expect(refreshed?.pokemons.length).toBe(7);
-    expect(refreshed?.party.length).toBe(6);
-    expect(refreshed?.box.length).toBe(1);
+      const refreshed = await bot.userDataSource.findUserByTelegramId(userId);
+      expect(refreshed?.pokemons.length).toBe(7);
+      expect(refreshed?.party.length).toBe(6);
+      expect(refreshed?.box.length).toBe(1);
 
-    const boxed = refreshed?.box[0];
-    expect(boxed?.name).toBe("pikachu");
-    expect(boxed?.isInParty).toBe(false);
+      const boxed = refreshed?.box[0];
+      expect(boxed?.name).toBe("pikachu");
+      expect(boxed?.isInParty).toBe(false);
+    } finally {
+      randomSpy.mockRestore();
+    }
 
     const sent = bot.client.getSentMessages();
     expect(

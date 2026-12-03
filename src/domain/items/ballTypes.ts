@@ -44,12 +44,35 @@ export const BALL_CONFIGS: Record<BallType, BallConfig> = {
 export const DEFAULT_CAPTURE_RATE = 120;
 export const DEFAULT_FLEE_RATE = 0.3;
 
+interface CatchRateAnchor {
+  rate: number;
+  pokeball: number;
+  greatball: number;
+  ultraball: number;
+}
+
+const CATCH_RATE_ANCHORS: readonly CatchRateAnchor[] = [
+  { rate: 3, pokeball: 0.15, greatball: 0.225, ultraball: 0.35 },
+  { rate: 45, pokeball: 0.42, greatball: 0.63, ultraball: 0.84 },
+  { rate: 120, pokeball: 0.65, greatball: 0.756, ultraball: 0.9 },
+  { rate: 255, pokeball: 0.8, greatball: 0.9, ultraball: 1.0 },
+];
+
 export function calculateCatchProbability(baseCaptureRate: number, ballType: BallType): number {
   if (ballType === "masterball") return 1.0;
-  const config = BALL_CONFIGS[ballType];
-  const effectiveRate = Math.min(255, baseCaptureRate * config.multiplier);
-  const prob = effectiveRate / 255;
-  return Math.min(1.0, Math.max(0.02, prob));
+
+  const clampedRate = Math.min(255, Math.max(3, baseCaptureRate));
+  for (let i = 0; i < CATCH_RATE_ANCHORS.length - 1; i += 1) {
+    const low = CATCH_RATE_ANCHORS[i]!;
+    const high = CATCH_RATE_ANCHORS[i + 1]!;
+    if (clampedRate <= high.rate) {
+      const t = (clampedRate - low.rate) / (high.rate - low.rate);
+      const prob = low[ballType] + t * (high[ballType] - low[ballType]);
+      return Math.min(1.0, Math.max(0, prob));
+    }
+  }
+
+  return CATCH_RATE_ANCHORS[CATCH_RATE_ANCHORS.length - 1]![ballType];
 }
 
 export function rollCatchAttempt(

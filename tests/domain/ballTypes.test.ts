@@ -23,22 +23,40 @@ describe("ballTypes domain logic", () => {
       expect(calculateCatchProbability(255, "masterball")).toBe(1.0);
     });
 
-    it("scales catch rate with ball multiplier", () => {
-      const base = 100;
-      const pokeProb = calculateCatchProbability(base, "pokeball");
-      const greatProb = calculateCatchProbability(base, "greatball");
-      const ultraProb = calculateCatchProbability(base, "ultraball");
+    it("matches exact catch probabilities for legendary, rare, mid, and common anchor tiers", () => {
+      // Legendary (3)
+      expect(calculateCatchProbability(3, "pokeball")).toBeCloseTo(0.15, 4);
+      expect(calculateCatchProbability(3, "greatball")).toBeCloseTo(0.225, 4);
+      expect(calculateCatchProbability(3, "ultraball")).toBeCloseTo(0.35, 4);
 
-      expect(pokeProb).toBeCloseTo(100 / 255, 3);
-      expect(greatProb).toBeCloseTo(150 / 255, 3);
-      expect(ultraProb).toBeCloseTo(200 / 255, 3);
-      expect(greatProb).toBeGreaterThan(pokeProb);
-      expect(ultraProb).toBeGreaterThan(greatProb);
+      // Rare / Starter evo (45)
+      expect(calculateCatchProbability(45, "pokeball")).toBeCloseTo(0.42, 4);
+      expect(calculateCatchProbability(45, "greatball")).toBeCloseTo(0.63, 4);
+      expect(calculateCatchProbability(45, "ultraball")).toBeCloseTo(0.84, 4);
+
+      // Mid (120)
+      expect(calculateCatchProbability(120, "pokeball")).toBeCloseTo(0.65, 4);
+      expect(calculateCatchProbability(120, "greatball")).toBeCloseTo(0.756, 4);
+      expect(calculateCatchProbability(120, "ultraball")).toBeCloseTo(0.9, 4);
+
+      // Common (255)
+      expect(calculateCatchProbability(255, "pokeball")).toBeCloseTo(0.8, 4);
+      expect(calculateCatchProbability(255, "greatball")).toBeCloseTo(0.9, 4);
+      expect(calculateCatchProbability(255, "ultraball")).toBe(1.0);
     });
 
-    it("caps probability at 1.0 when effective capture rate reaches or exceeds 255", () => {
-      expect(calculateCatchProbability(255, "pokeball")).toBe(1.0);
-      expect(calculateCatchProbability(200, "greatball")).toBe(1.0);
+    it("interpolates smoothly between anchor tiers and clamps out-of-range rates", () => {
+      const poke75 = calculateCatchProbability(75, "pokeball");
+      const great75 = calculateCatchProbability(75, "greatball");
+      const ultra75 = calculateCatchProbability(75, "ultraball");
+
+      expect(poke75).toBeGreaterThan(0.42);
+      expect(poke75).toBeLessThan(0.65);
+      expect(great75).toBeGreaterThan(poke75);
+      expect(ultra75).toBeGreaterThan(great75);
+
+      expect(calculateCatchProbability(1, "pokeball")).toBeCloseTo(0.15, 4);
+      expect(calculateCatchProbability(300, "ultraball")).toBe(1.0);
     });
   });
 
@@ -50,7 +68,7 @@ describe("ballTypes domain logic", () => {
     });
 
     it("catches when roll is below catch probability", () => {
-      // 100 / 255 = ~0.392
+      // capture_rate 100 interpolates between 45 (0.42) and 120 (0.65) -> ~0.589
       const successfulRoll = rollCatchAttempt(100, "pokeball", () => 0.2);
       expect(successfulRoll.caught).toBe(true);
     });

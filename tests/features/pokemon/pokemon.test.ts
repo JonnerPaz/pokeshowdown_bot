@@ -401,23 +401,28 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    // 1. Trigger wild spawn
-    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      // 1. Trigger wild spawn
+      const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    // 2. Click catch button
-    await dispatchCallback("catch", { fromId: userId });
-    await spawnPromise;
+      // 2. Click catch button
+      await dispatchCallback("catch", { fromId: userId });
+      await spawnPromise;
 
-    // 3. Verify user's collection now has the caught pokemon
-    const user = await userDataSource.findUserByTelegramId(userId);
-    expect(user?.pokemons.length).toBe(2);
+      // 3. Verify user's collection now has the caught pokemon
+      const user = await userDataSource.findUserByTelegramId(userId);
+      expect(user?.pokemons.length).toBe(2);
 
-    // 4. Verify celebratory message was sent
-    const sent = client.getSentMessages();
-    expect(
-      sent.some((m) => m.text?.includes("Congratulations") || m.text?.includes("caught")),
-    ).toBe(true);
+      // 4. Verify celebratory message was sent
+      const sent = client.getSentMessages();
+      expect(
+        sent.some((m) => m.text?.includes("Congratulations") || m.text?.includes("caught")),
+      ).toBe(true);
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("enforces rate limits when generating pokemon too rapidly", async () => {
@@ -451,82 +456,92 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("deducts the correct ball type when catching with a Great Ball", async () => {
-    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
-      generateAllowedUsername: "user_806",
-    });
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot({
+        generateAllowedUsername: "user_806",
+      });
 
-    const userId = 806;
-    userDataSource.seedUser(
-      new UserEntity({
-        id: 24,
-        telegramId: BigInt(userId),
-        username: "greatball_trainer",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        pokemons: [],
-        pokeballs: 10,
-        greatballs: 2,
-        ultraballs: 0,
-        masterballs: 0,
-      }),
-    );
+      const userId = 806;
+      userDataSource.seedUser(
+        new UserEntity({
+          id: 24,
+          telegramId: BigInt(userId),
+          username: "greatball_trainer",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          pokemons: [],
+          pokeballs: 10,
+          greatballs: 2,
+          ultraballs: 0,
+          masterballs: 0,
+        }),
+      );
 
-    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+      const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    await dispatchCallback("catch:greatball", { fromId: userId });
-    await spawnPromise;
+      await dispatchCallback("catch:greatball", { fromId: userId });
+      await spawnPromise;
 
-    const user = await userDataSource.findUserByTelegramId(userId);
-    expect(user?.greatballs).toBe(1);
-    expect(user?.pokeballs).toBe(10);
-    expect(user?.pokemons.length).toBe(1);
+      const user = await userDataSource.findUserByTelegramId(userId);
+      expect(user?.greatballs).toBe(1);
+      expect(user?.pokeballs).toBe(10);
+      expect(user?.pokemons.length).toBe(1);
 
-    const sent = client.getSentMessages();
-    expect(sent.some((m) => m.text?.includes("caught") && m.text?.includes("Great Ball"))).toBe(
-      true,
-    );
+      const sent = client.getSentMessages();
+      expect(sent.some((m) => m.text?.includes("caught") && m.text?.includes("Great Ball"))).toBe(
+        true,
+      );
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("handles 0-ball selection gracefully and allows subsequent valid throw", async () => {
-    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
-      generateAllowedUsername: "user_807",
-    });
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
+        generateAllowedUsername: "user_807",
+      });
 
-    const userId = 807;
-    userDataSource.seedUser(
-      new UserEntity({
-        id: 25,
-        telegramId: BigInt(userId),
-        username: "smart_trainer",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        pokemons: [],
-        pokeballs: 5,
-        greatballs: 0,
-        ultraballs: 0,
-        masterballs: 0,
-      }),
-    );
+      const userId = 807;
+      userDataSource.seedUser(
+        new UserEntity({
+          id: 25,
+          telegramId: BigInt(userId),
+          username: "smart_trainer",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          pokemons: [],
+          pokeballs: 5,
+          greatballs: 0,
+          ultraballs: 0,
+          masterballs: 0,
+        }),
+      );
 
-    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+      const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    // Try throwing Master Ball (0 in stock)
-    await dispatchCallback("catch:masterball", { fromId: userId });
+      // Try throwing Master Ball (0 in stock)
+      await dispatchCallback("catch:masterball", { fromId: userId });
 
-    // Inventory unchanged
-    let user = await userDataSource.findUserByTelegramId(userId);
-    expect(user?.masterballs).toBe(0);
-    expect(user?.pokeballs).toBe(5);
+      // Inventory unchanged
+      let user = await userDataSource.findUserByTelegramId(userId);
+      expect(user?.masterballs).toBe(0);
+      expect(user?.pokeballs).toBe(5);
 
-    // Now throw Pokéball (has 5)
-    await dispatchCallback("catch:pokeball", { fromId: userId });
-    await spawnPromise;
+      // Now throw Pokéball (has 5)
+      await dispatchCallback("catch:pokeball", { fromId: userId });
+      await spawnPromise;
 
-    user = await userDataSource.findUserByTelegramId(userId);
-    expect(user?.pokeballs).toBe(4);
-    expect(user?.pokemons.length).toBe(1);
+      user = await userDataSource.findUserByTelegramId(userId);
+      expect(user?.pokeballs).toBe(4);
+      expect(user?.pokemons.length).toBe(1);
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("consumes the last ball without pre-mutating the user passed to decrementBall and blocks stale throws", async () => {
@@ -582,39 +597,44 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("routes caught pokemon to PC storage box when party is full", async () => {
-    const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
-      generateAllowedUsername: "user_810",
-    });
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      const { dispatchCommand, dispatchCallback, userDataSource } = await createTestBot({
+        generateAllowedUsername: "user_810",
+      });
 
-    const userId = 810;
-    const party = Array.from({ length: 6 }, (_, i) =>
-      createMockPokemon(`party_${i}`, "normal", { id: 200 + i }),
-    );
-    userDataSource.seedUser(
-      new UserEntity({
-        id: 30,
-        telegramId: BigInt(userId),
-        username: "full_party_trainer",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        pokemons: party,
-        pokeballs: 5,
-        greatballs: 0,
-        ultraballs: 0,
-        masterballs: 0,
-      }),
-    );
+      const userId = 810;
+      const party = Array.from({ length: 6 }, (_, i) =>
+        createMockPokemon(`party_${i}`, "normal", { id: 200 + i }),
+      );
+      userDataSource.seedUser(
+        new UserEntity({
+          id: 30,
+          telegramId: BigInt(userId),
+          username: "full_party_trainer",
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          pokemons: party,
+          pokeballs: 5,
+          greatballs: 0,
+          ultraballs: 0,
+          masterballs: 0,
+        }),
+      );
 
-    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+      const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    await dispatchCallback("catch:pokeball", { fromId: userId });
-    await spawnPromise;
+      await dispatchCallback("catch:pokeball", { fromId: userId });
+      await spawnPromise;
 
-    const user = await userDataSource.findUserByTelegramId(userId);
-    expect(user?.pokeballs).toBe(4);
-    expect(user?.pokemons.length).toBe(7);
-    expect(user?.box.length).toBe(1);
+      const user = await userDataSource.findUserByTelegramId(userId);
+      expect(user?.pokeballs).toBe(4);
+      expect(user?.pokemons.length).toBe(7);
+      expect(user?.box.length).toBe(1);
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("keeps the encounter alive when a throw is rate-limited instead of stranding messages", async () => {
@@ -1383,16 +1403,21 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       return origDecrement(userArg, ballType);
     });
 
-    const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const randomSpy = vi.spyOn(Math, "random").mockReturnValue(0.1);
+    try {
+      const spawnPromise = dispatchCommand("/generate_pokemon", { fromId: userId });
+      await new Promise((resolve) => setTimeout(resolve, 50));
 
-    await dispatchCallback("catch:pokeball", { fromId: userId });
-    await spawnPromise;
+      await dispatchCallback("catch:pokeball", { fromId: userId });
+      await spawnPromise;
 
-    expect(observedCountsBeforeDecrement).toEqual([1]);
-    const refreshed = await userDataSource.findUserByTelegramId(userId);
-    expect(refreshed?.pokeballs).toBe(0);
-    expect(refreshed?.pokemons.length).toBe(1);
+      expect(observedCountsBeforeDecrement).toEqual([1]);
+      const refreshed = await userDataSource.findUserByTelegramId(userId);
+      expect(refreshed?.pokeballs).toBe(0);
+      expect(refreshed?.pokemons.length).toBe(1);
+    } finally {
+      randomSpy.mockRestore();
+    }
   });
 
   it("picks the eligible variant in /evolve and promotes merged box target when party would empty", async () => {
