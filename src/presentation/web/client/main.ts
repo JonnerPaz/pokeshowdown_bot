@@ -11,7 +11,12 @@ import type { BattleAction, BattleFormat } from "../../../domain/battle/types.js
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
 import { ApiError, ArenaApi } from "./api.js";
 import { createTranslator, detectLanguage, translateError } from "./i18n.js";
-import { buildPlaybackTimeline, type HapticCue, type PlaybackStep } from "./playback.js";
+import {
+  buildPlaybackTimeline,
+  extractUnplayedEvents,
+  type HapticCue,
+  type PlaybackStep,
+} from "./playback.js";
 import { renderLoading, renderScreen } from "./render.js";
 import { SoundEngine } from "./sound.js";
 import { subscribeToRoom } from "./sse.js";
@@ -68,6 +73,7 @@ let lastErrorCode: string | null = null;
 let playbackQueue: PlaybackStep[] = [];
 let playbackRevision: number | null = null;
 let playbackTimer: number | null = null;
+let lastPlayedEventRevision = 0;
 let copyResetTimer: number | null = null;
 let quickMatchPollTimer: number | null = null;
 const refreshedRooms = new Set<string>();
@@ -166,6 +172,7 @@ function showLoading(): void {
 
 function showFatal(message: string, retryable: boolean): void {
   clearPlayback();
+  lastPlayedEventRevision = 0;
   stopStream?.();
   stopStream = null;
   state.view = "error";
@@ -260,7 +267,7 @@ async function withBusy<T>(operation: () => Promise<T>): Promise<BusyResult<T>> 
     return { ok: false };
   } finally {
     state.busy = false;
-    render();
+    if (state.playback === null) render();
   }
 }
 
@@ -324,6 +331,22 @@ function startPlayback(revision: number, steps: PlaybackStep[]): void {
   presentPlaybackStep(0);
 }
 
+function appendPlayback(revision: number, steps: PlaybackStep[]): void {
+  if (steps.length === 0) return;
+  if (state.playback === null || playbackQueue.length === 0) {
+    startPlayback(revision, steps);
+    return;
+  }
+
+  playbackQueue = [...playbackQueue, ...steps];
+  playbackRevision = revision;
+  state.playback = {
+    ...state.playback,
+    revision,
+    totalSteps: playbackQueue.length,
+  };
+}
+
 function finishPlayback(): void {
   const wasPlaying = state.playback !== null;
   clearPlayback();
@@ -335,6 +358,7 @@ function finishPlayback(): void {
 
 function enterRoom(room: ArenaRoomDto): void {
   clearPlayback();
+  lastPlayedEventRevision = room.revision;
   state.room = room;
   state.view = "room";
   state.confirmLeave = false;
@@ -363,14 +387,16 @@ function syncBattleTabForTurn(room: ArenaRoomDto): void {
 }
 
 function applyRoom(room: ArenaRoomDto): void {
-  if (state.room && state.room.code === room.code && room.revision < state.room.revision) return;
+  if (state.room && state.room.code === room.code && room.revision <= state.room.revision) return;
 
   const previousRoom = state.room;
   const previousStatus = previousRoom?.status;
-  const isNewRevision =
-    previousRoom !== null &&
-    previousRoom.code === room.code &&
-    room.revision > previousRoom.revision;
+  const isSameRoom = previousRoom !== null && previousRoom.code === room.code;
+
+  if (!isSameRoom) {
+    clearPlayback();
+    lastPlayedEventRevision = room.revision;
+  }
 
   state.room = room;
   state.view = "room";
@@ -396,14 +422,33 @@ function applyRoom(room: ArenaRoomDto): void {
     }
   }
 
-  if (isNewRevision && room.battle && room.battle.lastRoundEvents.length > 0) {
-    const myId = state.profile?.user.telegramId ?? null;
-    const steps = buildPlaybackTimeline(previousRoom?.battle ?? null, room.battle, myId, t);
-    if (steps.length > 0) {
-      startPlayback(room.revision, steps);
-      return;
+  if (isSameRoom && room.battle) {
+    const { events: newEvents, maxRevision } = extractUnplayedEvents(room, lastPlayedEventRevision);
+    if (maxRevision > lastPlayedEventRevision) {
+      lastPlayedEventRevision = maxRevision;
+    }
+
+    if (newEvents.length > 0) {
+      const myId = state.profile?.user.telegramId ?? null;
+      const tailStep = playbackQueue[playbackQueue.length - 1];
+      const steps = buildPlaybackTimeline(
+        previousRoom?.battle ?? null,
+        room.battle,
+        myId,
+        t,
+        newEvents,
+        state.playback && tailStep ? { mine: tailStep.mine, rival: tailStep.rival } : undefined,
+      );
+      if (steps.length > 0) {
+        appendPlayback(room.revision, steps);
+        return;
+      }
     }
   }
+
+  // Avoid interrupting an active playback sequence with non-event frames
+  // (e.g. rival action lock-in, spectator join, or trailing `finished` revision).
+  if (state.playback !== null) return;
 
   if (room.status === "finished") {
     playFinishedFanfare(room);
@@ -414,7 +459,7 @@ function applyRoom(room: ArenaRoomDto): void {
 async function refreshProfile(): Promise<void> {
   try {
     state.profile = await api.getProfile();
-    render();
+    if (state.playback === null) render();
   } catch {
     // Non-critical: the finished card already has everything it needs.
   }
@@ -433,7 +478,7 @@ function attachStream(code: string): void {
     onStatus(status) {
       if (state.streamStatus === status) return;
       state.streamStatus = status;
-      render();
+      if (state.playback === null) render();
     },
     onRoom(room) {
       applyRoom(room);
@@ -724,6 +769,7 @@ async function resyncActiveRoom(): Promise<void> {
 
 function goHome(): void {
   clearPlayback();
+  lastPlayedEventRevision = 0;
   stopStream?.();
   stopStream = null;
   state.room = null;

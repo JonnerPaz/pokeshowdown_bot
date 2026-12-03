@@ -7,6 +7,7 @@ import type {
 import type {
   ArenaBattleDto,
   ArenaBattleTrainerDto,
+  ArenaRoomDto,
 } from "../../../features/arena/arena.serializer.js";
 import type { Translator } from "./i18n.js";
 import type { SoundCue } from "./sound.js";
@@ -196,7 +197,31 @@ function lookupMemberHp(
 }
 
 /**
- * Compiles a round's `lastRoundEvents` into sequential choreographed beats so
+ * Extracts only battle events from `room.log` whose revision is strictly newer
+ * than `afterRevision`, preventing stale `lastRoundEvents` from ever replaying
+ * on non-resolution revisions (e.g. action lock-in, spectator join, or finish).
+ */
+export function extractUnplayedEvents(
+  room: ArenaRoomDto,
+  afterRevision: number,
+): { events: BattleEvent[]; maxRevision: number } {
+  const events: BattleEvent[] = [];
+  let maxRevision = afterRevision;
+
+  for (const entry of room.log) {
+    if (entry.revision > afterRevision && entry.event) {
+      events.push(entry.event);
+      if (entry.revision > maxRevision) {
+        maxRevision = entry.revision;
+      }
+    }
+  }
+
+  return { events, maxRevision };
+}
+
+/**
+ * Compiles a batch of battle events into sequential choreographed beats so
  * the client animates moves, projectiles, hits, HP drain, and KOs step by step.
  */
 export function buildPlaybackTimeline(
@@ -204,16 +229,22 @@ export function buildPlaybackTimeline(
   next: ArenaBattleDto,
   myTelegramId: string | null,
   t: Translator,
+  eventsOverride?: BattleEvent[],
+  initialOverrides?: { mine: TrainerDisplayOverride; rival: TrainerDisplayOverride },
 ): PlaybackStep[] {
-  const events = next.lastRoundEvents;
+  const events = eventsOverride ?? next.lastRoundEvents;
   if (events.length === 0) return [];
 
   const nextSides = resolveSides(next, myTelegramId);
   const prevSides =
     previous && previous.battleId === next.battleId ? resolveSides(previous, myTelegramId) : null;
 
-  const mineState = snapshotTrainer(prevSides ? prevSides.mine : nextSides.mine);
-  const rivalState = snapshotTrainer(prevSides ? prevSides.rival : nextSides.rival);
+  const mineState = initialOverrides
+    ? cloneOverride(initialOverrides.mine)
+    : snapshotTrainer(prevSides ? prevSides.mine : nextSides.mine);
+  const rivalState = initialOverrides
+    ? cloneOverride(initialOverrides.rival)
+    : snapshotTrainer(prevSides ? prevSides.rival : nextSides.rival);
   const mineId = nextSides.mine.telegramId;
 
   const sideOf = (trainerId: string | number): BattleSide =>

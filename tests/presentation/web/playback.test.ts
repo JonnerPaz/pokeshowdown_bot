@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { BattlePokemonStats } from "../../../src/domain/battle/types.js";
-import type { ArenaBattleDto } from "../../../src/features/arena/arena.serializer.js";
+import type { ArenaBattleDto, ArenaRoomDto } from "../../../src/features/arena/arena.serializer.js";
 import { createTranslator } from "../../../src/presentation/web/client/i18n.js";
-import { buildPlaybackTimeline } from "../../../src/presentation/web/client/playback.js";
+import {
+  buildPlaybackTimeline,
+  extractUnplayedEvents,
+} from "../../../src/presentation/web/client/playback.js";
 import { renderStageVfx } from "../../../src/presentation/web/client/vfx.js";
 
 function makeMon(overrides: Partial<BattlePokemonStats> = {}): BattlePokemonStats {
@@ -226,5 +229,79 @@ describe("battle playback timeline & VFX", () => {
     expect(steps[3]?.vfx?.kind).toBe("protect");
     expect(steps[3]?.sfx).toBe("protect");
     expect(renderStageVfx(steps[3]?.vfx ?? null)).toContain("vfx-protect");
+  });
+
+  it("extracts only unseen event revisions so non-resolution revisions never replay prior turns", () => {
+    const moveEvent = {
+      kind: "move_used" as const,
+      trainerId: "1",
+      pokemonName: "Pikachu",
+      moveId: "thunderbolt",
+      moveName: "Thunderbolt",
+      moveType: "electric" as const,
+      category: "special" as const,
+    };
+    const switchEvent = {
+      kind: "switched" as const,
+      trainerId: "-1",
+      trainerName: "ArenaBot",
+      pokemonName: "Blastoise",
+      activeIndex: 1,
+    };
+
+    const roomAtRev5 = {
+      revision: 5,
+      log: [
+        {
+          revision: 3,
+          at: "2026-01-01T00:00:00.000Z",
+          turn: 0,
+          telegramId: null,
+          action: "system",
+          message: "Battle started",
+        },
+        {
+          revision: 5,
+          at: "2026-01-01T00:00:01.000Z",
+          turn: 1,
+          telegramId: null,
+          action: "round",
+          message: "Pikachu used Thunderbolt!",
+          event: moveEvent,
+        },
+      ],
+    } as unknown as ArenaRoomDto;
+
+    // First arrival at revision 5 returns the round event
+    const first = extractUnplayedEvents(roomAtRev5, 3);
+    expect(first.events).toEqual([moveEvent]);
+    expect(first.maxRevision).toBe(5);
+
+    // Subsequent non-resolution revision 6 (e.g. rival lock-in or `finished`) returns NO duplicate events
+    const roomAtRev6NoEvents = { ...roomAtRev5, revision: 6 } as ArenaRoomDto;
+    const duplicateCheck = extractUnplayedEvents(roomAtRev6NoEvents, first.maxRevision);
+    expect(duplicateCheck.events).toEqual([]);
+    expect(duplicateCheck.maxRevision).toBe(5);
+
+    // Follow-up revision 7 with a CPU auto-switch returns ONLY the new switch event
+    const roomAtRev7Switch = {
+      ...roomAtRev5,
+      revision: 7,
+      log: [
+        ...roomAtRev5.log,
+        {
+          revision: 7,
+          at: "2026-01-01T00:00:02.000Z",
+          turn: 1,
+          telegramId: null,
+          action: "switch",
+          message: "ArenaBot sent out Blastoise!",
+          event: switchEvent,
+        },
+      ],
+    } as unknown as ArenaRoomDto;
+    const followUp = extractUnplayedEvents(roomAtRev7Switch, duplicateCheck.maxRevision);
+    expect(followUp.events).toEqual([switchEvent]);
+    expect(followUp.maxRevision).toBe(7);
   });
 });
