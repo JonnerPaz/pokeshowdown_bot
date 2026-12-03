@@ -20,6 +20,11 @@ export interface EditedMessageSummary {
 export class MockTelegramClient {
   public calls: CapturedTelegramCall[] = [];
   private nextMessageId = 1000;
+  private chatMemberStatuses = new Map<string, string>();
+
+  public setChatMemberStatus(chatId: number, userId: number, status: string): void {
+    this.chatMemberStatuses.set(`${chatId}:${userId}`, status);
+  }
 
   public createFetch(): typeof fetch {
     return async (
@@ -182,6 +187,22 @@ export class MockTelegramClient {
             reply_markup: payload.reply_markup,
           },
         };
+
+      case "getChatMember": {
+        const userId = Number(payload.user_id) || 0;
+        const status = this.chatMemberStatuses.get(`${chatId}:${userId}`) ?? "member";
+        return {
+          ok: true,
+          result: {
+            status,
+            user: {
+              id: userId,
+              is_bot: false,
+              first_name: `User_${userId}`,
+            },
+          },
+        };
+      }
 
       case "deleteMessage":
       case "answerCallbackQuery":

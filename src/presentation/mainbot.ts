@@ -3,6 +3,7 @@ import { commands, LanguageCodes } from "@grammyjs/commands";
 import { conversations } from "@grammyjs/conversations";
 import { Bot, type BotConfig } from "grammy";
 
+import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
 import type { ArenaService } from "../features/arena/arena.service.js";
@@ -26,6 +27,7 @@ export interface MainBotOptions {
   botConfig?: BotConfig<AppContext> | undefined;
   userDatasource?: UserDataSource | undefined;
   pokemonDatasource?: PokemonDataSource | undefined;
+  groupChatDatasource?: GroupChatDataSource | undefined;
   pokeApi?: PokeApiService | undefined;
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
@@ -58,6 +60,7 @@ export class MainBot {
     const deps = createAppDeps({
       userDataSource: options.userDatasource,
       pokemonDataSource: options.pokemonDatasource,
+      groupChatDataSource: options.groupChatDatasource,
       pokeApi: options.pokeApi,
       rateLimiter: options.rateLimiter,
       battleService: options.battleService,
@@ -89,6 +92,7 @@ export class MainBot {
       createPokemonFeature({
         userDataSource: deps.userDataSource,
         pokemonDataSource: deps.pokemonDataSource,
+        groupChatDataSource: deps.groupChatDataSource,
         pokeApi: deps.pokeApi,
         rateLimiter: deps.rateLimiter,
         groupEncounterService: deps.groupEncounterService,

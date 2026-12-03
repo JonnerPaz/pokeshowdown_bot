@@ -1,7 +1,11 @@
 import type { Update, User, Chat, UserFromGetMe } from "grammy/types";
 import { MainBot } from "../../src/presentation/mainbot.js";
 import { MockTelegramClient } from "./mockTelegramClient.js";
-import { InMemoryPokemonDataSource, InMemoryUserDataSource } from "./inMemoryDatasources.js";
+import {
+  InMemoryGroupChatDataSource,
+  InMemoryPokemonDataSource,
+  InMemoryUserDataSource,
+} from "./inMemoryDatasources.js";
 import { RateLimiterService } from "../../src/presentation/services/rateLimiter.service.js";
 import { BattleService } from "../../src/features/battle/battle.service.js";
 import type { PokeApiService } from "../../src/presentation/services/pokeapi.service.js";
@@ -33,6 +37,7 @@ export interface TestBotContext {
   client: MockTelegramClient;
   userDataSource: InMemoryUserDataSource;
   pokemonDataSource: InMemoryPokemonDataSource;
+  groupChatDataSource: InMemoryGroupChatDataSource;
   battleService: BattleService;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
@@ -74,6 +79,7 @@ export async function createTestBot(options?: {
   const client = new MockTelegramClient();
   const userDataSource = new InMemoryUserDataSource();
   const pokemonDataSource = new InMemoryPokemonDataSource(userDataSource);
+  const groupChatDataSource = new InMemoryGroupChatDataSource();
 
   const defaultPokeApi = {
     createStarterPokemon: async () => [
@@ -162,6 +168,7 @@ export async function createTestBot(options?: {
     },
     userDatasource: userDataSource,
     pokemonDatasource: pokemonDataSource,
+    groupChatDatasource: groupChatDataSource,
     pokeApi: mockPokeApi,
     rateLimiter,
     battleService,
@@ -360,6 +367,7 @@ export async function createTestBot(options?: {
     client,
     userDataSource,
     pokemonDataSource,
+    groupChatDataSource,
     battleService,
     pokeApi: mockPokeApi,
     rateLimiter,

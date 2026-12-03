@@ -1,9 +1,11 @@
+import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
 import { ArenaService } from "../features/arena/arena.service.js";
 import type { ArenaRoom } from "../features/arena/arena.types.js";
 import { BattleService } from "../features/battle/battle.service.js";
 import { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
+import { GroupChatDataSourceImpl } from "../infrastructure/datasource/groupChat.datasource.impl.js";
 import { PokemonDataSourceImpl } from "../infrastructure/datasource/pokemon.datasource.impl.js";
 import { UserDataSourceImpl } from "../infrastructure/datasource/user.datasource.impl.js";
 import { normalizeTelegramUsername } from "../features/common/stringHelper.js";
@@ -18,6 +20,7 @@ import { RateLimiterService } from "./services/rateLimiter.service.js";
 export interface AppDeps {
   userDataSource: UserDataSource;
   pokemonDataSource: PokemonDataSource;
+  groupChatDataSource: GroupChatDataSource;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
   battleService: BattleService;
@@ -30,6 +33,7 @@ export interface AppDeps {
 export interface AppDepsOverrides {
   userDataSource?: UserDataSource | undefined;
   pokemonDataSource?: PokemonDataSource | undefined;
+  groupChatDataSource?: GroupChatDataSource | undefined;
   pokeApi?: PokeApiService | undefined;
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
@@ -44,6 +48,7 @@ export interface AppDepsOverrides {
 export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   const userDataSource = overrides.userDataSource ?? new UserDataSourceImpl();
   const pokemonDataSource = overrides.pokemonDataSource ?? new PokemonDataSourceImpl();
+  const groupChatDataSource = overrides.groupChatDataSource ?? new GroupChatDataSourceImpl();
   const pokeApi = overrides.pokeApi ?? new PokeApiService();
   const rateLimiter = overrides.rateLimiter ?? new RateLimiterService();
   const battleService =
@@ -67,6 +72,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   return {
     userDataSource,
     pokemonDataSource,
+    groupChatDataSource,
     pokeApi,
     rateLimiter,
     battleService,

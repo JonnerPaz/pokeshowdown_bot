@@ -31,7 +31,12 @@ import {
   createReleaseConfirmKeyboard,
   type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
-import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
+import {
+  GROUP_SCHEDULED_MAX_MISSED,
+  GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
+  MAX_PKMN_PARTY,
+} from "../../domain/data/constants.js";
+import { isGroupChat } from "../common/chatHelper.js";
 import {
   exitActiveConversations,
   registerFeatureCommand,
@@ -49,15 +54,60 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     ...deps,
     groupEncounterService,
   };
+  const GROUP_SYNC_THROTTLE_MS = 5 * 60 * 1000;
+  const lastGroupSyncAt = new Map<number, number>();
+
+  // Group chat lifecycle sync (bot added / removed)
+  feature.on("my_chat_member", async (ctx, next) => {
+    const isGroup = ctx.chat.type === "group" || ctx.chat.type === "supergroup";
+    if (isGroup && effectiveDeps.groupChatDataSource) {
+      const chatId = BigInt(ctx.chat.id);
+      const status = ctx.myChatMember.new_chat_member.status;
+      if (status === "member" || status === "administrator") {
+        const title = "title" in ctx.chat ? ctx.chat.title : undefined;
+        await effectiveDeps.groupChatDataSource
+          .upsertGroup(chatId, { title })
+          .catch((err) => console.error("groupChat.upsertGroup on join failed", { err }));
+        lastGroupSyncAt.set(ctx.chat.id, Date.now());
+      } else if (status === "left" || status === "kicked") {
+        await effectiveDeps.groupChatDataSource
+          .deleteGroup(chatId)
+          .catch((err) => console.error("groupChat.deleteGroup on leave failed", { err }));
+        lastGroupSyncAt.delete(ctx.chat.id);
+      }
+    }
+    await next();
+  });
 
   // Group chat spontaneous spawn tracking
   feature.on("message", async (ctx, next) => {
     const isGroup = ctx.chat?.type === "group" || ctx.chat?.type === "supergroup";
     if (isGroup && ctx.chat) {
-      const shouldSpawn = groupEncounterService.trackMessage(ctx.chat.id, ctx.from?.id);
+      const chatIdNum = ctx.chat.id;
+      const chatId = BigInt(chatIdNum);
+      if (effectiveDeps.groupChatDataSource) {
+        const now = Date.now();
+        const lastSync = lastGroupSyncAt.get(chatIdNum) ?? 0;
+        if (now - lastSync >= GROUP_SYNC_THROTTLE_MS) {
+          lastGroupSyncAt.set(chatIdNum, now);
+          const title = "title" in ctx.chat ? ctx.chat.title : undefined;
+          await effectiveDeps.groupChatDataSource
+            .upsertGroup(chatId, { title, touchMessage: true, resetMissed: true })
+            .catch((err) => console.error("groupChat.upsertGroup on message failed", { err }));
+        }
+      }
+
+      const shouldSpawn = groupEncounterService.trackMessage(chatIdNum, ctx.from?.id);
       if (shouldSpawn) {
         await groupEncounterService
-          .spawnGroupPokemon(ctx.api, ctx.chat.id, { pokeApi: deps.pokeApi })
+          .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi })
+          .then(async () => {
+            if (effectiveDeps.groupChatDataSource) {
+              await effectiveDeps.groupChatDataSource
+                .recordSpawn(chatId, new Date())
+                .catch((err) => console.error("groupChat.recordSpawn failed", { err }));
+            }
+          })
           .catch((err) => {
             console.error("Spontaneous group spawn failed:", err);
           });
@@ -889,6 +939,81 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   registerFeatureConversationCommand(commandGroup, "SHINY", "shinyPokemon");
   registerFeatureConversationCommand(commandGroup, "TRADE", "trade");
   registerFeatureConversationCommand(commandGroup, "NICKNAME", "nickname");
+
+  // Mount /spawns (/apariciones) group admin command
+  registerFeatureCommand(commandGroup, "GROUP_SPAWNS", async (ctx) => {
+    if (!isGroupChat(ctx) || !ctx.chat) {
+      await ctx.reply(
+        "🌿 Periodic wild spawns only apply to group chats. Use /spawns inside a group to check or configure them.",
+      );
+      return;
+    }
+
+    if (!effectiveDeps.groupChatDataSource) {
+      await ctx.reply("Periodic group spawns are not configured on this server.");
+      return;
+    }
+
+    const chatId = BigInt(ctx.chat.id);
+    const title = "title" in ctx.chat ? ctx.chat.title : undefined;
+    const rawArg = (ctx.message?.text ?? "").trim().split(/\s+/)[1]?.toLowerCase() ?? "";
+
+    if (!rawArg || rawArg === "status" || rawArg === "estado") {
+      const group = await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
+      const intervalHours = Math.round(GROUP_SCHEDULED_SPAWN_INTERVAL_MS / (60 * 60 * 1000));
+      const isPaused =
+        group.scheduledSpawnsEnabled && group.consecutiveMissed >= GROUP_SCHEDULED_MAX_MISSED;
+      const statusLabel = !group.scheduledSpawnsEnabled
+        ? "🔴 Disabled"
+        : isPaused
+          ? "⏸️ Paused (inactive group — send a message or run /spawns on)"
+          : "🟢 Active";
+
+      await ctx.reply(
+        `🌿 *Group Periodic Spawns*\n\n` +
+          `• Status: ${statusLabel}\n` +
+          `• Interval: every ~${intervalHours}h\n` +
+          `• Unattended streak: ${group.consecutiveMissed}/${GROUP_SCHEDULED_MAX_MISSED}\n\n` +
+          `Admins can toggle with \`/spawns on\` or \`/spawns off\`.`,
+        { parse_mode: "Markdown" },
+      );
+      return;
+    }
+
+    const enable = rawArg === "on" || rawArg === "activar";
+    const disable = rawArg === "off" || rawArg === "desactivar";
+    if (!enable && !disable) {
+      await ctx.reply("Usage: `/spawns`, `/spawns on`, or `/spawns off`.", {
+        parse_mode: "Markdown",
+      });
+      return;
+    }
+
+    const userId = ctx.from?.id;
+    if (!userId) return;
+
+    const member = await ctx.api.getChatMember(ctx.chat.id, userId).catch(() => null);
+    const isAdmin = member?.status === "administrator" || member?.status === "creator";
+    if (!isAdmin) {
+      await ctx.reply("🚫 Only group administrators can change periodic spawn settings.");
+      return;
+    }
+
+    await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
+    await effectiveDeps.groupChatDataSource.setScheduledSpawnsEnabled(chatId, enable);
+    lastGroupSyncAt.set(ctx.chat.id, Date.now());
+
+    if (enable) {
+      await ctx.reply("🟢 Periodic wild Pokémon spawns are now *enabled* for this group!", {
+        parse_mode: "Markdown",
+      });
+    } else {
+      await ctx.reply(
+        "🔴 Periodic wild Pokémon spawns are now *disabled* for this group. Message-triggered spawns remain active.",
+        { parse_mode: "Markdown" },
+      );
+    }
+  });
 
   feature.use(commandGroup.middleware());
   return feature;

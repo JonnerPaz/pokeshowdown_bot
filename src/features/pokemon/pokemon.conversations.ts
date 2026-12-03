@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { InputMediaBuilder } from "grammy";
 import type { InputMediaPhoto } from "grammy/types";
 import type { AppContext, AppConversation } from "../../presentation/data/types.js";
+import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasource.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
@@ -42,6 +43,7 @@ export const GENERATE_RESTRICTED_MESSAGE =
 export interface PokemonConversationDeps {
   userDataSource: UserDataSource;
   pokemonDataSource: PokemonDataSource;
+  groupChatDataSource?: GroupChatDataSource | undefined;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
   groupEncounterService?: GroupEncounterService;

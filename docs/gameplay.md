@@ -49,6 +49,19 @@ chat does not flood the channel.
 - A failed group catch has a chance to make the Pokémon flee; if it stays, other
   members can try.
 
+In addition to message-triggered encounters, groups also receive **periodic
+scheduled spawns** even when the chat is quiet:
+
+- A wild Pokémon wanders into each active group roughly every **6 hours**
+  (configurable via `GROUP_SPAWN_INTERVAL_HOURS`; set `0` to disable globally).
+- Scheduled encounters stay catchable for **20 minutes** before fleeing
+  (`GROUP_SCHEDULED_TIMEOUT_MIN`).
+- To avoid spamming dormant chats, scheduled spawns automatically pause after
+  **3 consecutive unattended spawns** (`GROUP_SCHEDULED_MAX_MISSED`) and resume
+  as soon as someone sends a message or throws a Pokéball.
+- Group admins can check or toggle periodic spawns at any time with `/spawns`
+  (`/apariciones`), `/spawns on`, or `/spawns off`.
+
 ## Pokéballs and daily rewards
 
 `/bag` shows the current inventory: Pokéballs, Great Balls, Ultra Balls, and

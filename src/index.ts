@@ -1,8 +1,14 @@
 import "dotenv/config";
 import type { Bot } from "grammy";
 import { prisma } from "./data/postgres/index.js";
+import {
+  GROUP_SCHEDULED_ENCOUNTER_TIMEOUT_MS,
+  GROUP_SCHEDULED_MAX_MISSED,
+  GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
+} from "./domain/data/constants.js";
 import { ARENA_DEFAULT_TURN_TIMEOUT_MS } from "./features/arena/arena.service.js";
 import { normalizeTelegramUsername } from "./features/common/stringHelper.js";
+import { ScheduledGroupSpawnService } from "./features/pokemon/scheduledSpawn.service.js";
 import type { AppContext } from "./presentation/data/types.js";
 import { MainBot } from "./presentation/mainbot.js";
 import { Server } from "./presentation/server.js";
@@ -32,6 +38,20 @@ function readSecondsAsMs(raw: string | undefined, fallbackMs: number): number {
   const value = Number(raw);
   if (!Number.isFinite(value) || value <= 0) return fallbackMs;
   return Math.floor(value * 1000);
+}
+
+function readHoursAsMsAllowZero(raw: string | undefined, fallbackMs: number): number {
+  if (raw === undefined || raw.trim() === "") return fallbackMs;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return fallbackMs;
+  return Math.floor(value * 60 * 60 * 1000);
+}
+
+function readPositiveInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return fallback;
+  return Math.floor(value);
 }
 
 async function registerArenaMenuButton(bot: Bot<AppContext>, url: string): Promise<void> {
@@ -116,9 +136,35 @@ async function startup() {
     });
   }
 
+  const scheduledIntervalMs = readHoursAsMsAllowZero(
+    process.env.GROUP_SPAWN_INTERVAL_HOURS,
+    GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
+  );
+  const scheduledTimeoutMs =
+    readPositiveInt(
+      process.env.GROUP_SCHEDULED_TIMEOUT_MIN,
+      Math.round(GROUP_SCHEDULED_ENCOUNTER_TIMEOUT_MS / 60_000),
+    ) * 60_000;
+  const scheduledMaxMissed = readPositiveInt(
+    process.env.GROUP_SCHEDULED_MAX_MISSED,
+    GROUP_SCHEDULED_MAX_MISSED,
+  );
+
+  const scheduledSpawns = new ScheduledGroupSpawnService({
+    api: botInstance.bot.api,
+    groupChatDataSource: botInstance.deps.groupChatDataSource,
+    groupEncounterService: botInstance.deps.groupEncounterService,
+    pokeApi: botInstance.deps.pokeApi,
+    intervalMs: scheduledIntervalMs,
+    encounterTimeoutMs: scheduledTimeoutMs,
+    maxConsecutiveMissed: scheduledMaxMissed,
+  });
+  scheduledSpawns.start();
+
   const shutdown = async (signal: string) => {
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
     try {
+      scheduledSpawns.stop();
       if (mode === "polling") {
         await botInstance.bot.stop();
       }

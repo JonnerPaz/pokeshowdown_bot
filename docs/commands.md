@@ -18,11 +18,12 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Encounters, bag, and daily rewards
 
-| English             | Spanish            | Description                                 |
-| :------------------ | :----------------- | :------------------------------------------ |
-| `/generate_pokemon` | `/generar_pokemon` | Spawn a wild Pokémon encounter.             |
-| `/bag`              | `/mochila`         | View Pokéballs and the item inventory.      |
-| `/daily`            | `/diario`          | Claim daily Pokéballs and the streak bonus. |
+| English             | Spanish            | Description                                                            |
+| :------------------ | :----------------- | :--------------------------------------------------------------------- |
+| `/generate_pokemon` | `/generar_pokemon` | Spawn a wild Pokémon encounter.                                        |
+| `/spawns`           | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
+| `/bag`              | `/mochila`         | View Pokéballs and the item inventory.                                 |
+| `/daily`            | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
 
 ## Collection and progression
 

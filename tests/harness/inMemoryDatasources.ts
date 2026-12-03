@@ -1,8 +1,13 @@
 import type {
+  GroupChatDataSource,
+  UpsertGroupChatData,
+} from "../../src/domain/datasource/groupChat.datasource.js";
+import type {
   DailyClaimParams,
   UserDataSource,
 } from "../../src/domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
+import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../src/domain/items/ballTypes.js";
@@ -470,5 +475,160 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
   public clear(): void {
     this.pokemons.clear();
     this.nextPokemonId = 1;
+  }
+}
+
+export class InMemoryGroupChatDataSource implements GroupChatDataSource {
+  public groups = new Map<bigint, GroupChatEntity>();
+  private nextId = 1;
+
+  public async upsertGroup(
+    chatId: bigint,
+    options: UpsertGroupChatData = {},
+  ): Promise<GroupChatEntity> {
+    const now = options.now ?? new Date();
+    const existing = this.groups.get(chatId);
+    if (existing) {
+      const updated = new GroupChatEntity({
+        id: existing.id,
+        chatId: existing.chatId,
+        title: options.title !== undefined ? options.title : existing.title,
+        scheduledSpawnsEnabled: existing.scheduledSpawnsEnabled,
+        lastSpawnAt: existing.lastSpawnAt,
+        lastMessageAt: options.touchMessage ? now : existing.lastMessageAt,
+        consecutiveMissed: options.resetMissed ? 0 : existing.consecutiveMissed,
+        createdAt: existing.createdAt,
+        updatedAt: now,
+      });
+      this.groups.set(chatId, updated);
+      return updated;
+    }
+
+    const created = new GroupChatEntity({
+      id: this.nextId++,
+      chatId,
+      title: options.title ?? null,
+      scheduledSpawnsEnabled: true,
+      lastSpawnAt: null,
+      lastMessageAt: options.touchMessage ? now : null,
+      consecutiveMissed: 0,
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.groups.set(chatId, created);
+    return created;
+  }
+
+  public async findGroupByChatId(chatId: bigint): Promise<GroupChatEntity | null> {
+    return this.groups.get(chatId) ?? null;
+  }
+
+  public async listEligibleForScheduledSpawn(
+    cutoff: Date,
+    maxConsecutiveMissed: number,
+  ): Promise<GroupChatEntity[]> {
+    return Array.from(this.groups.values()).filter(
+      (g) =>
+        g.scheduledSpawnsEnabled &&
+        g.consecutiveMissed < maxConsecutiveMissed &&
+        (g.lastSpawnAt !== null
+          ? g.lastSpawnAt.getTime() <= cutoff.getTime()
+          : g.createdAt.getTime() <= cutoff.getTime()),
+    );
+  }
+
+  public async recordSpawn(chatId: bigint, spawnedAt: Date): Promise<void> {
+    const existing = this.groups.get(chatId);
+    if (!existing) {
+      const created = new GroupChatEntity({
+        id: this.nextId++,
+        chatId,
+        title: null,
+        scheduledSpawnsEnabled: true,
+        lastSpawnAt: spawnedAt,
+        lastMessageAt: null,
+        consecutiveMissed: 0,
+        createdAt: spawnedAt,
+        updatedAt: spawnedAt,
+      });
+      this.groups.set(chatId, created);
+      return;
+    }
+    this.groups.set(
+      chatId,
+      new GroupChatEntity({
+        ...existing,
+        lastSpawnAt: spawnedAt,
+        updatedAt: spawnedAt,
+      }),
+    );
+  }
+
+  public async incrementMissedSpawns(chatId: bigint): Promise<number> {
+    const existing = this.groups.get(chatId);
+    if (!existing) return 0;
+    const next = existing.consecutiveMissed + 1;
+    this.groups.set(
+      chatId,
+      new GroupChatEntity({
+        ...existing,
+        consecutiveMissed: next,
+        updatedAt: new Date(),
+      }),
+    );
+    return next;
+  }
+
+  public async resetMissedSpawns(chatId: bigint): Promise<void> {
+    const existing = this.groups.get(chatId);
+    if (!existing) return;
+    this.groups.set(
+      chatId,
+      new GroupChatEntity({
+        ...existing,
+        consecutiveMissed: 0,
+        updatedAt: new Date(),
+      }),
+    );
+  }
+
+  public async setScheduledSpawnsEnabled(
+    chatId: bigint,
+    enabled: boolean,
+  ): Promise<GroupChatEntity> {
+    const existing = await this.upsertGroup(chatId);
+    const updated = new GroupChatEntity({
+      ...existing,
+      scheduledSpawnsEnabled: enabled,
+      consecutiveMissed: enabled ? 0 : existing.consecutiveMissed,
+      updatedAt: new Date(),
+    });
+    this.groups.set(chatId, updated);
+    return updated;
+  }
+
+  public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {
+    const existing = this.groups.get(oldChatId);
+    if (!existing) return;
+    this.groups.delete(oldChatId);
+    if (!this.groups.has(newChatId)) {
+      this.groups.set(
+        newChatId,
+        new GroupChatEntity({
+          ...existing,
+          chatId: newChatId,
+          updatedAt: new Date(),
+        }),
+      );
+    }
+  }
+
+  public async deleteGroup(chatId: bigint): Promise<void> {
+    this.groups.delete(chatId);
+  }
+
+  public clear(): void {
+    this.groups.clear();
+    this.nextId = 1;
   }
 }

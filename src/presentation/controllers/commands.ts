@@ -202,6 +202,16 @@ export const commands = {
       description: "Liberar un Pokemon y recibir Pokebolas del Profesor Oak",
     },
   },
+  GROUP_SPAWNS: {
+    [LanguageCodes.English]: {
+      command: "spawns",
+      description: "Check or toggle periodic wild Pokemon spawns in this group",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "apariciones",
+      description: "Ver o activar/desactivar apariciones periodicas en este grupo",
+    },
+  },
 } as const;
 
 export type CommandKeys = keyof typeof commands;
