@@ -58,3 +58,22 @@ calls during battles).
   a history view in the Mini App.
 - **Expanded client test suite:** Add unit tests covering `render.ts`, `i18n.ts`,
   `dom.ts`, `api.ts`, and `main.ts` state transitions in addition to `sse.ts`.
+
+## 5. CI/CD, Coverage & Developer Experience (Upcoming)
+
+- **Strict CI pipeline (`.github/workflows/ci.yml`):** Run full `pnpm run build`
+  (server `esbuild` + web `vite`), `pnpm exec prisma validate`, dependency audit
+  (`pnpm audit --audit-level=high`), and optional Docker image build verification.
+- **Test coverage reporting:** Enable `vitest --coverage` (`@vitest/coverage-v8`)
+  and report coverage thresholds on PRs.
+- **Production migration DX:** Provide an ergonomic, zero-devDependencies migration
+  runner or documented SQL preflight for bare-metal servers without `prisma` CLI.
+
+## 6. Gameplay Retention & Localization (Upcoming)
+
+- **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
+  helper based on `ctx.from?.language_code` so bot replies match the localized
+  command menus and Mini App UI.
+- **Pokéball crafting / exchange (`/craft`):** Allow trainers to convert surplus
+  standard Pokéballs into Great Balls and Ultra Balls.
+- **Paginated `/leaderboard`:** Add inline pagination beyond the global Top 10.

@@ -163,4 +163,17 @@ describe("PokeApiService form-suffixed species resolution", () => {
     expect(byId?.isLegendary).toBe(true);
     expect(byId?.flavorText).toContain("Distortion World");
   });
+
+  it("rejects hung PokéAPI requests after the configured requestTimeoutMs", async () => {
+    const service = new PokeApiService({ requestTimeoutMs: 25 });
+    const internal = service as unknown as {
+      api: {
+        getPokemonByName: ReturnType<typeof vi.fn>;
+      };
+    };
+
+    internal.api.getPokemonByName = vi.fn().mockImplementation(() => new Promise(() => {}));
+
+    await expect(service.createPokemon("pikachu")).rejects.toThrow(/timed out/i);
+  });
 });
