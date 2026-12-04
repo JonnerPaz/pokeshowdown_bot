@@ -11,6 +11,7 @@ import type { ArenaService } from "../features/arena/arena.service.js";
 import { createAuthFeature } from "../features/auth/auth.feature.js";
 import { createBattleFeature, formatArenaBattleResult } from "../features/battle/battle.feature.js";
 import type { BattleService } from "../features/battle/battle.service.js";
+import { logError, logInfo } from "../features/common/logger.js";
 import { createInlineFeature } from "../features/inline/inline.feature.js";
 import { createInventoryFeature } from "../features/inventory/inventory.feature.js";
 import { createPokedexFeature } from "../features/pokedex/pokedex.feature.js";
@@ -21,6 +22,7 @@ import { createSystemFeature } from "../features/system/system.feature.js";
 import { getCommandRegistrations } from "./controllers/commands.js";
 import type { AppContext } from "./data/types.js";
 import { createAppDeps, type AppDeps } from "./deps.js";
+import type { MetricsService } from "./services/metrics.service.js";
 import type { PokeApiService } from "./services/pokeapi.service.js";
 import type { RateLimiterService } from "./services/rateLimiter.service.js";
 
@@ -33,6 +35,7 @@ export interface MainBotOptions {
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
   groupEncounterService?: GroupEncounterService | undefined;
+  metrics?: MetricsService | undefined;
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
@@ -66,11 +69,13 @@ export class MainBot {
       rateLimiter: options.rateLimiter,
       battleService: options.battleService,
       groupEncounterService: options.groupEncounterService,
+      metrics: options.metrics,
       arena: options.arena,
       webAppUrl: options.webAppUrl,
       turnTimeoutMs: options.turnTimeoutMs,
       generateAllowedUsername: options.generateAllowedUsername,
       onBattleFinished: async (room) => {
+        deps.metrics.recordEvent("battle.finished");
         if (room.chatId === null) return;
         const text = formatArenaBattleResult(room);
         if (!text) return;
@@ -78,6 +83,8 @@ export class MainBot {
       },
     });
     this.deps = deps;
+
+    this.setupObservabilityMiddleware();
 
     // Setup features
     this.bot.use(createSystemFeature({ generateAllowedUsername: deps.generateAllowedUsername }));
@@ -115,10 +122,51 @@ export class MainBot {
         groupChatDataSource: deps.groupChatDataSource,
         pokeApi: deps.pokeApi,
         groupEncounterService: deps.groupEncounterService,
+        metrics: deps.metrics,
         arena: deps.arena,
         generateAllowedUsername: deps.generateAllowedUsername,
       }),
     );
+  }
+
+  private setupObservabilityMiddleware(): void {
+    this.bot.use(async (ctx, next) => {
+      const commandEntity = ctx.message?.entities?.find((e) => e.type === "bot_command");
+      const rawText = ctx.message?.text;
+      const commandName =
+        commandEntity && rawText
+          ? rawText.slice(commandEntity.offset, commandEntity.offset + commandEntity.length)
+          : undefined;
+      const isInline = Boolean(ctx.inlineQuery);
+
+      if (!commandName && !isInline) {
+        await next();
+        return;
+      }
+
+      const start = Date.now();
+      let ok = true;
+      try {
+        await next();
+      } catch (err) {
+        ok = false;
+        throw err;
+      } finally {
+        const durationMs = Date.now() - start;
+        if (commandName) {
+          this.deps.metrics.recordCommand(commandName, ok, durationMs);
+          logInfo("bot.command", {
+            command: commandName.split("@")[0],
+            chatType: ctx.chat?.type ?? "unknown",
+            durationMs,
+            ok,
+          });
+        } else if (isInline) {
+          this.deps.metrics.recordEvent("inline.query");
+          logInfo("bot.inline", { durationMs, ok });
+        }
+      }
+    });
   }
 
   private setupErrorHandler() {
@@ -126,8 +174,9 @@ export class MainBot {
       try {
         await next();
       } catch (err) {
+        this.deps.metrics.recordError();
         const username = ctx.from?.username ?? ctx.chat?.id?.toString() ?? "unknown";
-        console.error("bot error caught in root middleware", { username, error: err });
+        logError("bot.middleware.error", { username, chatType: ctx.chat?.type, error: err });
         if (ctx.chat) {
           await ctx
             .reply("There was an error during request. Please report it")
@@ -139,8 +188,9 @@ export class MainBot {
     });
 
     this.bot.catch(({ error, ctx }) => {
+      this.deps.metrics.recordError();
       const username = ctx.from?.username ?? ctx.chat?.id?.toString() ?? "unknown";
-      console.error("bot.catch: unhandled error", { username, error });
+      logError("bot.catch.error", { username, chatType: ctx.chat?.type, error });
 
       if (ctx.chat) {
         ctx.reply("There was an error during request. Please report it").catch((replyError) => {

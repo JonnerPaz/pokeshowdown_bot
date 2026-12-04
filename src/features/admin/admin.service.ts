@@ -3,6 +3,7 @@ import type { UserDataSource } from "../../domain/datasource/user.datasource.js"
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { BALL_CONFIGS, type BallType } from "../../domain/items/ballTypes.js";
 import type { AppContext } from "../../presentation/data/types.js";
+import type { MetricsSnapshot } from "../../presentation/services/metrics.service.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
 export type AdminBallTarget = BallType | "all";
@@ -131,12 +132,22 @@ export function formatUserInfoCard(user: UserEntity): string {
   );
 }
 
+function formatUptime(uptimeSec: number): string {
+  const hours = Math.floor(uptimeSec / 3600);
+  const mins = Math.floor((uptimeSec % 3600) / 60);
+  const secs = uptimeSec % 60;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
 export function formatAdminStatsCard(stats: {
   usersCount: number;
   pokemonsCount: number;
   groupStats: GroupChatStats;
   activeGroupEncounters: number;
   activeArenaRooms: number | null;
+  metrics?: MetricsSnapshot | undefined;
 }): string {
   const activeGroups = Math.max(0, stats.groupStats.enabled - stats.groupStats.paused);
   const disabledGroups = Math.max(0, stats.groupStats.total - stats.groupStats.enabled);
@@ -145,12 +156,30 @@ export function formatAdminStatsCard(stats: {
       ? `• Active Arena Rooms: *${stats.activeArenaRooms}*\n`
       : `• Active Arena Rooms: _Disabled (no WEBAPP\\_URL)_\n`;
 
+  let telemetrySection = "";
+  if (stats.metrics) {
+    const m = stats.metrics;
+    const topStr =
+      m.topCommands.length > 0
+        ? m.topCommands
+            .map((c) => `/${escapeMarkdown(c.command)} (${c.count}, ~${c.avgMs}ms)`)
+            .join(", ")
+        : "None yet";
+    telemetrySection =
+      `\n📈 *Session Telemetry* (uptime: ${formatUptime(m.uptimeSec)})\n` +
+      `• Commands: *${m.totalCommands}* | Errors: *${m.totalErrors}*\n` +
+      `• Top: ${topStr}\n` +
+      `• Catches: *${m.events["catch.success"]}* ok / ${m.events["catch.miss"]} miss / ${m.events["catch.flee"]} flee\n` +
+      `• Spawns: ${m.events.group_spawn} | Trades: ${m.events["trade.completed"]} | Battles: ${m.events["battle.finished"]}`;
+  }
+
   return (
     `📊 *Bot Admin Statistics*\n\n` +
     `• Registered Trainers: *${stats.usersCount}*\n` +
     `• Total Pokémon Owned: *${stats.pokemonsCount}*\n` +
     `• Tracked Groups: *${stats.groupStats.total}* (🟢 ${activeGroups} active, ⏸️ ${stats.groupStats.paused} paused, 🔴 ${disabledGroups} disabled)\n` +
     `• Live Group Encounters: *${stats.activeGroupEncounters}*\n` +
-    arenaLine
+    arenaLine +
+    telemetrySection
   );
 }

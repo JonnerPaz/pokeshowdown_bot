@@ -9,6 +9,7 @@ import { GroupChatDataSourceImpl } from "../infrastructure/datasource/groupChat.
 import { PokemonDataSourceImpl } from "../infrastructure/datasource/pokemon.datasource.impl.js";
 import { UserDataSourceImpl } from "../infrastructure/datasource/user.datasource.impl.js";
 import { normalizeTelegramUsername } from "../features/common/stringHelper.js";
+import { MetricsService } from "./services/metrics.service.js";
 import { PokeApiService } from "./services/pokeapi.service.js";
 import { RateLimiterService } from "./services/rateLimiter.service.js";
 
@@ -25,6 +26,7 @@ export interface AppDeps {
   rateLimiter: RateLimiterService;
   battleService: BattleService;
   groupEncounterService: GroupEncounterService;
+  metrics: MetricsService;
   arena: ArenaService | null;
   webAppUrl: string | undefined;
   generateAllowedUsername: string | null;
@@ -38,6 +40,7 @@ export interface AppDepsOverrides {
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
   groupEncounterService?: GroupEncounterService | undefined;
+  metrics?: MetricsService | undefined;
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
@@ -54,6 +57,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   const battleService =
     overrides.battleService ?? new BattleService(pokeApi, userDataSource, pokemonDataSource);
   const groupEncounterService = overrides.groupEncounterService ?? new GroupEncounterService();
+  const metrics = overrides.metrics ?? new MetricsService();
   const webAppUrl = overrides.webAppUrl;
   const generateAllowedUsername = normalizeTelegramUsername(overrides.generateAllowedUsername);
   const arena =
@@ -77,6 +81,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     rateLimiter,
     battleService,
     groupEncounterService,
+    metrics,
     arena,
     webAppUrl,
     generateAllowedUsername,

@@ -7,6 +7,7 @@ import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasour
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import { getAdminCommands } from "../../presentation/controllers/commands.js";
 import type { AppContext } from "../../presentation/data/types.js";
+import type { MetricsService } from "../../presentation/services/metrics.service.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import type { ArenaService } from "../arena/arena.service.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
@@ -30,6 +31,7 @@ export interface AdminFeatureDeps {
   groupChatDataSource: GroupChatDataSource;
   pokeApi: PokeApiService;
   groupEncounterService?: GroupEncounterService | undefined;
+  metrics?: MetricsService | undefined;
   arena?: ArenaService | null | undefined;
   generateAllowedUsername?: string | null | undefined;
 }
@@ -299,6 +301,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
         groupStats,
         activeGroupEncounters: deps.groupEncounterService?.activeEncounterCount ?? 0,
         activeArenaRooms: deps.arena ? deps.arena.getRoomCount() : null,
+        metrics: deps.metrics?.getSnapshot(),
       });
 
       await ctx.reply(card, { parse_mode: "Markdown" });
