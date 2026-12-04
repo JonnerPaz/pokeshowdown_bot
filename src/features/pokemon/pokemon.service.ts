@@ -259,3 +259,20 @@ export function formatReleasePickPrompt(): string {
     `🎁 *Rewards:* Freeing a Pokémon rewards you with Pokéballs (+3 for normal, +5 & Great Ball for shiny)!`
   );
 }
+
+export function formatTradePokemonLabel(pokemon: PokemonEntity): string {
+  const base = pokemon.nickname ? `${pokemon.nickname} (${pokemon.name})` : pokemon.name;
+  return `${base}${pokemon.isShiny ? " ✨" : ""}`;
+}
+
+export function findTradePokemon(
+  pokemons: PokemonEntity[],
+  rawQuery: string,
+): PokemonEntity | undefined {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) return undefined;
+  return (
+    pokemons.find((el) => el.name.toLowerCase() === query) ??
+    pokemons.find((el) => el.nickname?.toLowerCase() === query)
+  );
+}

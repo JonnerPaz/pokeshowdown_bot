@@ -124,9 +124,11 @@ that evolves is migrated to the evolved Pokémon.
 
 ### Trading
 
-`/trade` starts a two-step player-to-player flow in a group chat. Trade buttons
-are namespaced with a trade id, and confirmation buttons include the intended
-trainer so a bystander cannot confirm someone else's trade.
+`/trade` (or `/trade <name|nickname>` as a shortcut) starts a two-step
+player-to-player flow in a group chat without spamming collection photos. Only
+the two selected Pokémon are previewed together when both trainers confirm.
+Trade buttons are namespaced with a trade id, and confirmation buttons include
+the intended trainer so a bystander cannot confirm someone else's trade.
 
 The trade moves the selected Pokémon between trainers, preserves party limits,
 and clears buddy assignments when the buddy is traded away.

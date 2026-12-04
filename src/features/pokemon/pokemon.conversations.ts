@@ -20,6 +20,8 @@ import { isGroupChat } from "../common/chatHelper.js";
 import {
   buildPokemonSummaryCaption,
   evolvePokemonOperation,
+  findTradePokemon,
+  formatTradePokemonLabel,
   getPokemonFrontSprite,
 } from "./pokemon.service.js";
 import type { GroupEncounterService } from "./groupEncounter.service.js";
@@ -485,6 +487,7 @@ async function prepareUserTrade(
   conv: AppConversation,
   ctx: AppContext,
   userDataSource: UserDataSource,
+  initialQuery?: string,
 ): Promise<[UserEntity, PokemonEntity] | [null, null]> {
   const user = await checkUserExists(userId, conv, ctx, userDataSource);
 
@@ -497,20 +500,28 @@ async function prepareUserTrade(
     return [null, null];
   }
 
-  const userPhotos = user.pokemons.map((el) => InputMediaBuilder.photo(getPokemonFrontSprite(el)));
-  const userPkmnNames = user.pokemons.map((el) => el.name);
+  const trimmedQuery = initialQuery?.trim() ?? "";
+  if (trimmedQuery.length > 0) {
+    const matched = findTradePokemon(user.pokemons, trimmedQuery);
+    if (!matched) {
+      await ctx.reply("You don't have that pokemon");
+      return [null, null];
+    }
+    return [user, matched];
+  }
 
-  await sendPokemonPhotos(ctx, userPhotos).catch(() => {});
-  await ctx.reply(
-    `Which pokemon do you want to trade? send a message with the name of the pokemon you want to trade. Your pokemons: ${userPkmnNames.join(", ")}`,
+  const promptMsg = await ctx.reply(
+    `@${user.username}, which Pokémon do you want to trade? Send its name or nickname (use /pokemons or /box to check your collection).`,
   );
 
   const userInput = await conv
     .waitFrom(userId, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
     .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const inputText = userInput.message?.text?.trim().toLowerCase() ?? "";
-  const userPkmn = user.pokemons.find((el) => el.name.toLowerCase() === inputText);
+  await ctx.api.deleteMessage(ctx.chat!.id, promptMsg.message_id).catch(() => {});
+
+  const inputText = userInput.message?.text?.trim() ?? "";
+  const userPkmn = findTradePokemon(user.pokemons, inputText);
 
   if (!userPkmn) {
     await ctx.reply("You don't have that pokemon");
@@ -526,11 +537,18 @@ async function confirmSelection(
   user: UserEntity,
   userId: number,
   pokemon: PokemonEntity,
+  partner: UserEntity,
+  partnerPokemon: PokemonEntity,
   tradeId: string,
 ): Promise<boolean> {
-  const msg = await ctx.reply(`@${user.username}, would you like to trade your ${pokemon.name}?`, {
-    reply_markup: createTradeConfirmKeyboard(tradeId, userId),
-  });
+  const myLabel = formatTradePokemonLabel(pokemon);
+  const partnerLabel = formatTradePokemonLabel(partnerPokemon);
+  const msg = await ctx.reply(
+    `@${user.username}, would you like to trade your ${myLabel} for @${partner.username}'s ${partnerLabel}?`,
+    {
+      reply_markup: createTradeConfirmKeyboard(tradeId, userId),
+    },
+  );
 
   const tradeResult = await conv
     .waitForCallbackQuery(new RegExp(`^trade-(confirm|reject):${tradeId}:${userId}$`), {
@@ -563,19 +581,22 @@ export async function tradeConversation(
   }
 
   const tradeId = await conv.external(() => randomUUID());
+  const initialQuery = (ctx.message?.text ?? "").split(/\s+/).slice(1).join(" ").trim();
 
   const [userReq, userReqPkmn] = await prepareUserTrade(
     ctx.from!.id,
     conv,
     ctx,
     deps.userDataSource,
+    initialQuery,
   );
 
   // No valid trade data
   if (!userReq || !userReqPkmn) return;
 
+  const reqLabel = formatTradePokemonLabel(userReqPkmn);
   const reqMsg = await ctx.reply(
-    `@${userReq.username} wants to trade ${userReqPkmn.name}. Click the button below to accept the trade.`,
+    `@${userReq.username} wants to trade ${reqLabel}. Click the button below to accept the trade.`,
     {
       reply_markup: createTradeInviteKeyboard(tradeId),
     },
@@ -606,16 +627,64 @@ export async function tradeConversation(
   );
   if (!userRes || !userResPkmn) return;
 
+  const resLabel = formatTradePokemonLabel(userResPkmn);
+  const previewCaption =
+    `🔄 *Trade Preview*\n` +
+    `@${escapeMarkdown(userReq.username)} offers *${escapeMarkdown(reqLabel)}*\n` +
+    `@${escapeMarkdown(userRes.username)} offers *${escapeMarkdown(resLabel)}*`;
+
+  const previewMsgs = await ctx.api
+    .sendMediaGroup(ctx.chat!.id, [
+      InputMediaBuilder.photo(getPokemonFrontSprite(userReqPkmn), {
+        caption: previewCaption,
+        parse_mode: "Markdown",
+      }),
+      InputMediaBuilder.photo(getPokemonFrontSprite(userResPkmn)),
+    ])
+    .catch(() => []);
+
+  const cleanupPreview = async () => {
+    for (const msg of previewMsgs) {
+      await ctx.api.deleteMessage(ctx.chat!.id, msg.message_id).catch(() => {});
+    }
+  };
+
   const trainers = [
-    { user: userReq, pokemon: userReqPkmn, trainerId: ctx.from!.id },
-    { user: userRes, pokemon: userResPkmn, trainerId: userCallback.callbackQuery.from.id },
+    {
+      user: userReq,
+      pokemon: userReqPkmn,
+      partner: userRes,
+      partnerPokemon: userResPkmn,
+      trainerId: ctx.from!.id,
+    },
+    {
+      user: userRes,
+      pokemon: userResPkmn,
+      partner: userReq,
+      partnerPokemon: userReqPkmn,
+      trainerId: userCallback.callbackQuery.from.id,
+    },
   ];
 
-  for (const { user, pokemon, trainerId } of trainers) {
-    if (!(await confirmSelection(conv, ctx, user, trainerId, pokemon, tradeId))) {
+  for (const { user, pokemon, partner, partnerPokemon, trainerId } of trainers) {
+    if (
+      !(await confirmSelection(
+        conv,
+        ctx,
+        user,
+        trainerId,
+        pokemon,
+        partner,
+        partnerPokemon,
+        tradeId,
+      ))
+    ) {
+      await cleanupPreview();
       return;
     }
   }
+
+  await cleanupPreview();
 
   await conv.external(() =>
     deps.pokemonDataSource.tradePokemon(userReq, userReqPkmn, userRes, userResPkmn),

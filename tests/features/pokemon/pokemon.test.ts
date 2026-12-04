@@ -1538,4 +1538,112 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     expect(refreshedA?.party[0]?.name).toBe("charmander");
     expect(refreshedA?.party[0]?.isInParty).toBe(true);
   });
+
+  it("avoids collection photo spam and long lists during /trade selection, supports /trade <name>, and previews only 2 photos at confirmation", async () => {
+    const { dispatchCommand, dispatchCallback, dispatchText, client, userDataSource } =
+      await createTestBot();
+
+    const userAId = 9601;
+    const userBId = 9602;
+    const manyPokemonsA = [
+      createMockPokemon("pikachu", "electric", { id: 801, isShiny: true }),
+      ...Array.from({ length: 14 }, (_, i) =>
+        createMockPokemon(`mon_a_${i}`, "normal", { id: 810 + i, isInParty: i < 5 }),
+      ),
+    ];
+    const manyPokemonsB = [
+      createMockPokemon("eevee", "normal", { id: 851, nickname: "Fluffy" }),
+      ...Array.from({ length: 14 }, (_, i) =>
+        createMockPokemon(`mon_b_${i}`, "water", { id: 860 + i, isInParty: i < 5 }),
+      ),
+    ];
+
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 70,
+        telegramId: BigInt(userAId),
+        username: "fast_trader_a",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: manyPokemonsA,
+      }),
+    );
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 71,
+        telegramId: BigInt(userBId),
+        username: "fast_trader_b",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: manyPokemonsB,
+      }),
+    );
+
+    // 1. /trade without args sends a concise prompt suggesting /pokemons (0 photos, no 15-name dump)
+    const noArgPromise = dispatchCommand("/trade", { fromId: userAId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
+    const promptText = client.getSentMessages().at(-1)?.text ?? "";
+    expect(promptText).toContain("/pokemons");
+    expect(promptText).not.toContain("mon_a_0");
+
+    // Cancel by issuing /trade pikachu shortcut directly
+    await dispatchCommand("/trade pikachu", { fromId: userAId, isGroup: true });
+    await noArgPromise.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Shortcut skips text prompt and posts invite directly with 0 photos
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
+
+    const inviteMsg = client
+      .getSentMessages()
+      .filter((m) => m.text?.includes("Click the button below to accept the trade"))
+      .at(-1);
+    expect(inviteMsg?.text).toContain("pikachu ✨");
+    const tradeId = JSON.stringify(inviteMsg?.reply_markup).match(/trade-accept:([a-f0-9-]+)/)![1]!;
+
+    // 2. Partner accepts -> concise prompt (0 photos, no 15-name dump)
+    await dispatchCallback(`trade-accept:${tradeId}`, { fromId: userBId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
+    const partnerPrompt = client.getSentMessages().at(-1)?.text ?? "";
+    expect(partnerPrompt).toContain("/pokemons");
+    expect(partnerPrompt).not.toContain("mon_b_0");
+
+    // Partner selects by nickname -> sends exactly 1 sendMediaGroup with 2 photos for confirmation
+    await dispatchText("Fluffy", { fromId: userBId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const mediaGroupCalls = client.getCalls("sendMediaGroup");
+    expect(mediaGroupCalls).toHaveLength(1);
+    const mediaPayload = mediaGroupCalls[0]?.payload.media as Array<{ media: string }>;
+    expect(mediaPayload).toHaveLength(2);
+
+    const confirmForA = client
+      .getSentMessages()
+      .filter((m) => m.text?.includes("would you like to trade your pikachu ✨"))
+      .at(-1);
+    const acceptForA = JSON.stringify(confirmForA?.reply_markup).match(/trade-confirm:[^"]+/)![0];
+    await dispatchCallback(acceptForA, { fromId: userAId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const confirmForB = client
+      .getSentMessages()
+      .filter((m) => m.text?.includes("would you like to trade your Fluffy (eevee)"))
+      .at(-1);
+    const acceptForB = JSON.stringify(confirmForB?.reply_markup).match(/trade-confirm:[^"]+/)![0];
+    await dispatchCallback(acceptForB, { fromId: userBId, isGroup: true });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const refreshedA = await userDataSource.findUserByTelegramId(userAId);
+    const refreshedB = await userDataSource.findUserByTelegramId(userBId);
+    expect(refreshedA?.pokemons.some((p) => p.name === "eevee" && !p.isShiny)).toBe(true);
+    expect(refreshedB?.pokemons.some((p) => p.name === "pikachu" && p.isShiny)).toBe(true);
+    expect(client.getCalls("deleteMessage").length).toBeGreaterThanOrEqual(4);
+  });
 });

@@ -40,10 +40,10 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Battle and social
 
-| English   | Spanish         | Description                                                  |
-| :-------- | :-------------- | :----------------------------------------------------------- |
-| `/battle` | `/batalla`      | Create a Battle Arena room and open the Mini App.            |
-| `/trade`  | `/intercambiar` | Propose a secure trade with another trainer in a group chat. |
+| English   | Spanish         | Description                                                          |
+| :-------- | :-------------- | :------------------------------------------------------------------- |
+| `/battle` | `/batalla`      | Create a Battle Arena room and open the Mini App.                    |
+| `/trade`  | `/intercambiar` | Propose a trade in a group chat (supports `/trade <name>` shortcut). |
 
 ### `/battle` behavior
 
