@@ -5,6 +5,7 @@ import type { AppContext, AppConversation } from "../../presentation/data/types.
 import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasource.js";
+import type { MetricsService } from "../../presentation/services/metrics.service.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
@@ -20,6 +21,7 @@ import { isGroupChat } from "../common/chatHelper.js";
 import {
   buildPokemonSummaryCaption,
   evolvePokemonOperation,
+  executeCatchAttempt,
   findTradePokemon,
   formatTradePokemonLabel,
   getPokemonFrontSprite,
@@ -35,8 +37,6 @@ import {
   type BallType,
   getBallUserField,
   getUserBallCount,
-  rollCatchAttempt,
-  rollFlee,
 } from "../../domain/items/ballTypes.js";
 
 export const GENERATE_RESTRICTED_MESSAGE =
@@ -48,6 +48,7 @@ export interface PokemonConversationDeps {
   groupChatDataSource?: GroupChatDataSource | undefined;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
+  metrics?: MetricsService | undefined;
   groupEncounterService?: GroupEncounterService;
   generateAllowedUsername?: string | null | undefined;
 }
@@ -264,15 +265,22 @@ export async function generatePokemonConversation(
       continue;
     }
 
-    const canCatch = await conv.external(() => {
-      if (!deps.rateLimiter.isAllowed(userId, "catch")) return false;
-      deps.rateLimiter.hit(userId, "catch");
-      return true;
-    });
+    const field = getBallUserField(ballType);
+    const result = await conv.external(() =>
+      executeCatchAttempt({
+        user,
+        userId,
+        pokemon: currentPokemon,
+        captureRate,
+        ballType,
+        userDataSource: deps.userDataSource,
+        pokemonDataSource: deps.pokemonDataSource,
+        rateLimiter: deps.rateLimiter,
+        metrics: deps.metrics,
+      }),
+    );
 
-    // Rate-limited: keep the encounter alive and let the trainer throw again shortly
-    // instead of aborting the conversation and stranding the wild Pokémon messages.
-    if (!canCatch) {
+    if (result.status === "rate_limited") {
       await choice.answerCallbackQuery({
         text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
         show_alert: true,
@@ -280,13 +288,7 @@ export async function generatePokemonConversation(
       continue;
     }
 
-    // Deduct ball from inventory atomically before rolling the catch, syncing local
-    // counts from the persisted record so concurrent throws cannot reuse a last ball.
-    const field = getBallUserField(ballType);
-    const updatedUser = await conv.external(() =>
-      deps.userDataSource.decrementBall(user, ballType),
-    );
-    if (!updatedUser) {
+    if (result.status === "no_balls") {
       user[field] = 0;
       await choice.answerCallbackQuery({
         text: `You don't have any ${BALL_CONFIGS[ballType].name}s left!`,
@@ -300,57 +302,36 @@ export async function generatePokemonConversation(
       continue;
     }
 
-    user[field] = updatedUser[field];
+    if (result.status === "resolved") {
+      continue;
+    }
+
+    user[field] = result.updatedUser[field];
     await choice.answerCallbackQuery();
 
-    const doesPokemonExist = await conv.external(() =>
-      deps.pokemonDataSource.findUserPokemonByNameAndVariant(
-        user.id!,
-        currentPokemon.name,
-        currentPokemon.isShiny,
-      ),
-    );
-
-    const attempt = await conv.external(() => rollCatchAttempt(captureRate, ballType));
-    if (attempt.caught) {
+    if (result.status === "caught") {
       if (photoMsg) {
         await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
       }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
 
-      if (doesPokemonExist) {
-        await conv.external(() =>
-          deps.pokemonDataSource.updatePokemon(doesPokemonExist, {
-            timesCaught: doesPokemonExist.timesCaught + 1,
-          }),
-        );
+      if (result.stacked) {
         await ctx.reply(
-          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! (Catches: ${doesPokemonExist.timesCaught + 1})`,
+          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! (Catches: ${result.timesCaught})`,
+        );
+      } else if (result.isInParty) {
+        await ctx.reply(
+          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! Added to your battle party (${result.partySize}/${MAX_PKMN_PARTY})! ✨`,
         );
       } else {
-        const userPokemons = user.pokemons ?? [];
-        const party = userPokemons.filter((p) => p.isInParty !== false);
-        currentPokemon.isInParty = party.length < MAX_PKMN_PARTY;
-        const created = await conv.external(() =>
-          deps.pokemonDataSource.createPokemon(currentPokemon, user),
+        await ctx.reply(
+          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}!\n\n📦 Your battle party is full (${MAX_PKMN_PARTY}/${MAX_PKMN_PARTY}), so ${currentPokemon.name} was safely sent to your PC Storage Box! Use /box to view and manage your storage.`,
         );
-
-        if (created.isInParty) {
-          await ctx.reply(
-            `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! Added to your battle party (${Math.min(MAX_PKMN_PARTY, party.length + 1)}/${MAX_PKMN_PARTY})! ✨`,
-          );
-        } else {
-          await ctx.reply(
-            `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}!\n\n📦 Your battle party is full (${MAX_PKMN_PARTY}/${MAX_PKMN_PARTY}), so ${currentPokemon.name} was safely sent to your PC Storage Box! Use /box to view and manage your storage.`,
-          );
-        }
       }
       return;
     }
 
-    // Did not catch - check if wild Pokémon flees
-    const fled = await conv.external(() => rollFlee());
-    if (fled) {
+    if (result.status === "fled") {
       if (photoMsg) {
         await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
       }
@@ -571,7 +552,7 @@ async function confirmSelection(
 export async function tradeConversation(
   conv: AppConversation,
   ctx: AppContext,
-  deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource">,
+  deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource" | "metrics">,
 ) {
   if (!isGroupChat(ctx)) {
     await ctx.reply(
@@ -689,6 +670,9 @@ export async function tradeConversation(
   await conv.external(() =>
     deps.pokemonDataSource.tradePokemon(userReq, userReqPkmn, userRes, userResPkmn),
   );
+  await conv.external(() => {
+    deps.metrics?.recordEvent("trade.completed");
+  });
 
   await ctx.reply("Trade successful!");
 }

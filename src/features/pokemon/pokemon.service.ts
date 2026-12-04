@@ -1,11 +1,21 @@
 import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasource.js";
+import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
-import { EVOLVE_CAP } from "../../domain/data/constants.js";
+import { EVOLVE_CAP, MAX_PKMN_PARTY } from "../../domain/data/constants.js";
+import {
+  type BallType,
+  DEFAULT_FLEE_RATE,
+  getUserBallCount,
+  rollCatchAttempt,
+  rollFlee,
+} from "../../domain/items/ballTypes.js";
+import type { MetricsService } from "../../presentation/services/metrics.service.js";
 import type {
   BasePokemonStats,
   PokeApiService,
 } from "../../presentation/services/pokeapi.service.js";
+import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
 import { formatTypeBadges, renderStat } from "../common/pokemonFormat.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
@@ -275,4 +285,124 @@ export function findTradePokemon(
     pokemons.find((el) => el.name.toLowerCase() === query) ??
     pokemons.find((el) => el.nickname?.toLowerCase() === query)
   );
+}
+
+export type CatchAttemptResult =
+  | { status: "rate_limited" }
+  | { status: "no_balls"; updatedUser: null }
+  | { status: "resolved" }
+  | {
+      status: "caught";
+      stacked: boolean;
+      timesCaught?: number | undefined;
+      isInParty?: boolean | undefined;
+      partySize?: number | undefined;
+      updatedUser: UserEntity;
+    }
+  | { status: "fled" | "missed"; updatedUser: UserEntity };
+
+export interface ExecuteCatchAttemptParams {
+  user: UserEntity;
+  userId: number;
+  pokemon: PokemonEntity;
+  captureRate: number;
+  ballType: BallType;
+  fleeChance?: number | undefined;
+  userDataSource: UserDataSource;
+  pokemonDataSource: PokemonDataSource;
+  rateLimiter?: RateLimiterService | undefined;
+  metrics?: MetricsService | undefined;
+  beforeDeduct?: (() => boolean) | undefined;
+  onBeforeDeductSuccess?: (() => void) | undefined;
+  onCaught?: (() => void) | undefined;
+  onFled?: (() => void) | undefined;
+}
+
+/**
+ * Shared catch resolution path for both solo and group encounters:
+ * validates rate limit & inventory, atomically deducts a ball, rolls catch/flee,
+ * and persists either a stacked catch or a new party/PC Box Pokémon.
+ */
+export async function executeCatchAttempt(
+  params: ExecuteCatchAttemptParams,
+): Promise<CatchAttemptResult> {
+  const {
+    user,
+    userId,
+    pokemon,
+    captureRate,
+    ballType,
+    userDataSource,
+    pokemonDataSource,
+    rateLimiter,
+    metrics,
+  } = params;
+
+  if (rateLimiter && !rateLimiter.isAllowed(userId, "catch")) {
+    return { status: "rate_limited" };
+  }
+
+  if (getUserBallCount(user, ballType) <= 0) {
+    return { status: "no_balls", updatedUser: null };
+  }
+
+  if (rateLimiter) {
+    rateLimiter.hit(userId, "catch");
+  }
+
+  if (params.beforeDeduct && !params.beforeDeduct()) {
+    return { status: "resolved" };
+  }
+
+  const updatedUser = await userDataSource.decrementBall(user, ballType);
+  if (!updatedUser) {
+    return { status: "no_balls", updatedUser: null };
+  }
+
+  params.onBeforeDeductSuccess?.();
+
+  const attempt = rollCatchAttempt(captureRate, ballType);
+  if (attempt.caught) {
+    params.onCaught?.();
+    metrics?.recordEvent("catch.success");
+
+    const existing = await pokemonDataSource.findUserPokemonByNameAndVariant(
+      user.id!,
+      pokemon.name,
+      pokemon.isShiny,
+    );
+
+    if (existing) {
+      const nextCount = existing.timesCaught + 1;
+      await pokemonDataSource.updatePokemon(existing, { timesCaught: nextCount });
+      return {
+        status: "caught",
+        stacked: true,
+        timesCaught: nextCount,
+        updatedUser,
+      };
+    }
+
+    const party = (user.pokemons ?? []).filter((p) => p.isInParty !== false);
+    const goesToParty = party.length < MAX_PKMN_PARTY;
+    pokemon.isInParty = goesToParty;
+    const created = await pokemonDataSource.createPokemon(pokemon, user);
+    return {
+      status: "caught",
+      stacked: false,
+      isInParty: created.isInParty,
+      partySize: Math.min(MAX_PKMN_PARTY, party.length + 1),
+      updatedUser,
+    };
+  }
+
+  const fled = rollFlee(params.fleeChance ?? DEFAULT_FLEE_RATE);
+  if (fled) {
+    params.onFled?.();
+    metrics?.recordEvent("catch.flee");
+    return { status: "fled", updatedUser };
+  }
+
+  metrics?.recordEvent("catch.miss");
+  return { status: "missed", updatedUser };
 }

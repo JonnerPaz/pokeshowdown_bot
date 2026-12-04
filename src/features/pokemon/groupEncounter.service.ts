@@ -6,12 +6,7 @@ import type { PokeApiService } from "../../presentation/services/pokeapi.service
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasource.js";
 import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
-import {
-  type BallType,
-  BALL_CONFIGS,
-  getUserBallCount,
-  rollCatchAttempt,
-} from "../../domain/items/ballTypes.js";
+import { type BallType, BALL_CONFIGS } from "../../domain/items/ballTypes.js";
 import {
   GROUP_CATCH_FLEE_CHANCE,
   GROUP_CHAT_ACTIVITY_TTL_MS,
@@ -22,8 +17,9 @@ import {
   MAX_PKMN_PARTY,
   MEMORY_PRUNE_INTERVAL,
 } from "../../domain/data/constants.js";
+import type { MetricsService } from "../../presentation/services/metrics.service.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
-import { getPokemonFrontSprite } from "./pokemon.service.js";
+import { executeCatchAttempt, getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
 
 export type GroupEncounterSource = "message" | "scheduled";
@@ -322,7 +318,8 @@ export class GroupEncounterService {
     deps: {
       userDataSource: UserDataSource;
       pokemonDataSource: PokemonDataSource;
-      rateLimiter?: RateLimiterService;
+      rateLimiter?: RateLimiterService | undefined;
+      metrics?: MetricsService | undefined;
     },
   ): Promise<void> {
     const userId = ctx.from?.id;
@@ -366,29 +363,54 @@ export class GroupEncounterService {
         return;
       }
 
-      const doesExist = await deps.pokemonDataSource.findUserPokemonByNameAndVariant(
-        user.id!,
-        encounter.pokemon.name,
-        encounter.pokemon.isShiny,
-      );
-
       const ballConfig = BALL_CONFIGS[ballType];
-      const count = getUserBallCount(user, ballType);
-      if (count <= 0) {
+      const result = await executeCatchAttempt({
+        user,
+        userId,
+        pokemon: encounter.pokemon,
+        captureRate: encounter.captureRate,
+        ballType,
+        fleeChance: this.fleeChance,
+        userDataSource: deps.userDataSource,
+        pokemonDataSource: deps.pokemonDataSource,
+        rateLimiter: deps.rateLimiter,
+        metrics: deps.metrics,
+        beforeDeduct: () => !encounter.isResolved,
+        onBeforeDeductSuccess: () => {
+          if (!encounter.hadInteraction) {
+            encounter.hadInteraction = true;
+            if (encounter.onInteraction) {
+              void Promise.resolve(encounter.onInteraction()).catch((error) => {
+                console.error("groupEncounter.onInteraction failed", {
+                  chatId: encounter.chatId,
+                  encounterId,
+                  error,
+                });
+              });
+            }
+          }
+        },
+        onCaught: () => {
+          encounter.isResolved = true;
+          this.clearTimer(encounterId);
+          this.activeEncounters.delete(encounterId);
+        },
+        onFled: () => {
+          encounter.isResolved = true;
+          this.clearTimer(encounterId);
+          this.activeEncounters.delete(encounterId);
+        },
+      });
+
+      if (result.status === "rate_limited") {
         await ctx.answerCallbackQuery({
-          text: `You don't have any ${ballConfig.name}s left! Check /bag or /daily.`,
+          text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
           show_alert: true,
         });
         return;
       }
 
-      if (deps.rateLimiter) {
-        deps.rateLimiter.hit(userId, "catch");
-      }
-
-      // Re-check after the awaits above: another attempt or the despawn timer may
-      // have resolved this encounter while our database lookups were in flight.
-      if (encounter.isResolved) {
+      if (result.status === "resolved") {
         await ctx.answerCallbackQuery({
           text: "Too late! Someone else just caught or scared it away!",
           show_alert: true,
@@ -396,10 +418,7 @@ export class GroupEncounterService {
         return;
       }
 
-      // Deduct ball from inventory atomically so concurrent throws cannot lose an update
-      // or drive a ball count negative.
-      const updatedUser = await deps.userDataSource.decrementBall(user, ballType);
-      if (!updatedUser) {
+      if (result.status === "no_balls") {
         await ctx.answerCallbackQuery({
           text: `You don't have any ${ballConfig.name}s left! Check /bag or /daily.`,
           show_alert: true,
@@ -407,42 +426,12 @@ export class GroupEncounterService {
         return;
       }
 
-      if (!encounter.hadInteraction) {
-        encounter.hadInteraction = true;
-        if (encounter.onInteraction) {
-          void Promise.resolve(encounter.onInteraction()).catch((error) => {
-            console.error("groupEncounter.onInteraction failed", {
-              chatId: encounter.chatId,
-              encounterId,
-              error,
-            });
-          });
-        }
-      }
-
-      const attempt = rollCatchAttempt(encounter.captureRate, ballType);
-
-      if (attempt.caught) {
-        // Synchronous atomic lock: instantly marks the encounter resolved and removes
-        // it from the active pool before any subsequent async database updates.
-        encounter.isResolved = true;
-        this.clearTimer(encounterId);
-        this.activeEncounters.delete(encounterId);
-
-        let destinationNotice = "";
-        if (doesExist) {
-          await deps.pokemonDataSource.updatePokemon(doesExist, {
-            timesCaught: doesExist.timesCaught + 1,
-          });
-        } else {
-          const party = user.party;
-          const goesToParty = party.length < MAX_PKMN_PARTY;
-          encounter.pokemon.isInParty = goesToParty;
-          await deps.pokemonDataSource.createPokemon(encounter.pokemon, user);
-          destinationNotice = goesToParty
-            ? ` (Added to party: ${party.length + 1}/${MAX_PKMN_PARTY})`
+      if (result.status === "caught") {
+        const destinationNotice = result.stacked
+          ? ""
+          : result.isInParty
+            ? ` (Added to party: ${result.partySize}/${MAX_PKMN_PARTY})`
             : " (Sent to PC Storage Box 📦)";
-        }
 
         await ctx.answerCallbackQuery({
           text: `🎉 Gotcha! You caught ${encounter.pokemon.name}!${destinationNotice}`,
@@ -468,14 +457,7 @@ export class GroupEncounterService {
         return;
       }
 
-      // Did not catch - check if wild Pokémon flees
-      const fled = Math.random() < this.fleeChance;
-      if (fled) {
-        // Synchronous atomic lock: marks encounter resolved upon fleeing so no further attempts can catch it
-        encounter.isResolved = true;
-        this.clearTimer(encounterId);
-        this.activeEncounters.delete(encounterId);
-
+      if (result.status === "fled") {
         await ctx.answerCallbackQuery({
           text: "💥 It broke free and fled into the wild! 💨",
           show_alert: true,
@@ -500,13 +482,10 @@ export class GroupEncounterService {
         return;
       }
 
-      // Broke free, but stayed!
       await ctx.answerCallbackQuery({
         text: `💥 Oh no! ${encounter.pokemon.name} broke free from the ${ballConfig.name}! Throw again!`,
       });
     } finally {
-      // Only release the reservation if the encounter is still live; a resolved
-      // encounter stays locked so no further throws can be accepted.
       if (!encounter.isResolved) {
         encounter.isBusy = false;
       }

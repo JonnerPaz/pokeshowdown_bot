@@ -102,6 +102,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         await groupEncounterService
           .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi })
           .then(async () => {
+            effectiveDeps.metrics?.recordEvent("group_spawn");
             if (effectiveDeps.groupChatDataSource) {
               await effectiveDeps.groupChatDataSource
                 .recordSpawn(chatId, new Date())

@@ -103,6 +103,7 @@ export class MainBot {
         groupChatDataSource: deps.groupChatDataSource,
         pokeApi: deps.pokeApi,
         rateLimiter: deps.rateLimiter,
+        metrics: deps.metrics,
         groupEncounterService: deps.groupEncounterService,
         generateAllowedUsername: deps.generateAllowedUsername,
       }),
