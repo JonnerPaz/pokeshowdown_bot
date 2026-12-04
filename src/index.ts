@@ -165,6 +165,7 @@ async function startup() {
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
     try {
       scheduledSpawns.stop();
+      botInstance.deps.groupEncounterService.clearActiveEncounters();
       if (mode === "polling") {
         await botInstance.bot.stop();
       }
