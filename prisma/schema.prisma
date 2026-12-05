@@ -56,3 +56,24 @@ model GroupChat {
   createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
   updatedAt              DateTime  @updatedAt @default(now()) @map("updated_at") @db.Timestamp(6)
 }
+
+model BattleMatch {
+  id                Int      @id @default(autoincrement())
+  roomCode          String   @map("room_code")
+  format            String
+  isCpu             Boolean  @default(false) @map("is_cpu")
+  player1TelegramId BigInt   @map("player1_telegram_id")
+  player1Username   String   @map("player1_username")
+  player1Team       Json     @map("player1_team") @db.Json
+  player2TelegramId BigInt?  @map("player2_telegram_id")
+  player2Username   String   @map("player2_username")
+  player2Team       Json     @map("player2_team") @db.Json
+  winnerTelegramId  BigInt?  @map("winner_telegram_id")
+  winnerSide        String?  @map("winner_side")
+  finishReason      String   @map("finish_reason")
+  turnsPlayed       Int      @default(0) @map("turns_played")
+  finishedAt        DateTime @default(now()) @map("finished_at") @db.Timestamp(6)
+
+  @@index([player1TelegramId, finishedAt(sort: Desc)])
+  @@index([player2TelegramId, finishedAt(sort: Desc)])
+}
