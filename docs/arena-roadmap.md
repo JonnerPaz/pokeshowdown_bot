@@ -69,11 +69,16 @@ calls during battles).
 - **Production migration DX:** Provide an ergonomic, zero-devDependencies migration
   runner or documented SQL preflight for bare-metal servers without `prisma` CLI.
 
-## 6. Gameplay Retention & Localization (Upcoming)
+## 6. Trainer Shop (Completed)
+
+- **Pokéball & Item Shop (`/shop` / `/tienda`):** Added `SHOP` command and
+  extensible catalog (`src/features/inventory/shop.config.ts`) with configurable
+  ball conversion rates (`5 Pokéballs → 1 Great Ball`, `5 Great Balls → 1 Ultra Ball`,
+  `20 Ultra Balls → 1 Master Ball`), inline purchase buttons, and atomic
+  `exchangeBalls` persistence.
+
+## 7. Full Bot Localization (Upcoming)
 
 - **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
   helper based on `ctx.from?.language_code` so bot replies match the localized
   command menus and Mini App UI.
-- **Pokéball crafting / exchange (`/craft`):** Allow trainers to convert surplus
-  standard Pokéballs into Great Balls and Ultra Balls.
-- **Paginated `/leaderboard`:** Add inline pagination beyond the global Top 10.

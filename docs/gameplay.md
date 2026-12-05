@@ -74,6 +74,13 @@ Master Balls.
 - A streak continues when the next claim happens within 48 hours.
 - Streak milestones add Ultra Balls, and longer milestones can add a Master Ball.
 
+`/shop` (`/tienda`) lets trainers exchange surplus balls for higher-tier Pokéballs
+using the interactive shop menu or `/shop <great|ultra|master> [qty]`:
+
+- 5 Pokéballs → 1 Great Ball
+- 5 Great Balls → 1 Ultra Ball
+- 20 Ultra Balls → 1 Master Ball
+
 ## Party, PC Box, and release
 
 Your active party holds up to **6 Pokémon**. New catches fill the party first;

@@ -25,6 +25,7 @@ Commands are lowercase and start with `/`. All commands live in
 | `/spawns`         | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
 | `/bag`            | `/mochila`         | View Pokéballs and the item inventory.                                 |
 | `/daily`          | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
+| `/shop`           | `/tienda`          | Exchange Pokéballs for Great, Ultra, or Master Balls.                  |
 
 ## Collection and progression
 
