@@ -60,6 +60,14 @@ With Docker Compose:
 docker compose up -d --build
 ```
 
+For bare-metal servers where `devDependencies` (and thus the `prisma` CLI) are
+not installed, apply pending SQL migrations directly using the bundled `pg`
+runner before starting `node dist/index.js`:
+
+```bash
+node scripts/migrate-sql.mjs   # or: pnpm run db:migrate
+```
+
 The production stack builds the bot image, starts PostgreSQL, waits for the
 database, applies Prisma migrations, and starts the process. Check:
 

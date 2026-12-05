@@ -7,12 +7,13 @@ domain, feature slices, the bot presentation layer, and the Mini App API/client.
 
 ```bash
 pnpm test                 # run the full suite once
+pnpm run test:coverage    # run the full suite with V8 coverage report
 pnpm vitest               # watch mode
 pnpm vitest run tests/domain/battleEngine.test.ts
 pnpm run typecheck        # TypeScript only
 pnpm lint                 # ESLint
 pnpm format:check         # Prettier, including docs
-pnpm run build:web        # verify the Mini App bundle
+pnpm run build            # verify both server (esbuild) and Mini App (Vite) bundles
 ```
 
 ## Test layout

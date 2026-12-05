@@ -59,7 +59,7 @@ calls during battles).
 - **Expanded client test suite:** Add unit tests covering `render.ts`, `i18n.ts`,
   `dom.ts`, `api.ts`, and `main.ts` state transitions in addition to `sse.ts`.
 
-## 5. CI/CD, Coverage & Developer Experience (Upcoming)
+## 5. CI/CD, Coverage & Developer Experience (Completed)
 
 - **Strict CI pipeline (`.github/workflows/ci.yml`):** Run full `pnpm run build`
   (server `esbuild` + web `vite`), `pnpm exec prisma validate`, dependency audit
