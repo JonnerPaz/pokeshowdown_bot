@@ -51,7 +51,7 @@ calls during battles).
   - Full Mini App stage HUD badges (weather pill, hazard chips, held item,
     confusion badge) and localized EN/ES playback captions.
 
-## 4. Match History & Client Test Coverage
+## 4. Match History & Client Test Coverage (Completed)
 
 - **Battle history (`BattleMatch`):** Add a Prisma model to persist completed
   matches (opponent, format, teams, winner, finish reason, timestamp) and expose

@@ -150,7 +150,7 @@ All routes below are under `/api`. Unless noted, they require the
 `/health` is public. The SSE route is authenticated by its ticket instead of the
 init-data header.
 
-### Profile response
+### Profile and match history responses
 
 `GET /api/me` returns the trainer, their party, and the bot username:
 
@@ -174,6 +174,11 @@ init-data header.
   "botUsername": "pokeshowdown_bot"
 }
 ```
+
+`GET /api/me/matches?limit=20` returns the caller's recent completed battles
+(up to 50), serialized from their perspective (`result`: `"win" | "loss" | "draw"`,
+`opponentUsername`, `myTeam`, `opponentTeam`, `format`, `isCpu`, `finishReason`,
+`turnsPlayed`, and `finishedAt`).
 
 ### Room DTO
 

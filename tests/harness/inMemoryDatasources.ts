@@ -1,3 +1,4 @@
+import type { BattleMatchDataSource } from "../../src/domain/datasource/battleMatch.datasource.js";
 import type {
   GroupChatDataSource,
   GroupChatStats,
@@ -8,6 +9,7 @@ import type {
   UserDataSource,
 } from "../../src/domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
+import { BattleMatchEntity } from "../../src/domain/entities/battleMatch.entity.js";
 import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
@@ -662,6 +664,50 @@ export class InMemoryGroupChatDataSource implements GroupChatDataSource {
 
   public clear(): void {
     this.groups.clear();
+    this.nextId = 1;
+  }
+}
+
+export class InMemoryBattleMatchDataSource implements BattleMatchDataSource {
+  public matches: BattleMatchEntity[] = [];
+  private nextId = 1;
+
+  public async recordMatch(match: BattleMatchEntity): Promise<BattleMatchEntity> {
+    const created = new BattleMatchEntity({
+      id: match.id ?? this.nextId++,
+      roomCode: match.roomCode,
+      format: match.format,
+      isCpu: match.isCpu,
+      player1TelegramId: match.player1TelegramId,
+      player1Username: match.player1Username,
+      player1Team: match.player1Team,
+      player2TelegramId: match.player2TelegramId,
+      player2Username: match.player2Username,
+      player2Team: match.player2Team,
+      winnerTelegramId: match.winnerTelegramId,
+      winnerSide: match.winnerSide,
+      finishReason: match.finishReason,
+      turnsPlayed: match.turnsPlayed,
+      finishedAt: match.finishedAt,
+    });
+    this.matches.push(created);
+    return created;
+  }
+
+  public async findRecentByTelegramId(
+    telegramId: number | bigint,
+    limit: number = 20,
+  ): Promise<BattleMatchEntity[]> {
+    const id = BigInt(telegramId);
+    const bounded = Math.max(1, Math.min(50, limit));
+    return this.matches
+      .filter((m) => m.player1TelegramId === id || m.player2TelegramId === id)
+      .sort((a, b) => b.finishedAt.getTime() - a.finishedAt.getTime())
+      .slice(0, bounded);
+  }
+
+  public clear(): void {
+    this.matches = [];
     this.nextId = 1;
   }
 }
