@@ -66,6 +66,10 @@ const state: AppState = {
   statsInspectSide: null,
   soundMuted: sound.isMuted(),
   playback: null,
+  historyOpen: false,
+  historyLoading: false,
+  historyError: null,
+  historyMatches: null,
 };
 
 let stopStream: (() => void) | null = null;
@@ -250,6 +254,22 @@ async function boot(): Promise<void> {
 }
 
 type BusyResult<T> = { ok: true; value: T } | { ok: false };
+
+async function loadMatchHistory(): Promise<void> {
+  if (state.historyLoading) return;
+  state.historyLoading = true;
+  state.historyError = null;
+  render();
+
+  try {
+    state.historyMatches = await api.getMatchHistory(20);
+  } catch (error) {
+    state.historyError = messageFor(error);
+  } finally {
+    state.historyLoading = false;
+    render();
+  }
+}
 
 async function withBusy<T>(operation: () => Promise<T>): Promise<BusyResult<T>> {
   if (state.busy) return { ok: false };
@@ -954,7 +974,20 @@ function handleCommand(command: string, element: HTMLElement): void {
       break;
     case "home":
       sound.play("tap");
+      state.historyMatches = null;
       goHome();
+      break;
+    case "toggle-history":
+      sound.play("tap");
+      state.historyOpen = !state.historyOpen;
+      render();
+      if (state.historyOpen && state.historyMatches === null && !state.historyLoading) {
+        void loadMatchHistory();
+      }
+      break;
+    case "refresh-history":
+      sound.play("tap");
+      void loadMatchHistory();
       break;
     default:
       break;

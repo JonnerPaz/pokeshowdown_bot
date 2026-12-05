@@ -192,6 +192,14 @@ const en = {
   logConfusionInflicted: "{target} became confused!",
   logConfusionHit: "{pokemon} hurt itself in confusion (-{damage} HP)!",
   logConfusionCured: "{pokemon} snapped out of confusion!",
+  matchHistoryTitle: "Match History",
+  matchHistoryToggle: "History",
+  matchHistoryLoading: "Loading recent matches...",
+  matchHistoryEmpty: "No completed battles recorded yet.",
+  matchHistoryWin: "WIN",
+  matchHistoryLoss: "LOSS",
+  matchHistoryDraw: "DRAW",
+  matchHistoryTurns: "{turns} turns",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -389,6 +397,14 @@ const es: Record<TranslationKey, string> = {
   logConfusionInflicted: "{target} quedo confuso!",
   logConfusionHit: "{pokemon} se hirio a si mismo en su confusion (-{damage} PS)!",
   logConfusionCured: "{pokemon} salio de la confusion!",
+  matchHistoryTitle: "Historial de combates",
+  matchHistoryToggle: "Historial",
+  matchHistoryLoading: "Cargando partidas recientes...",
+  matchHistoryEmpty: "Aun no hay combates terminados.",
+  matchHistoryWin: "VICTORIA",
+  matchHistoryLoss: "DERROTA",
+  matchHistoryDraw: "EMPATE",
+  matchHistoryTurns: "{turns} rondas",
 };
 
 const dictionaries: Record<Language, Record<TranslationKey, string>> = { en, es };

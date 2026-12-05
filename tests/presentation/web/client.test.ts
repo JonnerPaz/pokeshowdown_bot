@@ -269,6 +269,10 @@ describe("mini app renderer & localized logs", () => {
       statsInspectSide: null,
       soundMuted: false,
       playback: null,
+      historyOpen: false,
+      historyLoading: false,
+      historyError: null,
+      historyMatches: null,
     };
 
     const lobbyHtml = renderScreen(baseState, t);

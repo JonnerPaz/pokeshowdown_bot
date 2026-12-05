@@ -2,7 +2,7 @@
 
 import type { BattleAction, BattleEvent, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
-import type { SerializedProfile } from "../serialize.js";
+import type { SerializedBattleMatch, SerializedProfile } from "../serialize.js";
 
 export interface ApiErrorBody {
   error?: {
@@ -41,6 +41,10 @@ interface TicketEnvelope {
   ticket: string;
 }
 
+interface MatchHistoryEnvelope {
+  matches: SerializedBattleMatch[];
+}
+
 export type QuickMatchResponse =
   | { status: "idle" }
   | { status: "queued"; format: BattleFormat }
@@ -55,6 +59,13 @@ export class ArenaApi {
 
   public getProfile(): Promise<SerializedProfile> {
     return this.request<SerializedProfile>("/me");
+  }
+
+  public async getMatchHistory(limit: number = 20): Promise<SerializedBattleMatch[]> {
+    const body = await this.request<MatchHistoryEnvelope>(
+      `/me/matches?limit=${encodeURIComponent(String(limit))}`,
+    );
+    return body.matches;
   }
 
   public async getCurrentRoom(): Promise<ArenaRoomDto | null> {

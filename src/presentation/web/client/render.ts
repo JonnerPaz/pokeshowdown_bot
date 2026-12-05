@@ -16,7 +16,7 @@ import type {
   ArenaRoomDto,
 } from "../../../features/arena/arena.serializer.js";
 import type { ArenaFinishReason } from "../../../features/arena/arena.types.js";
-import type { SerializedPokemon, SerializedProfile } from "../serialize.js";
+import type { SerializedBattleMatch, SerializedPokemon, SerializedProfile } from "../serialize.js";
 import { escapeHtml, initialOf, spriteImg, stripBattleMarkdown, typeChips } from "./dom.js";
 import type { TranslationKey, Translator } from "./i18n.js";
 import { moveCategoryIcon, pokeballIcon, uiIcon } from "./icons.js";
@@ -150,6 +150,72 @@ function renderPartyDock(party: SerializedPokemon[], t: Translator): string {
   return `<div class="party-dock" aria-label="${escapeHtml(t("party"))}">${slots.join("")}</div>`;
 }
 
+function formatTeamList(
+  team: Array<{ name: string; nickname?: string | null | undefined; isShiny: boolean }>,
+): string {
+  return team
+    .map((m) => {
+      const label = m.nickname ? m.nickname : m.name;
+      return `${escapeHtml(label)}${m.isShiny ? " ✨" : ""}`;
+    })
+    .join(", ");
+}
+
+function renderMatchHistoryPanel(state: AppState, t: Translator): string {
+  const toggleLabel = state.historyOpen
+    ? `▾ ${t("matchHistoryTitle")}`
+    : `▸ ${t("matchHistoryTitle")}`;
+
+  if (!state.historyOpen) {
+    return `<section class="rpg-box history-box">
+      <button type="button" class="btn btn-ghost btn-block" data-command="toggle-history">${escapeHtml(toggleLabel)}</button>
+    </section>`;
+  }
+
+  let bodyHtml: string;
+  if (state.historyLoading && !state.historyMatches) {
+    bodyHtml = `<p class="muted center">${escapeHtml(t("matchHistoryLoading"))}</p>`;
+  } else if (state.historyError) {
+    bodyHtml = `<p class="notice">${escapeHtml(state.historyError)}</p>`;
+  } else if (!state.historyMatches || state.historyMatches.length === 0) {
+    bodyHtml = `<p class="muted center">${escapeHtml(t("matchHistoryEmpty"))}</p>`;
+  } else {
+    const items = state.historyMatches.map((match: SerializedBattleMatch) => {
+      const badgeKey =
+        match.result === "win"
+          ? "matchHistoryWin"
+          : match.result === "loss"
+            ? "matchHistoryLoss"
+            : "matchHistoryDraw";
+      const badgeClass =
+        match.result === "win" ? "is-win" : match.result === "loss" ? "is-loss" : "is-draw";
+      const opponent = match.isCpu ? "CPU" : `@${escapeHtml(match.opponentUsername)}`;
+      const dateStr = match.finishedAt.slice(0, 10);
+      return `<li class="history-item">
+        <div class="history-top">
+          <span class="history-badge ${badgeClass}">${escapeHtml(t(badgeKey))}</span>
+          <strong class="history-vs">vs ${opponent}</strong>
+          <span class="history-meta">${escapeHtml(match.format)}${match.isCpu ? " · CPU" : ""} · ${escapeHtml(t("matchHistoryTurns", { turns: match.turnsPlayed }))}</span>
+        </div>
+        <div class="history-teams">
+          <span>${escapeHtml(t("you"))}: ${formatTeamList(match.myTeam)}</span>
+          <span>${escapeHtml(t("rival"))}: ${formatTeamList(match.opponentTeam)}</span>
+        </div>
+        <div class="history-date">${escapeHtml(dateStr)}</div>
+      </li>`;
+    });
+    bodyHtml = `<ul class="history-list">${items.join("")}</ul>`;
+  }
+
+  return `<section class="rpg-box history-box">
+    <div class="section-head">
+      <button type="button" class="btn btn-ghost btn-sm" data-command="toggle-history">${escapeHtml(toggleLabel)}</button>
+      <button type="button" class="btn btn-ghost btn-sm" data-command="refresh-history" ${state.historyLoading ? "disabled" : ""}>↻</button>
+    </div>
+    ${bodyHtml}
+  </section>`;
+}
+
 function renderHome(state: AppState, t: Translator): string {
   const profile = state.profile;
   if (!profile) return renderLoading(t);
@@ -233,7 +299,9 @@ function renderHome(state: AppState, t: Translator): string {
         >
         <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>${escapeHtml(t("join"))}</button>
       </form>
-    </section>`;
+    </section>
+
+    ${renderMatchHistoryPanel(state, t)}`;
 
   return shell(state, t, content, { title: t("appTitle") });
 }
