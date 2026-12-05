@@ -21,6 +21,8 @@ import type {
   BattlePokemonStats,
   TrainerBattleProfile,
 } from "../../domain/battle/types.js";
+import type { BattleMatchDataSource } from "../../domain/datasource/battleMatch.datasource.js";
+import { BattleMatchEntity } from "../../domain/entities/battleMatch.entity.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { ArenaRoomStore } from "./arena.store.js";
@@ -92,6 +94,7 @@ export interface ArenaBattlePort {
 
 export interface ArenaServiceOptions {
   battleService: ArenaBattlePort;
+  battleMatchDataSource?: BattleMatchDataSource | undefined;
   /** Used only to break speed ties, roll accuracy/crits/damage. Injectable for tests. */
   rng?: (() => number) | undefined;
   now?: (() => number) | undefined;
@@ -110,6 +113,7 @@ export class ArenaService {
   private readonly dailyRewardCounts = new Map<string, number>();
   private readonly pairRewardCooldowns = new Map<string, number>();
   private readonly battleService: ArenaBattlePort;
+  private readonly battleMatchDataSource?: BattleMatchDataSource | undefined;
   private readonly rng: () => number;
   private readonly now: () => number;
   private readonly turnTimeoutMs: number;
@@ -123,6 +127,7 @@ export class ArenaService {
 
   constructor(options: ArenaServiceOptions) {
     this.battleService = options.battleService;
+    this.battleMatchDataSource = options.battleMatchDataSource;
     this.rng = options.rng ?? Math.random;
     this.now = options.now ?? Date.now;
     this.turnTimeoutMs = options.turnTimeoutMs ?? ARENA_DEFAULT_TURN_TIMEOUT_MS;
@@ -873,6 +878,8 @@ export class ArenaService {
       mvpCatchBoost: shouldRank && room.rankingRecorded ? 1 : 0,
     });
 
+    await this.recordFinishedMatch(room, reason, winnerTelegramId);
+
     this.emit({ type: "finished", room });
 
     if (this.onFinished) {
@@ -901,6 +908,59 @@ export class ArenaService {
           ? record.upgradedPokemon.name
           : undefined;
     return { winnerWins, upgradedPokemonName };
+  }
+
+  private async recordFinishedMatch(
+    room: ArenaRoom,
+    reason: ArenaFinishReason,
+    winnerTelegramId: number | null,
+  ): Promise<void> {
+    if (!this.battleMatchDataSource) return;
+    const p1 = room.participants[0];
+    const p2 = room.participants[1];
+    if (!p1 || !p2) return;
+
+    const toSnapshot = (team: ArenaParticipant["team"]) =>
+      (team ?? []).map((mon) => ({
+        name: mon.name,
+        nickname: mon.nickname ?? null,
+        isShiny: Boolean(mon.isShiny),
+      }));
+
+    const winnerSide =
+      winnerTelegramId === null
+        ? null
+        : winnerTelegramId === p1.telegramId
+          ? "player1"
+          : winnerTelegramId === p2.telegramId
+            ? "player2"
+            : null;
+
+    try {
+      await this.battleMatchDataSource.recordMatch(
+        new BattleMatchEntity({
+          roomCode: room.code,
+          format: room.format,
+          isCpu: room.mode === "cpu",
+          player1TelegramId: BigInt(p1.telegramId),
+          player1Username: p1.username,
+          player1Team: toSnapshot(p1.team),
+          player2TelegramId: room.mode === "cpu" ? null : BigInt(p2.telegramId),
+          player2Username: p2.username,
+          player2Team: toSnapshot(p2.team),
+          winnerTelegramId:
+            winnerTelegramId !== null && (room.mode !== "cpu" || winnerTelegramId === p1.telegramId)
+              ? BigInt(winnerTelegramId)
+              : null,
+          winnerSide,
+          finishReason: reason,
+          turnsPlayed: room.state?.turnCount ?? 0,
+          finishedAt: new Date(room.updatedAt || this.now()),
+        }),
+      );
+    } catch (error) {
+      this.logger.error("arena battle match history insert failed", { error, code: room.code });
+    }
   }
 
   private async applyVictoryRewards(

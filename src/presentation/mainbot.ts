@@ -3,6 +3,7 @@ import { commands, LanguageCodes } from "@grammyjs/commands";
 import { conversations } from "@grammyjs/conversations";
 import { Bot, type BotConfig } from "grammy";
 
+import type { BattleMatchDataSource } from "../domain/datasource/battleMatch.datasource.js";
 import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
@@ -31,6 +32,7 @@ export interface MainBotOptions {
   userDatasource?: UserDataSource | undefined;
   pokemonDatasource?: PokemonDataSource | undefined;
   groupChatDatasource?: GroupChatDataSource | undefined;
+  battleMatchDatasource?: BattleMatchDataSource | undefined;
   pokeApi?: PokeApiService | undefined;
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
@@ -65,6 +67,7 @@ export class MainBot {
       userDataSource: options.userDatasource,
       pokemonDataSource: options.pokemonDatasource,
       groupChatDataSource: options.groupChatDatasource,
+      battleMatchDataSource: options.battleMatchDatasource,
       pokeApi: options.pokeApi,
       rateLimiter: options.rateLimiter,
       battleService: options.battleService,

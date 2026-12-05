@@ -82,7 +82,13 @@ export function createWebApp(options: WebAppOptions): Router {
     }),
   );
 
-  router.use("/api", createMeRouter({ botUsername: options.botUsername }));
+  router.use(
+    "/api",
+    createMeRouter({
+      botUsername: options.botUsername,
+      battleMatchDataSource: options.deps.battleMatchDataSource,
+    }),
+  );
 
   router.use("/api/battles", createBattlesRouter({ arena: options.arena, ticketKey }));
 

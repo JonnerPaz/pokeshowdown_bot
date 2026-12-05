@@ -1,3 +1,9 @@
+import type { BattleFormat } from "../../domain/battle/types.js";
+import type {
+  BattleMatchEntity,
+  BattleMatchFinishReason,
+  MatchTeamMemberSnapshot,
+} from "../../domain/entities/battleMatch.entity.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 
@@ -37,6 +43,22 @@ export interface SerializedProfile {
   user: SerializedUser;
   party: SerializedPokemon[];
   botUsername: string | null;
+}
+
+export type MatchResultForViewer = "win" | "loss" | "draw";
+
+export interface SerializedBattleMatch {
+  id: number | null;
+  roomCode: string;
+  format: BattleFormat;
+  isCpu: boolean;
+  result: MatchResultForViewer;
+  opponentUsername: string;
+  myTeam: MatchTeamMemberSnapshot[];
+  opponentTeam: MatchTeamMemberSnapshot[];
+  finishReason: BattleMatchFinishReason;
+  turnsPlayed: number;
+  finishedAt: string;
 }
 
 export function serializePokemon(pokemon: PokemonEntity): SerializedPokemon {
@@ -79,5 +101,37 @@ export function serializeProfile(
     user: serializeUser(user),
     party: user.party.map(serializePokemon),
     botUsername,
+  };
+}
+
+export function serializeBattleMatchForUser(
+  match: BattleMatchEntity,
+  viewerTelegramId: number | bigint,
+): SerializedBattleMatch {
+  const viewerId = BigInt(viewerTelegramId);
+  const viewerIsPlayer1 = match.player1TelegramId === viewerId;
+  const myTeam = viewerIsPlayer1 ? match.player1Team : match.player2Team;
+  const opponentTeam = viewerIsPlayer1 ? match.player2Team : match.player1Team;
+  const opponentUsername = viewerIsPlayer1 ? match.player2Username : match.player1Username;
+
+  let result: MatchResultForViewer = "draw";
+  if (match.winnerSide !== null) {
+    const wonAsP1 = viewerIsPlayer1 && match.winnerSide === "player1";
+    const wonAsP2 = !viewerIsPlayer1 && match.winnerSide === "player2";
+    result = wonAsP1 || wonAsP2 ? "win" : "loss";
+  }
+
+  return {
+    id: match.id,
+    roomCode: match.roomCode,
+    format: match.format,
+    isCpu: match.isCpu,
+    result,
+    opponentUsername,
+    myTeam: myTeam.map((m) => ({ ...m })),
+    opponentTeam: opponentTeam.map((m) => ({ ...m })),
+    finishReason: match.finishReason,
+    turnsPlayed: match.turnsPlayed,
+    finishedAt: match.finishedAt.toISOString(),
   };
 }
