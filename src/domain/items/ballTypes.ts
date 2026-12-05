@@ -1,6 +1,7 @@
 import type { UserEntity } from "../entities/users.entity.js";
 
 export type BallType = "pokeball" | "greatball" | "ultraball" | "masterball";
+export type BallUserField = "pokeballs" | "greatballs" | "ultraballs" | "masterballs";
 
 export interface BallConfig {
   id: BallType;
@@ -108,9 +109,7 @@ export function getUserBallCount(user: UserEntity, ballType: BallType): number {
   }
 }
 
-export function getBallUserField(
-  ballType: BallType,
-): "pokeballs" | "greatballs" | "ultraballs" | "masterballs" {
+export function getBallUserField(ballType: BallType): BallUserField {
   switch (ballType) {
     case "pokeball":
       return "pokeballs";

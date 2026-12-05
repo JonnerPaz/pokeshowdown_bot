@@ -1,5 +1,9 @@
 import { prisma } from "../../data/postgres/index.js";
-import { type DailyClaimParams, UserDataSource } from "../../domain/datasource/user.datasource.js";
+import {
+  type DailyClaimParams,
+  type ExchangeBallsParams,
+  UserDataSource,
+} from "../../domain/datasource/user.datasource.js";
 import { UserEntity } from "../../domain/entities/users.entity.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../domain/items/ballTypes.js";
@@ -240,6 +244,33 @@ export class UserDataSourceImpl implements UserDataSource {
     });
 
     return result.count > 0;
+  }
+
+  public async exchangeBalls(
+    telegramId: number | bigint,
+    params: ExchangeBallsParams,
+  ): Promise<UserEntity | null> {
+    if (params.costAmount <= 0 || params.rewardAmount <= 0) {
+      return null;
+    }
+
+    const result = await prisma.user.updateMany({
+      where: {
+        telegramId: BigInt(telegramId),
+        [params.costField]: { gte: params.costAmount },
+      },
+      data: {
+        [params.costField]: { decrement: params.costAmount },
+        [params.rewardField]: { increment: params.rewardAmount },
+        updatedAt: new Date(),
+      },
+    });
+
+    if (result.count === 0) {
+      return null;
+    }
+
+    return this.findUserByTelegramId(telegramId);
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {

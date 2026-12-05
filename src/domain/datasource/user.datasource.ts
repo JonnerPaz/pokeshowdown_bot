@@ -1,5 +1,12 @@
 import type { UserEntity } from "../entities/users.entity.js";
-import type { BallType } from "../items/ballTypes.js";
+import type { BallType, BallUserField } from "../items/ballTypes.js";
+
+export interface ExchangeBallsParams {
+  costField: BallUserField;
+  costAmount: number;
+  rewardField: BallUserField;
+  rewardAmount: number;
+}
 
 export interface DailyClaimParams {
   now: Date;
@@ -43,6 +50,15 @@ export abstract class UserDataSource {
    * Returns `false` if a concurrent claim already consumed the cooldown window.
    */
   abstract claimDaily(telegramId: number | bigint, params: DailyClaimParams): Promise<boolean>;
+  /**
+   * Atomically exchanges `costAmount` of `costField` for `rewardAmount` of
+   * `rewardField` when the user has sufficient balance. Returns `null` if the
+   * user does not exist or has insufficient balls.
+   */
+  abstract exchangeBalls(
+    telegramId: number | bigint,
+    params: ExchangeBallsParams,
+  ): Promise<UserEntity | null>;
   abstract getLeaderboard(limit?: number): Promise<UserEntity[]>;
   abstract countUsers(): Promise<number>;
   abstract deleteUserByTelegramId(telegramId: number | bigint): Promise<void>;
