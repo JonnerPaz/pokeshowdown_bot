@@ -2,8 +2,17 @@ import { Composer } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
+import { BALL_CONFIGS, getBallUserField, getUserBallCount } from "../../domain/items/ballTypes.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
-import { DAILY_COOLDOWN_MS, formatBagMessage, processDailyClaim } from "./inventory.service.js";
+import {
+  buildShopKeyboard,
+  DAILY_COOLDOWN_MS,
+  formatBagMessage,
+  formatShopMessage,
+  parseShopPurchaseArgs,
+  processDailyClaim,
+} from "./inventory.service.js";
+import { findShopItemById } from "./shop.config.js";
 
 export interface InventoryFeatureDeps {
   userDataSource: UserDataSource;
@@ -92,6 +101,110 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
     } finally {
       dailyInFlight.delete(userId);
     }
+  });
+
+  registerFeatureCommand(commandGroup, "SHOP", async (ctx) => {
+    if (!ctx.from) return;
+    const user = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
+    if (!user) {
+      await ctx.reply("You are not registered! Use /register to get started.");
+      return;
+    }
+
+    const parsed = parseShopPurchaseArgs(ctx.message?.text ?? "");
+    if (parsed.kind === "menu") {
+      await ctx.reply(formatShopMessage(user), {
+        parse_mode: "Markdown",
+        reply_markup: buildShopKeyboard(ctx.from.id),
+      });
+      return;
+    }
+
+    if (parsed.kind === "error") {
+      await ctx.reply(parsed.message);
+      return;
+    }
+
+    const { item, quantity } = parsed;
+    const costAmount = item.cost.amount * quantity;
+    const rewardAmount = item.reward.amount * quantity;
+    const costConfig = BALL_CONFIGS[item.cost.ballType];
+
+    const updated = await deps.userDataSource.exchangeBalls(ctx.from.id, {
+      costField: getBallUserField(item.cost.ballType),
+      costAmount,
+      rewardField: getBallUserField(item.reward.ballType),
+      rewardAmount,
+    });
+
+    if (!updated) {
+      const current = getUserBallCount(user, item.cost.ballType);
+      await ctx.reply(
+        `❌ Not enough ${costConfig.emoji} ${costConfig.name}s! You need ${costAmount}, but you have ${current}.`,
+      );
+      return;
+    }
+
+    await ctx.reply(
+      formatShopMessage(updated, `✅ Purchased ${rewardAmount} ${item.emoji} ${item.name}(s)!`),
+      {
+        parse_mode: "Markdown",
+        reply_markup: buildShopKeyboard(ctx.from.id),
+      },
+    );
+  });
+
+  feature.callbackQuery(/^shop:buy:([^:]+):(\d+)$/, async (ctx) => {
+    const itemId = ctx.match[1];
+    const callerId = Number(ctx.match[2]);
+    if (!ctx.from || !itemId) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "This shop menu belongs to another trainer! Use /shop to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const item = findShopItemById(itemId);
+    if (!item) {
+      await ctx.answerCallbackQuery({ text: "Unknown shop item.", show_alert: true });
+      return;
+    }
+
+    const costConfig = BALL_CONFIGS[item.cost.ballType];
+    const updated = await deps.userDataSource.exchangeBalls(ctx.from.id, {
+      costField: getBallUserField(item.cost.ballType),
+      costAmount: item.cost.amount,
+      rewardField: getBallUserField(item.reward.ballType),
+      rewardAmount: item.reward.amount,
+    });
+
+    if (!updated) {
+      await ctx.answerCallbackQuery({
+        text: `Not enough ${costConfig.name}s! You need ${item.cost.amount} ${costConfig.emoji}.`,
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery({
+      text: `Purchased ${item.reward.amount} ${item.name}!`,
+    });
+
+    await ctx
+      .editMessageText(
+        formatShopMessage(
+          updated,
+          `✅ Purchased ${item.reward.amount} ${item.emoji} ${item.name}!`,
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: buildShopKeyboard(ctx.from.id),
+        },
+      )
+      .catch(() => {});
   });
 
   feature.use(commandGroup.middleware());

@@ -142,6 +142,16 @@ export const userCommands = {
       description: "Reclama tus Pokeballs diarias y bono de racha",
     },
   },
+  SHOP: {
+    [LanguageCodes.English]: {
+      command: "shop",
+      description: "Exchange Pokeballs for Great, Ultra, or Master Balls",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "tienda",
+      description: "Intercambia Pokeballs por Great, Ultra o Master Balls",
+    },
+  },
   PROFILE: {
     [LanguageCodes.English]: {
       command: "profile",

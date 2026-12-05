@@ -1,5 +1,9 @@
+import { InlineKeyboard } from "grammy";
+
 import type { UserEntity } from "../../domain/entities/users.entity.js";
+import { BALL_CONFIGS } from "../../domain/items/ballTypes.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
+import { MAX_SHOP_QUANTITY, resolveShopItem, SHOP_ITEMS, type ShopItem } from "./shop.config.js";
 
 export interface DailyRewards {
   pokeballs: number;
@@ -108,4 +112,87 @@ export function formatBagMessage(user: UserEntity, now: Date = new Date()): stri
     `🎁 Status: ${dailyStatus}\n` +
     `🔥 Streak: ${user.dailyStreak} day(s)`
   );
+}
+
+export type ParsedShopArgs =
+  | { kind: "menu" }
+  | { kind: "purchase"; item: ShopItem; quantity: number }
+  | { kind: "error"; message: string };
+
+export function parseShopPurchaseArgs(rawText: string): ParsedShopArgs {
+  const parts = rawText.trim().split(/\s+/).slice(1);
+  if (parts.length === 0) {
+    return { kind: "menu" };
+  }
+
+  const firstLower = parts[0]?.toLowerCase() ?? "";
+  const tokens = firstLower === "buy" || firstLower === "comprar" ? parts.slice(1) : parts;
+
+  if (tokens.length === 0) {
+    return { kind: "menu" };
+  }
+
+  const itemToken = tokens[0] ?? "";
+  const item = resolveShopItem(itemToken);
+  if (!item) {
+    return {
+      kind: "error",
+      message:
+        "Unknown shop item. Available items: great, ultra, master. Use /shop to view prices.",
+    };
+  }
+
+  if (tokens.length === 1) {
+    return { kind: "purchase", item, quantity: 1 };
+  }
+
+  const qtyRaw = tokens[1] ?? "";
+  if (!/^\d+$/.test(qtyRaw)) {
+    return {
+      kind: "error",
+      message: `Quantity must be a positive whole number (1–${MAX_SHOP_QUANTITY}).`,
+    };
+  }
+
+  const quantity = Number(qtyRaw);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_SHOP_QUANTITY) {
+    return {
+      kind: "error",
+      message: `Quantity must be between 1 and ${MAX_SHOP_QUANTITY}.`,
+    };
+  }
+
+  return { kind: "purchase", item, quantity };
+}
+
+export function formatShopMessage(user: UserEntity, statusLine?: string): string {
+  const username = escapeMarkdown(user.username);
+  const catalogLines = SHOP_ITEMS.map((item) => {
+    const costConfig = BALL_CONFIGS[item.cost.ballType];
+    const rewardConfig = BALL_CONFIGS[item.reward.ballType];
+    return `• ${item.emoji} *${item.name}* — ${item.cost.amount} ${costConfig.emoji} ${costConfig.name}s → ${item.reward.amount} ${rewardConfig.emoji}`;
+  });
+
+  const footer = statusLine ? `\n\n${statusLine}` : "";
+
+  return (
+    `🏪 *Trainer Shop* — @${username}\n\n` +
+    `*Your Balls:*\n` +
+    `🔴 Pokéball: ${user.pokeballs}  •  🔵 Great: ${user.greatballs}\n` +
+    `🟡 Ultra: ${user.ultraballs}  •  🟣 Master: ${user.masterballs}\n\n` +
+    `*Exchange Rates:*\n` +
+    `${catalogLines.join("\n")}\n\n` +
+    `Tap a button below or use \`/shop <great|ultra|master> [qty]\`${footer}`
+  );
+}
+
+export function buildShopKeyboard(callerId: number): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  for (const item of SHOP_ITEMS) {
+    const costConfig = BALL_CONFIGS[item.cost.ballType];
+    const rewardConfig = BALL_CONFIGS[item.reward.ballType];
+    const label = `${item.emoji} ${item.name} (${item.cost.amount} ${costConfig.emoji} → ${item.reward.amount} ${rewardConfig.emoji})`;
+    keyboard.text(label, `shop:buy:${item.id}:${callerId}`).row();
+  }
+  return keyboard;
 }
