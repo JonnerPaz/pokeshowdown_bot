@@ -6,6 +6,7 @@ import type {
 } from "../../src/domain/datasource/groupChat.datasource.js";
 import type {
   DailyClaimParams,
+  ExchangeBallsParams,
   UserDataSource,
 } from "../../src/domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
@@ -190,6 +191,59 @@ export class InMemoryUserDataSource implements UserDataSource {
     });
     this.users.set(existing.id, updated);
     return true;
+  }
+
+  public async exchangeBalls(
+    telegramId: number | bigint,
+    params: ExchangeBallsParams,
+  ): Promise<UserEntity | null> {
+    if (params.costAmount <= 0 || params.rewardAmount <= 0) {
+      return null;
+    }
+
+    const targetBigInt = BigInt(telegramId);
+    let existing: UserEntity | undefined;
+    for (const user of this.users.values()) {
+      if (user.telegramId !== null && BigInt(user.telegramId) === targetBigInt) {
+        existing = user;
+        break;
+      }
+    }
+    if (!existing || existing.id === null) {
+      return null;
+    }
+    if (existing[params.costField] < params.costAmount) {
+      return null;
+    }
+
+    const nextCounts = {
+      pokeballs: existing.pokeballs,
+      greatballs: existing.greatballs,
+      ultraballs: existing.ultraballs,
+      masterballs: existing.masterballs,
+    };
+    nextCounts[params.costField] -= params.costAmount;
+    nextCounts[params.rewardField] += params.rewardAmount;
+
+    const updated = new UserEntity({
+      id: existing.id,
+      telegramId: existing.telegramId,
+      username: existing.username,
+      createdAt: existing.createdAt,
+      updatedAt: new Date(),
+      pokemons: existing.pokemons,
+      pokeballs: nextCounts.pokeballs,
+      greatballs: nextCounts.greatballs,
+      ultraballs: nextCounts.ultraballs,
+      masterballs: nextCounts.masterballs,
+      lastDailyAt: existing.lastDailyAt,
+      dailyStreak: existing.dailyStreak,
+      wins: existing.wins,
+      losses: existing.losses,
+      buddyPokemonId: existing.buddyPokemonId,
+    });
+    this.users.set(existing.id, updated);
+    return updated;
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
