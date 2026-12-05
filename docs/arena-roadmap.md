@@ -82,3 +82,79 @@ calls during battles).
 - **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
   helper based on `ctx.from?.language_code` so bot replies match the localized
   command menus and Mini App UI.
+
+## 8. PC Box Filters & Batch Release (Upcoming)
+
+- **Filtered `/box` search:** Filter stored Pokémon by type, shiny status, and
+  partial name/nickname—combinable via command arguments (e.g. `/box fire shiny`)
+  and interactive toggle buttons inside the `/box` carousel.
+- **Batch release:** Multi-select or filter-based bulk release flow showing a
+  preview of affected Pokémon and total Pokéball rewards, with 2-step
+  confirmation and strict safety guards (never release the last Pokémon, protect
+  the active buddy, and require explicit confirmation before releasing shinies).
+
+## 9. Battle Team Presets (Upcoming)
+
+- **Persisted presets (`TeamPreset` in Prisma):** Allow each trainer to save up
+  to **3 team presets** (name, format `3v3`/`6v6`, ordered `pokemonIds`).
+- **Bot & Mini App management:** Commands to save the current party as a preset,
+  load a preset into the active party (validating ownership and the 6-Pokémon
+  limit), rename, and delete presets, plus a quick preset picker in the Mini App
+  Arena lobby.
+
+## 10. Spectator Reactions in Live Battles (Upcoming)
+
+- **Open spectator chat/reactions over SSE:** Add `POST /api/battles/:code/reactions`
+  allowing spectators to send any emoji or short message (length-capped and
+  HTML-escaped) with a per-spectator cooldown to prevent spam, broadcast as
+  ephemeral SSE events without mutating `BattleEngine` state or writing to DB.
+- **Spectator HUD:** Input/reaction bar in spectator mode and animated floating
+  reaction/message bubbles on the battle stage with a mute/hide toggle.
+
+## 11. Group Tournaments — Bracket 4 / 8 (Upcoming)
+
+- **Group-scoped admin governance:**
+  - Only **Telegram group administrators** (verified via Telegram chat admin
+    status) can create, start, or cancel a tournament in that group.
+  - Strictly **1 active tournament per group (`chatId`)**: creating a new
+    tournament is rejected while another is in registration or in progress in the
+    same chat.
+- **Tournament rules & lifecycle (4 or 8 players, `3v3`/`6v6`):**
+  - **5-minute registration window:** Players join/leave via inline buttons; the
+    starting admin can begin early once the minimum player count is reached, or
+    the tournament auto-cancels if the timer expires without enough players.
+  - **Private team declaration & lock:** Participants must declare their team in
+    private chat with the bot (compatible with Phase 9 team presets); once
+    locked, teams remain fixed for the entire tournament so rivals cannot scout
+    in the group chat.
+  - **Dual notifications (group + DM):** Notify players both in the group chat
+    and via private message when their match is up next or ready to start.
+  - **Bracket execution & fairness:** Randomized seeding, automatic round
+    advancement from linked Arena rooms, no-show check-in timeout / admin
+    walkover override, and champion announcement.
+
+## 12. Real PostgreSQL Integration Tests (Upcoming)
+
+- **Dedicated Postgres suite (`tests/integration/postgres/`):** Run integration
+  tests against a real PostgreSQL instance (`prisma migrate deploy` + isolated
+  cleanup) covering capture/evolution/trade transactions, concurrent atomic ball
+  operations (`decrementBall`, `exchangeBalls`, `claimDaily`), `BattleMatch`
+  history, and `GroupChat` stats.
+- **Local & CI workflow:** Add `pnpm test:pg` locally and a `postgres:18`
+  service container job in `.github/workflows/ci.yml` without slowing down the
+  fast in-memory test suite.
+
+## 13. Web API Rate Limiting, Room Abuse Audit & Admin Web Panel (Upcoming)
+
+- **Global web rate limiting & room abuse audit:**
+  - Global Express rate-limiting middleware per IP / `telegramId` (`429` with
+    `Retry-After`) plus stricter quotas for room creation, SSE ticket issuance,
+    and spectator reactions.
+  - Room abuse auditing to track excessive room creation, repeated abandonments,
+    and reconnect storms with structured logs and admin alerts.
+- **Admin Web Panel (evolution of `/adminstats`):**
+  - Authenticated web dashboard (`/admin` + `/api/admin/*`) strictly gated by
+    `X-Telegram-Init-Data` and `ADMIN_IDS`.
+  - Real-time visibility into system metrics (`MetricsService`), registered
+    groups (`GroupChat`), live Arena rooms (`ArenaService`, including force-close
+    controls), recent match history, and abuse audit events.
