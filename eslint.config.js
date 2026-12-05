@@ -5,7 +5,7 @@ import configPrettier from "eslint-config-prettier";
 
 export default tseslint.config(
   {
-    ignores: ["node_modules/", "generated/", "dist/", "postgres/"],
+    ignores: ["node_modules/", "generated/", "dist/", "postgres/", "coverage/"],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

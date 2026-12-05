@@ -37,7 +37,9 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
+    "db:migrate": "node scripts/migrate-sql.mjs",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "tunnel": "cloudflared tunnel --url http://localhost:5000",
     "prepare": "husky"
   },
@@ -61,6 +63,7 @@
     "@fontsource/silkscreen": "^5.2.0",
     "@types/express": "^5.0.6",
     "@types/node": "^26.2.0",
+    "@vitest/coverage-v8": "^5.0.2",
     "esbuild": "^0.28.2",
     "eslint": "^10.8.1",
     "eslint-config-prettier": "^10.1.8",

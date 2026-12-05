@@ -2,4 +2,13 @@ import { defineConfig } from "vitest/config";
 
 // Keep separate from vite.config.ts (which sets root to src/presentation/web/client)
 // so Vitest discovers tests from the repository root.
-export default defineConfig({});
+export default defineConfig({
+  test: {
+    coverage: {
+      provider: "v8",
+      reporter: ["text", "lcov"],
+      include: ["src/**/*.ts"],
+      exclude: ["src/index.ts", "src/data/postgres/**"],
+    },
+  },
+});
