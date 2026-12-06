@@ -7,6 +7,8 @@ import type { ArenaService } from "../../features/arena/arena.service.js";
 import type { AppDeps } from "../deps.js";
 import { sendApiError } from "./errors.js";
 import { requireTelegramUser } from "./middleware/auth.js";
+import { createWebRateLimiter } from "./middleware/rateLimit.js";
+import { createAdminRouter, renderAdminDashboardHtml } from "./routes/admin.js";
 import { createBattleEventsHandler, createBattlesRouter } from "./routes/battles.js";
 import { createMeRouter } from "./routes/me.js";
 import { deriveStreamTicketKey } from "./streamTicket.js";
@@ -23,6 +25,9 @@ export interface WebAppOptions {
   sseHeartbeatMs?: number | undefined;
   /** Overridable for tests; defaults to `dist/web`. */
   staticDir?: string | undefined;
+  /** Overridable global API rate limit for tests; defaults to 120 req/min. */
+  rateLimitMax?: number | undefined;
+  rateLimitWindowMs?: number | undefined;
 }
 
 /**
@@ -50,6 +55,21 @@ export function createWebApp(options: WebAppOptions): Router {
   router.get("/api/health", (_req, res) => {
     res.status(200).json({ status: "ok" });
   });
+
+  router.get("/admin", (_req, res) => {
+    res.status(200).type("html").send(renderAdminDashboardHtml());
+  });
+
+  const apiWindowMs = options.rateLimitWindowMs ?? 60_000;
+  const apiMax = options.rateLimitMax ?? 120;
+  router.use(
+    "/api",
+    createWebRateLimiter({
+      windowMs: apiWindowMs,
+      max: apiMax * 2,
+      onLimit: (key, req) => options.deps.roomAudit.recordRateLimitHit(key, req.originalUrl),
+    }),
+  );
 
   // Public shell and assets: the app authenticates every API call with the
   // signed init data header, so static files never need credentials.
@@ -84,6 +104,28 @@ export function createWebApp(options: WebAppOptions): Router {
 
   router.use(
     "/api",
+    createWebRateLimiter({
+      windowMs: apiWindowMs,
+      max: apiMax,
+      onLimit: (key, req) => options.deps.roomAudit.recordRateLimitHit(key, req.originalUrl),
+    }),
+  );
+
+  router.use(
+    "/api/admin",
+    createAdminRouter({
+      userDataSource: options.deps.userDataSource,
+      pokemonDataSource: options.deps.pokemonDataSource,
+      groupChatDataSource: options.deps.groupChatDataSource,
+      metrics: options.deps.metrics,
+      roomAudit: options.deps.roomAudit,
+      arena: options.arena,
+      generateAllowedUsername: options.deps.generateAllowedUsername,
+    }),
+  );
+
+  router.use(
+    "/api",
     createMeRouter({
       botUsername: options.botUsername,
       battleMatchDataSource: options.deps.battleMatchDataSource,
@@ -91,7 +133,10 @@ export function createWebApp(options: WebAppOptions): Router {
     }),
   );
 
-  router.use("/api/battles", createBattlesRouter({ arena: options.arena, ticketKey }));
+  router.use(
+    "/api/battles",
+    createBattlesRouter({ arena: options.arena, ticketKey, roomAudit: options.deps.roomAudit }),
+  );
 
   router.use("/api", (_req, res) => {
     sendApiError(res, 404, "not_found", "Unknown API route");

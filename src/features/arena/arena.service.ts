@@ -129,6 +129,26 @@ export class ArenaService {
     return this.store.size;
   }
 
+  public listRooms(): ArenaRoom[] {
+    return Array.from(this.store.values());
+  }
+
+  public forceCloseRoom(rawCode: string): ArenaRoom | null {
+    const code = rawCode.trim().toUpperCase();
+    const room = this.store.get(code);
+    if (!room) return null;
+
+    this.clearTurnTimer(room);
+    if (room.status !== "finished") {
+      room.status = "finished";
+      room.finishReason = "abandoned";
+      room.updatedAt = this.now();
+      room.revision += 1;
+      this.emit({ type: "finished", room });
+    }
+    return room;
+  }
+
   constructor(options: ArenaServiceOptions) {
     this.battleService = options.battleService;
     this.battleMatchDataSource = options.battleMatchDataSource;

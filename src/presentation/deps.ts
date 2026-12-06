@@ -16,6 +16,7 @@ import { normalizeTelegramUsername } from "../features/common/stringHelper.js";
 import { MetricsService } from "./services/metrics.service.js";
 import { PokeApiService } from "./services/pokeapi.service.js";
 import { RateLimiterService } from "./services/rateLimiter.service.js";
+import { RoomAuditService } from "./services/roomAudit.service.js";
 
 /**
  * Long-lived collaborators shared by the Telegram bot and the web layer.
@@ -33,6 +34,7 @@ export interface AppDeps {
   battleService: BattleService;
   groupEncounterService: GroupEncounterService;
   metrics: MetricsService;
+  roomAudit: RoomAuditService;
   arena: ArenaService | null;
   webAppUrl: string | undefined;
   generateAllowedUsername: string | null;
@@ -49,6 +51,7 @@ export interface AppDepsOverrides {
   battleService?: BattleService | undefined;
   groupEncounterService?: GroupEncounterService | undefined;
   metrics?: MetricsService | undefined;
+  roomAudit?: RoomAuditService | undefined;
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
@@ -68,6 +71,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     overrides.battleService ?? new BattleService(pokeApi, userDataSource, pokemonDataSource);
   const groupEncounterService = overrides.groupEncounterService ?? new GroupEncounterService();
   const metrics = overrides.metrics ?? new MetricsService();
+  const roomAudit = overrides.roomAudit ?? new RoomAuditService();
   const webAppUrl = overrides.webAppUrl;
   const generateAllowedUsername = normalizeTelegramUsername(overrides.generateAllowedUsername);
   const arena =
@@ -95,6 +99,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     battleService,
     groupEncounterService,
     metrics,
+    roomAudit,
     arena,
     webAppUrl,
     generateAllowedUsername,

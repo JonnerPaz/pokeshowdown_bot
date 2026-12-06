@@ -4,8 +4,10 @@ import type { Request, RequestHandler, Response } from "express";
 import { serializeRoom } from "../../../features/arena/arena.serializer.js";
 import { isBattleFormat, type ArenaService } from "../../../features/arena/arena.service.js";
 import { ArenaError } from "../../../features/arena/arena.types.js";
+import type { RoomAuditService } from "../../services/roomAudit.service.js";
 import { sendApiError } from "../errors.js";
 import type { AuthenticatedLocals } from "../middleware/auth.js";
+import { createWebRateLimiter } from "../middleware/rateLimit.js";
 import { StreamTicketError, issueStreamTicket, verifyStreamTicket } from "../streamTicket.js";
 
 export const ARENA_SSE_HEARTBEAT_MS = 25_000;
@@ -14,6 +16,7 @@ const MAX_STREAMS_PER_PARTICIPANT = 2;
 export interface BattlesRouterOptions {
   arena: ArenaService;
   ticketKey: Buffer;
+  roomAudit?: RoomAuditService | undefined;
 }
 
 export interface BattleEventsOptions {
@@ -53,18 +56,36 @@ function bodyOf(req: Request): Record<string, unknown> {
 
 export function createBattlesRouter(options: BattlesRouterOptions): Router {
   const router = Router();
-  const { arena, ticketKey } = options;
+  const { arena, ticketKey, roomAudit } = options;
+
+  const createRoomLimiter = createWebRateLimiter({
+    windowMs: 60_000,
+    max: 15,
+    onLimit: (key, req) => roomAudit?.recordRateLimitHit(key, req.originalUrl),
+  });
+  const ticketLimiter = createWebRateLimiter({
+    windowMs: 60_000,
+    max: 20,
+    onLimit: (key, req) => roomAudit?.recordRateLimitHit(key, req.originalUrl),
+  });
+  const reactionLimiter = createWebRateLimiter({
+    windowMs: 60_000,
+    max: 30,
+    onLimit: (key, req) => roomAudit?.recordRateLimitHit(key, req.originalUrl),
+  });
 
   router.post(
     "/",
+    createRoomLimiter,
     route((req, res) => {
-      const { user } = localsOf(res);
+      const { user, telegramId } = localsOf(res);
       const rawFormat = bodyOf(req).format;
       if (rawFormat !== undefined && !isBattleFormat(rawFormat)) {
         sendApiError(res, 400, "invalid_format", "format must be 3v3 or 6v6");
         return;
       }
       const room = arena.createRoom(user, null, rawFormat ?? "3v3");
+      roomAudit?.recordRoomCreate(telegramId, user.username, room.code);
       res.status(201).json({ room: serializeRoom(room) });
     }),
   );
@@ -72,14 +93,16 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
   // Keep static paths above /:code so they are not parsed as a room code.
   router.post(
     "/cpu",
+    createRoomLimiter,
     route((req, res) => {
-      const { user } = localsOf(res);
+      const { user, telegramId } = localsOf(res);
       const rawFormat = bodyOf(req).format;
       if (rawFormat !== undefined && !isBattleFormat(rawFormat)) {
         sendApiError(res, 400, "invalid_format", "format must be 3v3 or 6v6");
         return;
       }
       const room = arena.createCpuRoom(user, rawFormat ?? "3v3");
+      roomAudit?.recordRoomCreate(telegramId, user.username, room.code);
       res.status(201).json({ room: serializeRoom(room) });
     }),
   );
@@ -192,7 +215,16 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
   router.post(
     "/:code/leave",
     route(async (req, res) => {
-      const room = await arena.leaveRoom(codeOf(req), localsOf(res).user);
+      const { user, telegramId } = localsOf(res);
+      const room = await arena.leaveRoom(codeOf(req), user);
+      if (room && room.status === "finished") {
+        roomAudit?.recordRoomAbandon(
+          telegramId,
+          user.username,
+          room.code,
+          room.finishReason ?? "leave",
+        );
+      }
       res.status(200).json({ room: room ? serializeRoom(room) : null });
     }),
   );
@@ -207,9 +239,11 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
 
   router.post(
     "/:code/ticket",
+    ticketLimiter,
     route((req, res) => {
       const { telegramId } = localsOf(res);
       const room = arena.getRoomFor(codeOf(req), telegramId);
+      roomAudit?.recordTicketRequest(telegramId, room.code);
       const ticket = issueStreamTicket(ticketKey, telegramId, room.code);
       res.status(200).json({ ticket });
     }),
@@ -217,6 +251,7 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
 
   router.post(
     "/:code/reactions",
+    reactionLimiter,
     route((req, res) => {
       const body = bodyOf(req);
       const rawMessage = typeof body.message === "string" ? body.message : "";
