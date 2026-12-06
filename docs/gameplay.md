@@ -98,6 +98,9 @@ additional catches are routed to the PC Storage Box.
   - Shiny Pokémon: +5 Pokéballs and +1 Great Ball (protected by default in batch
     releases unless explicitly confirmed).
   - Your active buddy and your last remaining Pokémon are always protected.
+- `/team` (`/equipo`) manages up to **3 saved battle team presets** (`save`,
+  `load`, `rename`, `delete`), which can also be loaded directly in the Mini App
+  Arena lobby.
 
 Party and box writes update the `isInParty` flag and keep the six-member limit
 consistent.

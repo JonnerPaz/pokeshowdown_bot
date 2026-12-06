@@ -88,14 +88,14 @@ calls during battles).
   persistence, and strict safety guards (never release the last Pokémon, protect
   the active buddy, and require explicit confirmation before releasing shinies).
 
-## 9. Battle Team Presets (Upcoming)
+## 9. Battle Team Presets (Completed)
 
 - **Persisted presets (`TeamPreset` in Prisma):** Allow each trainer to save up
   to **3 team presets** (name, format `3v3`/`6v6`, ordered `pokemonIds`).
-- **Bot & Mini App management:** Commands to save the current party as a preset,
-  load a preset into the active party (validating ownership and the 6-Pokémon
-  limit), rename, and delete presets, plus a quick preset picker in the Mini App
-  Arena lobby.
+- **Bot & Mini App management:** Added `/team` (`/equipo`) commands to save,
+  load, rename, and delete presets with atomic `applyPartyPreset` party updates,
+  `/api/me/presets` endpoints, and a quick preset picker/save bar in the Mini
+  App Arena lobby.
 
 ## 10. Spectator Reactions in Live Battles (Upcoming)
 

@@ -34,6 +34,7 @@ Commands are lowercase and start with `/`. All commands live in
 | `/pokemons`       | `/pokemons`        | Open the interactive carousel for the active party.                            |
 | `/pokemonsummary` | `/resumen_pokemon` | View detailed stats, BST, and nicknames for a Pokémon.                         |
 | `/box`            | `/caja`            | Browse PC storage (supports type, `shiny`, and name filters) and swap Pokémon. |
+| `/team`           | `/equipo`          | Save, load, rename, or delete up to 3 battle team presets.                     |
 | `/release`        | `/liberar`         | Release Pokémon (single or `batch [filters]`) for Pokéball rewards.            |
 | `/evolve`         | `/evolucionar`     | Evolve a Pokémon when its catch threshold is met.                              |
 | `/shiny`          | `/brillante`       | Convert a qualified Pokémon into its shiny form.                               |
