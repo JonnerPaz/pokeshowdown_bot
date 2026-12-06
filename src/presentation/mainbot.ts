@@ -132,6 +132,7 @@ export class MainBot {
         groupEncounterService: deps.groupEncounterService,
         metrics: deps.metrics,
         arena: deps.arena,
+        webAppUrl: deps.webAppUrl,
         generateAllowedUsername: deps.generateAllowedUsername,
       }),
     );

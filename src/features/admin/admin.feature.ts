@@ -1,4 +1,4 @@
-import { Composer } from "grammy";
+import { Composer, InlineKeyboard } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 
 import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
@@ -33,6 +33,7 @@ export interface AdminFeatureDeps {
   groupEncounterService?: GroupEncounterService | undefined;
   metrics?: MetricsService | undefined;
   arena?: ArenaService | null | undefined;
+  webAppUrl?: string | undefined;
   generateAllowedUsername?: string | null | undefined;
 }
 
@@ -304,7 +305,18 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
         metrics: deps.metrics?.getSnapshot(),
       });
 
-      await ctx.reply(card, { parse_mode: "Markdown" });
+      const replyMarkup =
+        deps.webAppUrl && ctx.chat?.type === "private"
+          ? new InlineKeyboard().webApp(
+              "🛠️ Open Admin Panel",
+              `${deps.webAppUrl.replace(/\/+$/, "")}/admin`,
+            )
+          : undefined;
+
+      await ctx.reply(card, {
+        parse_mode: "Markdown",
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      });
     } catch (error) {
       await displayCommandError(error as Error, ctx);
     }

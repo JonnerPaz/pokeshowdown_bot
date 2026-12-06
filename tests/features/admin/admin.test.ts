@@ -222,4 +222,18 @@ describe("Admin feature commands", () => {
     expect(privateAdminHelp).toContain("/resetdaily");
     expect(privateAdminHelp).toContain("/adminstats");
   });
+
+  it("/adminstats attaches a Mini App Admin Panel button in private chat when webAppUrl is set", async () => {
+    const bot = await createTestBot({
+      generateAllowedUsername: "admin_user",
+      webAppUrl: "https://arena.example.com/",
+    });
+
+    await bot.dispatchCommand("/adminstats", { fromId: 1001, username: "admin_user" });
+    const sent = bot.client.getSentMessages().at(-1);
+    const markup = sent?.reply_markup as {
+      inline_keyboard?: Array<Array<{ text?: string; web_app?: { url?: string } }>>;
+    };
+    expect(markup?.inline_keyboard?.[0]?.[0]?.web_app?.url).toBe("https://arena.example.com/admin");
+  });
 });
