@@ -67,6 +67,7 @@ function makeBaseState(overrides: Partial<AppState> = {}): AppState {
     historyLoading: false,
     historyError: null,
     historyMatches: null,
+    presets: [],
     ...overrides,
   };
 }

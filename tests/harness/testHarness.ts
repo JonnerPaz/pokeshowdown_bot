@@ -5,6 +5,7 @@ import {
   InMemoryBattleMatchDataSource,
   InMemoryGroupChatDataSource,
   InMemoryPokemonDataSource,
+  InMemoryTeamPresetDataSource,
   InMemoryUserDataSource,
 } from "./inMemoryDatasources.js";
 import { RateLimiterService } from "../../src/presentation/services/rateLimiter.service.js";
@@ -40,6 +41,7 @@ export interface TestBotContext {
   pokemonDataSource: InMemoryPokemonDataSource;
   groupChatDataSource: InMemoryGroupChatDataSource;
   battleMatchDataSource: InMemoryBattleMatchDataSource;
+  teamPresetDataSource: InMemoryTeamPresetDataSource;
   battleService: BattleService;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
@@ -83,6 +85,7 @@ export async function createTestBot(options?: {
   const pokemonDataSource = new InMemoryPokemonDataSource(userDataSource);
   const groupChatDataSource = new InMemoryGroupChatDataSource();
   const battleMatchDataSource = new InMemoryBattleMatchDataSource();
+  const teamPresetDataSource = new InMemoryTeamPresetDataSource();
 
   const defaultPokeApi = {
     createStarterPokemon: async () => [
@@ -173,6 +176,7 @@ export async function createTestBot(options?: {
     pokemonDatasource: pokemonDataSource,
     groupChatDatasource: groupChatDataSource,
     battleMatchDatasource: battleMatchDataSource,
+    teamPresetDatasource: teamPresetDataSource,
     pokeApi: mockPokeApi,
     rateLimiter,
     battleService,
@@ -373,6 +377,7 @@ export async function createTestBot(options?: {
     pokemonDataSource,
     groupChatDataSource,
     battleMatchDataSource,
+    teamPresetDataSource,
     battleService,
     pokeApi: mockPokeApi,
     rateLimiter,

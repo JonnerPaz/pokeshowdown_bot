@@ -9,8 +9,13 @@ import type {
   ExchangeBallsParams,
   UserDataSource,
 } from "../../src/domain/datasource/user.datasource.js";
+import type {
+  SaveTeamPresetParams,
+  TeamPresetDataSource,
+} from "../../src/domain/datasource/teamPreset.datasource.js";
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
 import { BattleMatchEntity } from "../../src/domain/entities/battleMatch.entity.js";
+import { MAX_TEAM_PRESETS, TeamPresetEntity } from "../../src/domain/entities/teamPreset.entity.js";
 import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
@@ -568,6 +573,25 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     return count;
   }
 
+  public async applyPartyPreset(userId: number, pokemonIds: number[]): Promise<number[]> {
+    const user = this.userDataSource.users.get(userId);
+    if (!user) return [];
+
+    const ownedIds = new Set(
+      user.pokemons.map((p) => p.id).filter((id): id is number => id !== null),
+    );
+    const activeIds = Array.from(new Set(pokemonIds))
+      .filter((id) => ownedIds.has(id))
+      .slice(0, MAX_PKMN_PARTY);
+    if (activeIds.length === 0) return [];
+
+    const activeSet = new Set(activeIds);
+    for (const p of user.pokemons) {
+      p.isInParty = p.id !== null && activeSet.has(p.id);
+    }
+    return activeIds;
+  }
+
   public clear(): void {
     this.pokemons.clear();
     this.nextPokemonId = 1;
@@ -789,6 +813,73 @@ export class InMemoryBattleMatchDataSource implements BattleMatchDataSource {
 
   public clear(): void {
     this.matches = [];
+    this.nextId = 1;
+  }
+}
+
+export class InMemoryTeamPresetDataSource implements TeamPresetDataSource {
+  public presets: TeamPresetEntity[] = [];
+  private nextId = 1;
+
+  public async findByUserId(userId: number): Promise<TeamPresetEntity[]> {
+    return this.presets
+      .filter((p) => p.userId === userId)
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || (a.id ?? 0) - (b.id ?? 0));
+  }
+
+  public async findById(id: number, userId: number): Promise<TeamPresetEntity | null> {
+    return this.presets.find((p) => p.id === id && p.userId === userId) ?? null;
+  }
+
+  public async savePreset(params: SaveTeamPresetParams): Promise<TeamPresetEntity> {
+    const cleanName = params.name.trim();
+    const now = new Date();
+    const existing = this.presets.find((p) => p.userId === params.userId && p.name === cleanName);
+    if (existing) {
+      existing.format = params.format;
+      existing.pokemonIds = [...params.pokemonIds];
+      existing.updatedAt = now;
+      return existing;
+    }
+
+    const userCount = this.presets.filter((p) => p.userId === params.userId).length;
+    if (userCount >= MAX_TEAM_PRESETS) {
+      throw new Error(`Maximum of ${MAX_TEAM_PRESETS} team presets reached`);
+    }
+
+    const created = new TeamPresetEntity({
+      id: this.nextId++,
+      userId: params.userId,
+      name: cleanName,
+      format: params.format,
+      pokemonIds: params.pokemonIds,
+      createdAt: now,
+      updatedAt: now,
+    });
+    this.presets.push(created);
+    return created;
+  }
+
+  public async renamePreset(
+    id: number,
+    userId: number,
+    newName: string,
+  ): Promise<TeamPresetEntity | null> {
+    const existing = this.presets.find((p) => p.id === id && p.userId === userId);
+    if (!existing) return null;
+    existing.name = newName.trim();
+    existing.updatedAt = new Date();
+    return existing;
+  }
+
+  public async deletePreset(id: number, userId: number): Promise<boolean> {
+    const before = this.presets.length;
+    this.presets = this.presets.filter((p) => !(p.id === id && p.userId === userId));
+    return this.presets.length < before;
+  }
+
+  public clear(): void {
+    this.presets = [];
     this.nextId = 1;
   }
 }
