@@ -406,3 +406,236 @@ export async function executeCatchAttempt(
   metrics?.recordEvent("catch.miss");
   return { status: "missed", updatedUser };
 }
+
+export const KNOWN_POKEMON_TYPES = new Set([
+  "normal",
+  "fire",
+  "water",
+  "electric",
+  "grass",
+  "ice",
+  "fighting",
+  "poison",
+  "ground",
+  "flying",
+  "psychic",
+  "bug",
+  "rock",
+  "ghost",
+  "dragon",
+  "dark",
+  "steel",
+  "fairy",
+]);
+
+export interface BoxFilter {
+  type?: string | undefined;
+  shiny?: boolean | undefined;
+  query?: string | undefined;
+}
+
+export function hasActiveBoxFilter(filter: BoxFilter): boolean {
+  return Boolean(filter.type || filter.shiny !== undefined || filter.query);
+}
+
+export function parseBoxFilterTokens(tokens: string[]): BoxFilter {
+  const filter: BoxFilter = {};
+  const queryParts: string[] = [];
+
+  for (const raw of tokens) {
+    const token = raw.trim().toLowerCase();
+    if (!token) continue;
+
+    if (token === "shiny" || token === "variocolor") {
+      filter.shiny = true;
+      continue;
+    }
+    if (token === "nonshiny" || token === "non-shiny" || token === "regular") {
+      filter.shiny = false;
+      continue;
+    }
+    if (token.startsWith("type:") && token.length > 5) {
+      const candidate = token.slice(5);
+      if (KNOWN_POKEMON_TYPES.has(candidate)) {
+        filter.type = candidate;
+        continue;
+      }
+    }
+    if (!filter.type && KNOWN_POKEMON_TYPES.has(token)) {
+      filter.type = token;
+      continue;
+    }
+
+    queryParts.push(token.replace(/[:~]/g, ""));
+  }
+
+  const joinedQuery = queryParts.join(" ").trim();
+  if (joinedQuery) {
+    filter.query = joinedQuery;
+  }
+
+  return filter;
+}
+
+export function parseBoxFilterArgs(rawText: string): BoxFilter {
+  const tokens = rawText.trim().split(/\s+/).slice(1);
+  return parseBoxFilterTokens(tokens);
+}
+
+export function filterBoxPokemons(box: PokemonEntity[], filter: BoxFilter): PokemonEntity[] {
+  return box.filter((pokemon) => {
+    if (filter.type) {
+      const hasType = pokemon.types.some((t) => t.toLowerCase() === filter.type);
+      if (!hasType) return false;
+    }
+    if (filter.shiny !== undefined && pokemon.isShiny !== filter.shiny) {
+      return false;
+    }
+    if (filter.query) {
+      const nameMatch = pokemon.name.toLowerCase().includes(filter.query);
+      const nickMatch = pokemon.nickname?.toLowerCase().includes(filter.query) ?? false;
+      if (!nameMatch && !nickMatch) return false;
+    }
+    return true;
+  });
+}
+
+export function encodeBoxFilter(filter: BoxFilter): string {
+  const typePart = filter.type ?? "";
+  const shinyPart = filter.shiny === true ? "1" : filter.shiny === false ? "0" : "";
+  const queryPart = (filter.query ?? "").replace(/[:~]/g, "").slice(0, 16);
+  return `${typePart}~${shinyPart}~${queryPart}`;
+}
+
+export function decodeBoxFilter(token: string): BoxFilter {
+  const [typePart = "", shinyPart = "", queryPart = ""] = token.split("~");
+  const filter: BoxFilter = {};
+  if (typePart && KNOWN_POKEMON_TYPES.has(typePart)) {
+    filter.type = typePart;
+  }
+  if (shinyPart === "1") {
+    filter.shiny = true;
+  } else if (shinyPart === "0") {
+    filter.shiny = false;
+  }
+  if (queryPart) {
+    filter.query = queryPart;
+  }
+  return filter;
+}
+
+export function formatBoxFilterSummary(filter: BoxFilter): string {
+  const parts: string[] = [];
+  if (filter.type) {
+    parts.push(`Type: ${filter.type.charAt(0).toUpperCase() + filter.type.slice(1)}`);
+  }
+  if (filter.shiny === true) {
+    parts.push("✨ Shiny");
+  } else if (filter.shiny === false) {
+    parts.push("Non-Shiny");
+  }
+  if (filter.query) {
+    parts.push(`Search: "${escapeMarkdown(filter.query)}"`);
+  }
+  return parts.join(" • ");
+}
+
+export interface BatchReleasePlan {
+  releasable: PokemonEntity[];
+  skippedShinies: PokemonEntity[];
+  skippedBuddy: boolean;
+  skippedLastGuard: boolean;
+  totalReward: { pokeballs: number; greatballs: number };
+}
+
+export function buildBatchReleasePlan(
+  user: UserEntity,
+  filter: BoxFilter,
+  includeShinies: boolean = false,
+): BatchReleasePlan {
+  const matched = filterBoxPokemons(user.box, filter);
+  const skippedShinies: PokemonEntity[] = [];
+  const releasable: PokemonEntity[] = [];
+  let skippedBuddy = false;
+
+  for (const pokemon of matched) {
+    if (pokemon.id === null) continue;
+    if (user.buddyPokemonId !== null && pokemon.id === user.buddyPokemonId) {
+      skippedBuddy = true;
+      continue;
+    }
+    if (!includeShinies && pokemon.isShiny) {
+      skippedShinies.push(pokemon);
+      continue;
+    }
+    releasable.push(pokemon);
+  }
+
+  let skippedLastGuard = false;
+  const maxReleasable = Math.max(0, user.pokemons.length - 1);
+  if (releasable.length > maxReleasable) {
+    releasable.length = maxReleasable;
+    skippedLastGuard = true;
+  }
+
+  let pokeballs = 0;
+  let greatballs = 0;
+  for (const pokemon of releasable) {
+    const reward = getReleaseReward(pokemon);
+    pokeballs += reward.pokeballs;
+    greatballs += reward.greatballs;
+  }
+
+  return {
+    releasable,
+    skippedShinies,
+    skippedBuddy,
+    skippedLastGuard,
+    totalReward: { pokeballs, greatballs },
+  };
+}
+
+export function formatBatchReleasePreview(
+  plan: BatchReleasePlan,
+  filter: BoxFilter,
+  includeShinies: boolean,
+): string {
+  const filterLabel = formatBoxFilterSummary(filter);
+  const filterLine = filterLabel
+    ? `🔍 *Filter:* ${filterLabel}\n`
+    : "📦 *Scope:* All Storage Box\n";
+
+  const previewNames = plan.releasable.slice(0, 8).map((p) => {
+    const cap = p.name.charAt(0).toUpperCase() + p.name.slice(1);
+    const label = p.nickname ? `${p.nickname} (${cap})` : cap;
+    return `• ${escapeMarkdown(label)}${p.isShiny ? " ✨" : ""}`;
+  });
+  if (plan.releasable.length > 8) {
+    previewNames.push(`• _...and ${plan.releasable.length - 8} more_`);
+  }
+
+  const protectedNotes: string[] = [];
+  if (plan.skippedBuddy) protectedNotes.push("⭐ Active Buddy protected");
+  if (plan.skippedShinies.length > 0) {
+    protectedNotes.push(`✨ ${plan.skippedShinies.length} Shiny Pokémon protected`);
+  }
+  if (plan.skippedLastGuard) protectedNotes.push("🛡️ Kept 1 Pokémon as your companion");
+
+  const rewardParts = [`+${plan.totalReward.pokeballs} 🔴 Pokéballs`];
+  if (plan.totalReward.greatballs > 0) {
+    rewardParts.push(`+${plan.totalReward.greatballs} 🔵 Great Balls`);
+  }
+
+  const shinyWarning = includeShinies
+    ? "\n✨ *SHINY WARNING:* This batch includes Shiny Pokémon!"
+    : "";
+
+  return (
+    `🧹 *Batch Release Preview (${plan.releasable.length})*\n────────────────────────\n` +
+    filterLine +
+    `\n${previewNames.join("\n")}\n\n` +
+    (protectedNotes.length > 0 ? `🛡️ *Protected:* ${protectedNotes.join(" • ")}\n` : "") +
+    `🎁 *Total Reward:* ${rewardParts.join(" & ")}\n` +
+    `⚠️ *Warning:* Releasing ${plan.releasable.length} Pokémon is irreversible!${shinyWarning}`
+  );
+}

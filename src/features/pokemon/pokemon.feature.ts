@@ -15,6 +15,11 @@ import {
   nicknameConversation,
 } from "./pokemon.conversations.js";
 import {
+  buildBatchReleasePlan,
+  decodeBoxFilter,
+  filterBoxPokemons,
+  formatBatchReleasePreview,
+  formatBoxFilterSummary,
   formatPokemonCarouselCard,
   formatPartyRosterText,
   formatSwapPrompt,
@@ -22,8 +27,14 @@ import {
   formatReleasePickPrompt,
   getReleaseReward,
   getPokemonFrontSprite,
+  hasActiveBoxFilter,
+  parseBoxFilterArgs,
+  parseBoxFilterTokens,
+  type BoxFilter,
 } from "./pokemon.service.js";
 import {
+  createBatchReleaseKeyboard,
+  createBoxTypePickerKeyboard,
   createPokemonCarouselKeyboard,
   createPartyRosterKeyboard,
   createSwapPartyKeyboard,
@@ -31,6 +42,7 @@ import {
   createReleaseConfirmKeyboard,
   type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
+import type { UserEntity } from "../../domain/entities/users.entity.js";
 import {
   GROUP_SCHEDULED_MAX_MISSED,
   GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
@@ -131,6 +143,318 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       );
     },
   );
+
+  function buildBoxView(user: UserEntity, filter: BoxFilter, targetIndex: number) {
+    const filtered = filterBoxPokemons(user.box, filter);
+    if (filtered.length === 0) return null;
+
+    const safeIndex = ((targetIndex % filtered.length) + filtered.length) % filtered.length;
+    const currentPokemon = filtered[safeIndex]!;
+    const spriteUrl = getPokemonFrontSprite(currentPokemon);
+    const filterSummary = formatBoxFilterSummary(filter);
+    const baseCaption = formatPokemonCarouselCard(
+      currentPokemon,
+      user,
+      safeIndex,
+      filtered.length,
+      "box",
+    );
+    const caption = filterSummary ? `🔍 *Filter:* ${filterSummary}\n\n${baseCaption}` : baseCaption;
+    const reply_markup = createPokemonCarouselKeyboard(user, safeIndex, "box", filter, filtered);
+    return { spriteUrl, caption, reply_markup };
+  }
+
+  // Filtered Box Carousel Navigation
+  feature.callbackQuery(/^pkmn:b:nav:(\d+):([^:]*):(\d+)$/, async (ctx) => {
+    const targetIndex = Number(ctx.match[1]);
+    const filter = decodeBoxFilter(ctx.match[2] ?? "");
+    const targetUserId = ctx.match[3]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage! Use /box to view your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const view = buildBoxView(user, filter, targetIndex);
+    if (!view) {
+      await ctx.answerCallbackQuery({
+        text: "📦 No Pokémon match the active filter.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageMedia(
+        InputMediaBuilder.photo(view.spriteUrl, { caption: view.caption, parse_mode: "Markdown" }),
+        { reply_markup: view.reply_markup },
+      )
+      .catch(() => {});
+  });
+
+  // Toggle Shiny Filter in Box
+  feature.callbackQuery(/^pkmn:b:sh:([^:]*):(\d+)$/, async (ctx) => {
+    const filter = decodeBoxFilter(ctx.match[1] ?? "");
+    const targetUserId = ctx.match[2]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const nextFilter: BoxFilter = {
+      ...filter,
+      shiny: filter.shiny === true ? undefined : true,
+    };
+    const view = buildBoxView(user, nextFilter, 0);
+    if (!view) {
+      await ctx.answerCallbackQuery({
+        text: "✨ No Shiny Pokémon in your Box match the current filter!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageMedia(
+        InputMediaBuilder.photo(view.spriteUrl, { caption: view.caption, parse_mode: "Markdown" }),
+        { reply_markup: view.reply_markup },
+      )
+      .catch(() => {});
+  });
+
+  // Open Type Filter Picker in Box
+  feature.callbackQuery(/^pkmn:b:types:([^:]*):(\d+)$/, async (ctx) => {
+    const filter = decodeBoxFilter(ctx.match[1] ?? "");
+    const targetUserId = ctx.match[2]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageCaption({
+        caption: "🏷️ *Select a Type to filter your Storage Box:*",
+        parse_mode: "Markdown",
+        reply_markup: createBoxTypePickerKeyboard(user, filter),
+      })
+      .catch(() => {});
+  });
+
+  // Apply Type Filter in Box
+  feature.callbackQuery(/^pkmn:b:type:([^:]*):([^:]*):(\d+)$/, async (ctx) => {
+    const selectedType = ctx.match[1] ?? "";
+    const filter = decodeBoxFilter(ctx.match[2] ?? "");
+    const targetUserId = ctx.match[3]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const nextFilter: BoxFilter = {
+      ...filter,
+      type: selectedType || undefined,
+    };
+    const view = buildBoxView(user, nextFilter, 0);
+    if (!view) {
+      await ctx.answerCallbackQuery({
+        text: "🏷️ No Pokémon match that type + filter combination!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageMedia(
+        InputMediaBuilder.photo(view.spriteUrl, { caption: view.caption, parse_mode: "Markdown" }),
+        { reply_markup: view.reply_markup },
+      )
+      .catch(() => {});
+  });
+
+  // Reset Box Filters
+  feature.callbackQuery(/^pkmn:b:clr:(\d+)$/, async (ctx) => {
+    const targetUserId = ctx.match[1]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const view = buildBoxView(user, {}, 0);
+    if (!view) {
+      await ctx.answerCallbackQuery({
+        text: "📦 Your Storage Box is empty!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    await ctx.answerCallbackQuery({ text: "🔄 Filters cleared!" });
+    if (ctx.callbackQuery.message?.photo) {
+      await ctx
+        .editMessageMedia(
+          InputMediaBuilder.photo(view.spriteUrl, {
+            caption: view.caption,
+            parse_mode: "Markdown",
+          }),
+          { reply_markup: view.reply_markup },
+        )
+        .catch(() => {});
+    } else {
+      await ctx.replyWithPhoto(view.spriteUrl, {
+        caption: view.caption,
+        parse_mode: "Markdown",
+        reply_markup: view.reply_markup,
+      });
+    }
+  });
+
+  // Batch Release Preview (Safe mode, excluding shinies) & Shiny-Included Prompt
+  feature.callbackQuery(/^pkmn:b:(rel|relall):([^:]*):(\d+)$/, async (ctx) => {
+    const includeShinies = ctx.match[1] === "relall";
+    const filter = decodeBoxFilter(ctx.match[2] ?? "");
+    const targetUserId = ctx.match[3]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user) return;
+
+    const plan = buildBatchReleasePlan(user, filter, includeShinies);
+    if (plan.releasable.length === 0 && plan.skippedShinies.length === 0) {
+      await ctx.answerCallbackQuery({
+        text: "🛡️ No eligible Pokémon to release (Buddy and last Pokémon are protected).",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const previewText = formatBatchReleasePreview(plan, filter, includeShinies);
+    const reply_markup = createBatchReleaseKeyboard(plan, filter, includeShinies, targetUserId);
+
+    await ctx.answerCallbackQuery();
+    if (ctx.callbackQuery.message?.photo) {
+      await ctx
+        .editMessageCaption({ caption: previewText, parse_mode: "Markdown", reply_markup })
+        .catch(() => {});
+    } else {
+      await ctx
+        .editMessageText(previewText, { parse_mode: "Markdown", reply_markup })
+        .catch(() => {});
+    }
+  });
+
+  // Execute Batch Release
+  feature.callbackQuery(/^pkmn:b:reldo:(safe|all):([^:]*):(\d+)$/, async (ctx) => {
+    const includeShinies = ctx.match[1] === "all";
+    const filter = decodeBoxFilter(ctx.match[2] ?? "");
+    const targetUserId = ctx.match[3]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon storage!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user || user.id === null) return;
+
+    const plan = buildBatchReleasePlan(user, filter, includeShinies);
+    if (plan.releasable.length === 0) {
+      await ctx.answerCallbackQuery({
+        text: "🛡️ No eligible Pokémon left to release.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const ids = plan.releasable.map((p) => p.id!);
+    const deletedCount = await effectiveDeps.pokemonDataSource.deletePokemonsBatch(ids, user.id);
+    if (deletedCount === 0) {
+      await ctx.answerCallbackQuery({
+        text: "Pokémon already released or not found!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const rewardedPokemon = plan.releasable.slice(0, deletedCount);
+    let pokeballs = 0;
+    let greatballs = 0;
+    for (const p of rewardedPokemon) {
+      const reward = getReleaseReward(p);
+      pokeballs += reward.pokeballs;
+      greatballs += reward.greatballs;
+    }
+
+    await effectiveDeps.userDataSource.addBalls(ctx.from!.id, { pokeballs, greatballs });
+
+    const rewardParts = [`+${pokeballs} 🔴 Pokéballs`];
+    if (greatballs > 0) {
+      rewardParts.push(`+${greatballs} 🔵 Great Balls`);
+    }
+
+    const resultText =
+      `👋 *Batch Release Complete!*\n\n` +
+      `Released *${deletedCount}* Pokémon from your Storage Box.\n` +
+      `🎁 *Professor Oak's Grant:* ${rewardParts.join(" & ")}`;
+
+    await ctx.answerCallbackQuery({ text: `Released ${deletedCount} Pokémon!` });
+    if (ctx.callbackQuery.message?.photo) {
+      await ctx
+        .editMessageCaption({
+          caption: resultText,
+          parse_mode: "Markdown",
+          reply_markup: new InlineKeyboard(),
+        })
+        .catch(() => {});
+    } else {
+      await ctx
+        .editMessageText(resultText, {
+          parse_mode: "Markdown",
+          reply_markup: new InlineKeyboard(),
+        })
+        .catch(() => {});
+    }
+  });
 
   // Carousel Navigation callback listener (supports party and box modes)
   feature.callbackQuery(/^pkmn:nav:(?:(party|box):)?(\d+):(\d+)$/, async (ctx) => {
@@ -863,7 +1187,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     });
   });
 
-  // Mount /box PC Storage Box command
+  // Mount /box PC Storage Box command (supports optional type/shiny/name filters)
   registerFeatureCommand(commandGroup, "BOX", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
@@ -882,19 +1206,30 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    const currentPokemon = user.box[0]!;
-    const spriteUrl = getPokemonFrontSprite(currentPokemon);
-    const caption = formatPokemonCarouselCard(currentPokemon, user, 0, user.box.length, "box");
-    const reply_markup = createPokemonCarouselKeyboard(user, 0, "box");
+    const filter = parseBoxFilterArgs(ctx.message?.text ?? "");
+    const view = buildBoxView(user, filter, 0);
+    if (!view) {
+      const filterLabel = formatBoxFilterSummary(filter);
+      await ctx.reply(
+        `🔍 *No Pokémon in your Storage Box match that filter.*\n\nActive filter: ${filterLabel || "None"}`,
+        {
+          parse_mode: "Markdown",
+          reply_markup: hasActiveBoxFilter(filter)
+            ? new InlineKeyboard().text("🔄 Reset Filters", `pkmn:b:clr:${userId}`)
+            : new InlineKeyboard(),
+        },
+      );
+      return;
+    }
 
-    await ctx.replyWithPhoto(spriteUrl, {
-      caption,
+    await ctx.replyWithPhoto(view.spriteUrl, {
+      caption: view.caption,
       parse_mode: "Markdown",
-      reply_markup,
+      reply_markup: view.reply_markup,
     });
   });
 
-  // Mount /release command
+  // Mount /release command (supports `/release` picker and `/release batch [filters]`)
   registerFeatureCommand(commandGroup, "RELEASE", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
@@ -910,6 +1245,35 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         "🚫 *You cannot release your only Pokémon!*\nYou must always keep at least 1 companion with you on your journey.",
         { parse_mode: "Markdown" },
       );
+      return;
+    }
+
+    const tokens = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1);
+    const firstToken = tokens[0]?.toLowerCase();
+    if (firstToken === "batch" || firstToken === "lote") {
+      if (user.box.length === 0) {
+        await ctx.reply(
+          "📦 *Your PC Storage Box is empty!* Batch release only targets boxed Pokémon.",
+          {
+            parse_mode: "Markdown",
+          },
+        );
+        return;
+      }
+
+      const filter = parseBoxFilterTokens(tokens.slice(1));
+      const plan = buildBatchReleasePlan(user, filter, false);
+      if (plan.releasable.length === 0 && plan.skippedShinies.length === 0) {
+        await ctx.reply(
+          "🛡️ *No eligible Pokémon in your Storage Box match that filter.*\n_(Active Buddy and your last Pokémon are always protected.)_",
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
+
+      const previewText = formatBatchReleasePreview(plan, filter, false);
+      const reply_markup = createBatchReleaseKeyboard(plan, filter, false, String(userId));
+      await ctx.reply(previewText, { parse_mode: "Markdown", reply_markup });
       return;
     }
 

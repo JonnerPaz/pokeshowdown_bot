@@ -3,6 +3,12 @@ import type { UserEntity } from "../../domain/entities/users.entity.js";
 
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
+import {
+  type BatchReleasePlan,
+  type BoxFilter,
+  encodeBoxFilter,
+  hasActiveBoxFilter,
+} from "./pokemon.service.js";
 
 export function createCatchKeyboard(user?: UserEntity): InlineKeyboard {
   const pokeCount = user ? ` (${user.pokeballs})` : "";
@@ -43,10 +49,19 @@ export function createPokemonCarouselKeyboard(
   user: UserEntity,
   currentIndex: number,
   viewMode: "party" | "box" = "party",
+  filter?: BoxFilter,
+  filteredList?: PokemonEntity[],
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
+  const activeFilter = filter ?? {};
+  const isFiltered = viewMode === "box" && hasActiveBoxFilter(activeFilter);
+  const filterToken = encodeBoxFilter(activeFilter);
   const list =
-    viewMode === "party" ? (user.party.length > 0 ? user.party : user.pokemons) : user.box;
+    viewMode === "party"
+      ? user.party.length > 0
+        ? user.party
+        : user.pokemons
+      : (filteredList ?? user.box);
   const total = list.length;
   const currentPokemon = list[currentIndex];
   const userId = String(user.telegramId);
@@ -55,10 +70,16 @@ export function createPokemonCarouselKeyboard(
   if (total > 1) {
     const prevIndex = (currentIndex - 1 + total) % total;
     const nextIndex = (currentIndex + 1) % total;
+    const prevCallback = isFiltered
+      ? `pkmn:b:nav:${prevIndex}:${filterToken}:${userId}`
+      : `pkmn:nav:${viewMode}:${prevIndex}:${userId}`;
+    const nextCallback = isFiltered
+      ? `pkmn:b:nav:${nextIndex}:${filterToken}:${userId}`
+      : `pkmn:nav:${viewMode}:${nextIndex}:${userId}`;
     keyboard
-      .text("◀ Prev", `pkmn:nav:${viewMode}:${prevIndex}:${userId}`)
+      .text("◀ Prev", prevCallback)
       .text(`${currentIndex + 1} / ${total}`, "pkmn:noop")
-      .text("Next ▶", `pkmn:nav:${viewMode}:${nextIndex}:${userId}`)
+      .text("Next ▶", nextCallback)
       .row();
   }
 
@@ -111,6 +132,23 @@ export function createPokemonCarouselKeyboard(
       `🎒 View Battle Party (${user.party.length}/${MAX_PKMN_PARTY})`,
       `pkmn:switch:party:0:${userId}`,
     );
+
+    keyboard.row();
+    keyboard
+      .text(
+        activeFilter.shiny === true ? "✨ Shiny: ON" : "✨ Shiny Only",
+        `pkmn:b:sh:${filterToken}:${userId}`,
+      )
+      .text(
+        activeFilter.type ? `🏷️ ${activeFilter.type.toUpperCase()}` : "🏷️ Filter Type",
+        `pkmn:b:types:${filterToken}:${userId}`,
+      );
+    if (isFiltered) {
+      keyboard.text("🔄 Reset", `pkmn:b:clr:${userId}`);
+    }
+    if (total > 0 && user.pokemons.length > 1) {
+      keyboard.row().text(`🧹 Batch Release (${total})`, `pkmn:b:rel:${filterToken}:${userId}`);
+    }
   }
 
   return keyboard;
@@ -203,4 +241,66 @@ export function createReleaseConfirmKeyboard(
   return new InlineKeyboard()
     .text("✅ Confirm Release", `pkmn:rel:do:${pokemonId}:${currentIndex}:${viewMode}:${userId}`)
     .text("❌ Cancel", cancelCallback);
+}
+
+export function createBoxTypePickerKeyboard(
+  user: UserEntity,
+  currentFilter: BoxFilter,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const userId = String(user.telegramId);
+  const filterToken = encodeBoxFilter(currentFilter);
+
+  const uniqueTypes = Array.from(
+    new Set(user.box.flatMap((p) => p.types.map((t) => t.toLowerCase()))),
+  ).sort();
+
+  uniqueTypes.forEach((typeName, idx) => {
+    const activeMark = currentFilter.type === typeName ? "✓ " : "";
+    const label = `${activeMark}${typeName.charAt(0).toUpperCase() + typeName.slice(1)}`;
+    keyboard.text(label, `pkmn:b:type:${typeName}:${filterToken}:${userId}`);
+    if (idx % 3 === 2) {
+      keyboard.row();
+    }
+  });
+
+  if (uniqueTypes.length % 3 !== 0) {
+    keyboard.row();
+  }
+
+  if (currentFilter.type) {
+    keyboard.text("🌐 All Types", `pkmn:b:type::${filterToken}:${userId}`);
+  }
+  keyboard.text("⬅️ Back to Box", `pkmn:b:nav:0:${filterToken}:${userId}`);
+  return keyboard;
+}
+
+export function createBatchReleaseKeyboard(
+  plan: BatchReleasePlan,
+  filter: BoxFilter,
+  includeShinies: boolean,
+  userId: string,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const filterToken = encodeBoxFilter(filter);
+
+  if (plan.releasable.length > 0) {
+    const mode = includeShinies ? "all" : "safe";
+    keyboard.text(
+      `✅ Confirm Release (${plan.releasable.length})`,
+      `pkmn:b:reldo:${mode}:${filterToken}:${userId}`,
+    );
+  }
+
+  if (!includeShinies && plan.skippedShinies.length > 0) {
+    keyboard
+      .row()
+      .text(
+        `✨⚠️ Include Shinies (+${plan.skippedShinies.length})`,
+        `pkmn:b:relall:${filterToken}:${userId}`,
+      );
+  }
+
+  keyboard.row().text("❌ Cancel", `pkmn:b:nav:0:${filterToken}:${userId}`);
+  return keyboard;
 }
