@@ -31,6 +31,7 @@ import {
   type ArenaEvent,
   type ArenaFinishReason,
   type ArenaListener,
+  type ArenaLockedTeam,
   type ArenaLogAction,
   type ArenaLogEventKey,
   type ArenaParticipant,
@@ -129,6 +130,11 @@ export class ArenaService {
     return this.store.size;
   }
 
+  public getRoom(rawCode: string): ArenaRoom | null {
+    const code = rawCode.trim().toUpperCase();
+    return this.store.get(code) ?? null;
+  }
+
   public listRooms(): ArenaRoom[] {
     return Array.from(this.store.values());
   }
@@ -215,6 +221,63 @@ export class ArenaService {
 
     this.store.create(room);
     this.store.markActive(telegramId, room.code);
+    this.emit({ type: "room", room });
+    return room;
+  }
+
+  /**
+   * Creates an open PvP room reserved for two tournament competitors whose
+   * teams are already locked. Each player auto-locks their frozen team upon
+   * joining, and the battle starts automatically once both check in.
+   */
+  public createTournamentRoom(options: {
+    tournamentId: string;
+    chatId: number;
+    format: BattleFormat;
+    players: Array<{ telegramId: number; pokemonIds: number[]; team: BattlePokemonStats[] }>;
+  }): ArenaRoom {
+    if (options.players.length !== 2) {
+      throw new ArenaError("invalid_team", 400, "Tournament match requires exactly two players");
+    }
+
+    const [pA, pB] = options.players as [
+      { telegramId: number; pokemonIds: number[]; team: BattlePokemonStats[] },
+      { telegramId: number; pokemonIds: number[]; team: BattlePokemonStats[] },
+    ];
+    const now = this.now();
+    const lockedTeams = new Map<number, ArenaLockedTeam>([
+      [pA.telegramId, { pokemonIds: [...pA.pokemonIds], team: pA.team }],
+      [pB.telegramId, { pokemonIds: [...pB.pokemonIds], team: pB.team }],
+    ]);
+
+    const room: ArenaRoom = {
+      code: this.allocateCode(),
+      mode: "pvp",
+      format: options.format,
+      status: "open",
+      revision: 1,
+      createdAt: now,
+      updatedAt: now,
+      creatorTelegramId: pA.telegramId,
+      participants: [],
+      spectatorIds: new Set(),
+      chatId: options.chatId,
+      tournamentId: options.tournamentId,
+      allowedParticipantIds: new Set([pA.telegramId, pB.telegramId]),
+      lockedTeams,
+      state: null,
+      pendingActions: new Map(),
+      turnDeadline: null,
+      log: [],
+      finishReason: null,
+      winnerTelegramId: null,
+      rankingRecorded: false,
+      reward: null,
+      rematchCode: null,
+      turnTimer: null,
+    };
+
+    this.store.create(room);
     this.emit({ type: "room", room });
     return room;
   }
@@ -315,6 +378,13 @@ export class ArenaService {
     if (room.status !== "open") {
       throw new ArenaError("invalid_state", 409, "This room is no longer accepting trainers");
     }
+    if (room.allowedParticipantIds && !room.allowedParticipantIds.has(telegramId)) {
+      throw new ArenaError(
+        "not_participant",
+        403,
+        "This tournament match is reserved for its scheduled players",
+      );
+    }
     if (room.participants.some((participant) => participant.telegramId === telegramId)) {
       throw new ArenaError("already_joined", 409, "You are already in this room");
     }
@@ -324,13 +394,28 @@ export class ArenaService {
     if (room.participants.length >= 2) {
       throw new ArenaError("room_full", 409, "This room already has two trainers");
     }
-    if (user.party.length === 0) {
+    if (!room.lockedTeams?.has(telegramId) && user.party.length === 0) {
       throw new ArenaError("empty_party", 409, "Move at least one Pokemon to your party");
     }
 
-    room.participants.push(this.toParticipant(user, this.now()));
+    const participant = this.toParticipant(user, this.now());
+    const locked = room.lockedTeams?.get(telegramId);
+    if (locked) {
+      participant.pokemonIds = [...locked.pokemonIds];
+      participant.team = locked.team;
+    }
+
+    room.participants.push(participant);
     this.store.markActive(telegramId, room.code);
     this.touch(room);
+
+    if (
+      room.participants.length === 2 &&
+      room.participants.every((candidate) => candidate.team !== null && candidate.team.length > 0)
+    ) {
+      this.beginBattle(room);
+    }
+
     this.emit({ type: "room", room });
     return room;
   }
@@ -338,6 +423,14 @@ export class ArenaService {
   public async pickTeam(code: string, user: UserEntity, pokemonIds: number[]): Promise<ArenaRoom> {
     const room = this.findRoom(code);
     const participant = this.requireParticipant(room, this.requireTelegramId(user));
+
+    if (room.tournamentId) {
+      throw new ArenaError(
+        "invalid_state",
+        409,
+        "Tournament teams are locked and cannot be changed",
+      );
+    }
 
     if (room.status !== "open") {
       throw new ArenaError("invalid_state", 409, "The battle already started");
@@ -457,6 +550,9 @@ export class ArenaService {
 
     if (finishedRoom.status !== "finished") {
       throw new ArenaError("invalid_state", 409, "Rematch is only available after the battle ends");
+    }
+    if (finishedRoom.tournamentId) {
+      throw new ArenaError("invalid_state", 409, "Tournament matches advance via the bracket");
     }
     if (this.store.getActiveRoom(telegramId)) {
       throw new ArenaError("already_in_room", 409, "You are already in an active room");

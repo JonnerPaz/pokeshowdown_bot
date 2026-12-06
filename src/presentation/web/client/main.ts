@@ -234,7 +234,9 @@ async function boot(): Promise<void> {
       } catch (error) {
         if (
           error instanceof ApiError &&
-          (error.code === "room_full" || error.code === "invalid_state")
+          (error.code === "room_full" ||
+            error.code === "invalid_state" ||
+            error.code === "not_participant")
         ) {
           try {
             activeRoom = await api.spectateRoom(startCode);

@@ -42,6 +42,11 @@ export interface ArenaLogEntry {
   params?: Record<string, string | number> | undefined;
 }
 
+export interface ArenaLockedTeam {
+  pokemonIds: number[];
+  team: BattlePokemonStats[];
+}
+
 export interface ArenaRoom {
   code: string;
   mode: ArenaRoomMode;
@@ -54,6 +59,9 @@ export interface ArenaRoom {
   participants: ArenaParticipant[];
   spectatorIds: Set<number>;
   chatId: number | null;
+  tournamentId?: string | undefined;
+  allowedParticipantIds?: Set<number> | undefined;
+  lockedTeams?: Map<number, ArenaLockedTeam> | undefined;
   state: BattleState | null;
   /** Actions submitted in secret for the current round or forced-switch phase. */
   pendingActions: Map<number, BattleAction>;
