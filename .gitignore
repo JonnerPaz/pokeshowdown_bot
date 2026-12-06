@@ -9,6 +9,6 @@ temp/
 .env
 *.sqlite
 database*
-postgres
+/postgres/
 
 /generated/prisma

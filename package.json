@@ -40,6 +40,7 @@
     "db:migrate": "node scripts/migrate-sql.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:pg": "vitest run --config vitest.pg.config.ts",
     "tunnel": "cloudflared tunnel --url http://localhost:5000",
     "prepare": "husky"
   },

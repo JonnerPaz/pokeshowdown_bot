@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 // so Vitest discovers tests from the repository root.
 export default defineConfig({
   test: {
+    exclude: ["**/node_modules/**", "**/dist/**", "tests/integration/postgres/**"],
     coverage: {
       provider: "v8",
       reporter: ["text", "lcov"],
