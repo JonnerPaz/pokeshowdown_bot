@@ -205,6 +205,13 @@ const en = {
   presetApplied: 'Loaded preset "{name}".',
   presetNoMatch: "No Pokémon from that preset are in your current party.",
   presetSaved: 'Saved preset "{name}".',
+  reactionPlaceholder: "Send emoji or short message...",
+  reactionSend: "Send",
+  reactionsHide: "Hide chat",
+  reactionsShow: "Show chat",
+  reactionCooldown: "Wait a moment before reacting again.",
+  reactionInvalid: "Reaction must be 1–60 characters.",
+  notSpectator: "Only active spectators can send reactions.",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -415,6 +422,13 @@ const es: Record<TranslationKey, string> = {
   presetApplied: 'Preset "{name}" cargado.',
   presetNoMatch: "Ningún Pokémon de ese preset está en tu equipo actual.",
   presetSaved: 'Preset "{name}" guardado.',
+  reactionPlaceholder: "Envia un emoji o mensaje corto...",
+  reactionSend: "Enviar",
+  reactionsHide: "Ocultar chat",
+  reactionsShow: "Ver chat",
+  reactionCooldown: "Espera un momento antes de reaccionar otra vez.",
+  reactionInvalid: "La reaccion debe tener entre 1 y 60 caracteres.",
+  notSpectator: "Solo los espectadores activos pueden enviar reacciones.",
 };
 
 const dictionaries: Record<Language, Record<TranslationKey, string>> = { en, es };
@@ -444,6 +458,9 @@ const ERROR_KEYS: Record<string, TranslationKey> = {
   pokemon_not_in_party: "pokemonNotInParty",
   too_many_streams: "tooManyStreams",
   spectator_limit: "spectatorLimit",
+  reaction_cooldown: "reactionCooldown",
+  invalid_reaction: "reactionInvalid",
+  not_spectator: "notSpectator",
 };
 
 export function detectLanguage(languageCode: string | undefined): Language {

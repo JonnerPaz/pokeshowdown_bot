@@ -747,6 +747,15 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
         <span class="spectator-pill">${uiIcon("eye", "tiny-icon")} ${escapeHtml(t("spectatorBadge"))}</span>
         <button type="button" class="btn btn-small btn-ghost" data-command="leave-spectate" ${state.busy ? "disabled" : ""}>${escapeHtml(t("leaveSpectate"))}</button>
       </div>
+      <form class="rpg-box reaction-form" data-reaction-form>
+        <div class="reaction-quick-row">
+          ${["🔥", "👏", "😱", "💀"].map((emoji) => `<button type="button" class="btn btn-small btn-secondary reaction-quick-btn" data-command="quick-reaction" data-emoji="${emoji}">${emoji}</button>`).join("")}
+        </div>
+        <div class="reaction-input-row">
+          <input type="text" name="reaction" maxlength="60" placeholder="${escapeHtml(t("reactionPlaceholder"))}" autocomplete="off" />
+          <button type="submit" class="btn btn-small btn-primary">${escapeHtml(t("reactionSend"))}</button>
+        </div>
+      </form>
       <section class="rpg-box log-card">
         <h2>${escapeHtml(t("battleLog"))}</h2>
         ${renderLog(room, t)}
@@ -784,6 +793,9 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
         }
       </div>
       <div class="battle-top-actions">
+        <button type="button" class="mini-hud-btn ${state.reactionsHidden ? "" : "is-active"}" data-command="toggle-reactions">
+          ${escapeHtml(state.reactionsHidden ? t("reactionsShow") : t("reactionsHide"))}
+        </button>
         <button type="button" class="mini-hud-btn ${state.logOpen ? "is-active" : ""}" data-command="toggle-log">
           ${uiIcon("log", "tiny-icon")} ${escapeHtml(t("logToggle"))}
         </button>
@@ -820,6 +832,16 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
       ${renderHudPlate(mine, "mine", step?.mine ?? null, step?.minePrevHpPct, mineHazards, t)}
 
       <div class="vfx-layer">${renderStageVfx(vfx)}</div>
+      ${
+        !state.reactionsHidden && state.reactions.length > 0
+          ? `<div class="reaction-layer" aria-live="polite">${state.reactions
+              .map(
+                (reaction) =>
+                  `<div class="reaction-bubble"><span class="reaction-author">@${escapeHtml(reaction.senderUsername)}</span> <span class="reaction-text">${escapeHtml(reaction.message)}</span></div>`,
+              )
+              .join("")}</div>`
+          : ""
+      }
       ${inspectTrainer && state.statsInspectSide ? renderStatsPopover(inspectTrainer, state.statsInspectSide, t) : ""}
     </section>
 

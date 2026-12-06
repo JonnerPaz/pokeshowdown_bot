@@ -215,6 +215,16 @@ export function createBattlesRouter(options: BattlesRouterOptions): Router {
     }),
   );
 
+  router.post(
+    "/:code/reactions",
+    route((req, res) => {
+      const body = bodyOf(req);
+      const rawMessage = typeof body.message === "string" ? body.message : "";
+      const reaction = arena.sendSpectatorReaction(codeOf(req), localsOf(res).user, rawMessage);
+      res.status(200).json({ reaction });
+    }),
+  );
+
   router.get(
     "/:code",
     route((req, res) => {
@@ -307,6 +317,9 @@ export function createBattleEventsHandler(options: BattleEventsOptions): Request
           writeEvent("finished", serializeRoom(event.room), event.room.revision);
           cleanup();
           res.end();
+          break;
+        case "reaction":
+          writeEvent("reaction", event.reaction, event.room.revision);
           break;
       }
     });

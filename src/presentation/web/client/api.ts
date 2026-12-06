@@ -2,6 +2,7 @@
 
 import type { BattleAction, BattleEvent, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
+import type { SpectatorReaction } from "../../../features/arena/arena.types.js";
 import type {
   SerializedBattleMatch,
   SerializedProfile,
@@ -153,6 +154,17 @@ export class ArenaApi {
       method: "POST",
     });
     return body.room;
+  }
+
+  public async sendReaction(code: string, message: string): Promise<SpectatorReaction> {
+    const body = await this.request<{ reaction: SpectatorReaction }>(
+      `/battles/${encodeURIComponent(code)}/reactions`,
+      {
+        method: "POST",
+        body: JSON.stringify({ message }),
+      },
+    );
+    return body.reaction;
   }
 
   public async pickTeam(code: string, pokemonIds: number[]): Promise<ArenaRoomDto> {

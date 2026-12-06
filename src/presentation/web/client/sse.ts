@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
+import type { SpectatorReaction } from "../../../features/arena/arena.types.js";
 import type { ArenaApi } from "./api.js";
 
 export type RoomStreamStatus = "connecting" | "live" | "reconnecting";
@@ -9,6 +10,7 @@ export interface RoomStreamOptions {
   code: string;
   api: Pick<ArenaApi, "getStreamTicket">;
   onRoom(room: ArenaRoomDto): void;
+  onReaction?: ((reaction: SpectatorReaction) => void) | undefined;
   onStatus(status: RoomStreamStatus): void;
   onFatal(error: unknown): void;
   createEventSource?: ((url: string) => EventSource) | undefined;
@@ -66,6 +68,18 @@ export function subscribeToRoom(options: RoomStreamOptions): () => void {
     for (const eventName of STREAM_EVENTS) {
       current.addEventListener(eventName, onMessage as EventListener);
     }
+
+    current.addEventListener("reaction", ((event: MessageEvent<string>) => {
+      if (stopped || !options.onReaction) return;
+      try {
+        const reaction = JSON.parse(event.data) as SpectatorReaction;
+        if (reaction && typeof reaction.message === "string") {
+          options.onReaction(reaction);
+        }
+      } catch {
+        // Ignore malformed reaction payloads.
+      }
+    }) as EventListener);
 
     current.addEventListener("finished", () => {
       stopped = true;

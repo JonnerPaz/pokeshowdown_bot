@@ -1,5 +1,6 @@
 import type { BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
+import type { SpectatorReaction } from "../../../features/arena/arena.types.js";
 import type {
   SerializedBattleMatch,
   SerializedProfile,
@@ -8,6 +9,10 @@ import type {
 import type { PlaybackStep } from "./playback.js";
 import type { RoomStreamStatus } from "./sse.js";
 import type { BattleSide } from "./vfx.js";
+
+export interface FloatingReaction extends SpectatorReaction {
+  expiresAt: number;
+}
 
 export type View = "home" | "room" | "error";
 export type StreamState = "off" | RoomStreamStatus;
@@ -45,4 +50,6 @@ export interface AppState {
   historyError: string | null;
   historyMatches: SerializedBattleMatch[] | null;
   presets: SerializedTeamPreset[];
+  reactions: FloatingReaction[];
+  reactionsHidden: boolean;
 }

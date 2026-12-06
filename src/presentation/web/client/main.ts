@@ -9,6 +9,7 @@ import "./styles.css";
 
 import type { BattleAction, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
+import type { SpectatorReaction } from "../../../features/arena/arena.types.js";
 import { ApiError, ArenaApi } from "./api.js";
 import { createTranslator, detectLanguage, translateError } from "./i18n.js";
 import {
@@ -71,6 +72,8 @@ const state: AppState = {
   historyError: null,
   historyMatches: null,
   presets: [],
+  reactions: [],
+  reactionsHidden: false,
 };
 
 let stopStream: (() => void) | null = null;
@@ -509,6 +512,9 @@ function attachStream(code: string): void {
     onRoom(room) {
       applyRoom(room);
     },
+    onReaction(reaction) {
+      pushFloatingReaction(reaction);
+    },
     onFatal(error) {
       state.streamStatus = "off";
       state.notice = messageFor(error);
@@ -678,6 +684,35 @@ function toggleDraftPokemon(pokemonId: number): void {
   sound.play("tap");
   haptic("selection");
   render();
+}
+
+async function sendSpectatorReaction(rawMessage: string): Promise<void> {
+  const code = state.room?.code;
+  const trimmed = rawMessage.trim();
+  if (!code || !trimmed) return;
+
+  try {
+    await api.sendReaction(code, trimmed);
+    sound.play("tap");
+  } catch (error) {
+    state.notice = messageFor(error);
+    render();
+  }
+}
+
+function pushFloatingReaction(reaction: SpectatorReaction): void {
+  const nowMs = Date.now();
+  const active = state.reactions.filter(
+    (item) => item.expiresAt > nowMs && item.id !== reaction.id,
+  );
+  state.reactions = [...active.slice(-7), { ...reaction, expiresAt: nowMs + 4_500 }];
+  if (!state.reactionsHidden) render();
+
+  window.setTimeout(() => {
+    const before = state.reactions.length;
+    state.reactions = state.reactions.filter((item) => item.id !== reaction.id);
+    if (state.reactions.length !== before && !state.reactionsHidden) render();
+  }, 4_600);
 }
 
 async function confirmTeam(): Promise<void> {
@@ -1020,6 +1055,16 @@ function handleCommand(command: string, element: HTMLElement): void {
     case "save-preset":
       void saveCurrentDraftPreset();
       break;
+    case "toggle-reactions":
+      sound.play("tap");
+      state.reactionsHidden = !state.reactionsHidden;
+      render();
+      break;
+    case "quick-reaction": {
+      const emoji = element.dataset.emoji;
+      if (emoji) void sendSpectatorReaction(emoji);
+      break;
+    }
     case "leave":
       sound.play("tap");
       state.confirmLeave = true;
@@ -1087,11 +1132,23 @@ appRoot.addEventListener("click", (event) => {
 appRoot.addEventListener("submit", (event) => {
   sound.unlock();
   const form = event.target;
-  if (!(form instanceof HTMLFormElement) || form.dataset.command !== "join-form") return;
+  if (!(form instanceof HTMLFormElement)) return;
 
-  event.preventDefault();
-  const code = new FormData(form).get("code");
-  if (typeof code === "string") void joinRoom(code);
+  if (form.dataset.command === "join-form") {
+    event.preventDefault();
+    const code = new FormData(form).get("code");
+    if (typeof code === "string") void joinRoom(code);
+    return;
+  }
+
+  if (form.hasAttribute("data-reaction-form")) {
+    event.preventDefault();
+    const message = new FormData(form).get("reaction");
+    if (typeof message === "string") {
+      form.reset();
+      void sendSpectatorReaction(message);
+    }
+  }
 });
 
 telegram?.BackButton?.onClick(handleBackButton);
