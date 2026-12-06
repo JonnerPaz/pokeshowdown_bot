@@ -12,16 +12,44 @@ import {
   parseShopPurchaseArgs,
   processDailyClaim,
 } from "./inventory.service.js";
-import { findShopItemById } from "./shop.config.js";
+import { findShopItemById, MAX_SHOP_QUANTITY, SHOP_MENU_TIMEOUT_MS } from "./shop.config.js";
 
 export interface InventoryFeatureDeps {
   userDataSource: UserDataSource;
+  shopMenuTimeoutMs?: number | undefined;
 }
 
 export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
   const commandGroup = new CommandGroup<AppContext>();
   const dailyInFlight = new Set<number>();
+  const shopMenuTimeoutMs = deps.shopMenuTimeoutMs ?? SHOP_MENU_TIMEOUT_MS;
+  const shopTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const clearShopAutoDelete = (chatId: number, messageId: number): void => {
+    const key = `${chatId}:${messageId}`;
+    const existing = shopTimers.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      shopTimers.delete(key);
+    }
+  };
+
+  const scheduleShopAutoDelete = (
+    api: AppContext["api"],
+    chatId: number,
+    messageId: number,
+  ): void => {
+    clearShopAutoDelete(chatId, messageId);
+    if (shopMenuTimeoutMs <= 0) return;
+    const key = `${chatId}:${messageId}`;
+    const timer = setTimeout(() => {
+      shopTimers.delete(key);
+      void api.deleteMessage(chatId, messageId).catch(() => {});
+    }, shopMenuTimeoutMs);
+    timer.unref?.();
+    shopTimers.set(key, timer);
+  };
 
   registerFeatureCommand(commandGroup, "BAG", async (ctx) => {
     if (!ctx.from) return;
@@ -113,10 +141,11 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
 
     const parsed = parseShopPurchaseArgs(ctx.message?.text ?? "");
     if (parsed.kind === "menu") {
-      await ctx.reply(formatShopMessage(user), {
+      const sent = await ctx.reply(formatShopMessage(user, undefined, shopMenuTimeoutMs), {
         parse_mode: "Markdown",
-        reply_markup: buildShopKeyboard(ctx.from.id),
+        reply_markup: buildShopKeyboard(ctx.from.id, user),
       });
+      scheduleShopAutoDelete(ctx.api, sent.chat.id, sent.message_id);
       return;
     }
 
@@ -145,18 +174,24 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
       return;
     }
 
-    await ctx.reply(
-      formatShopMessage(updated, `✅ Purchased ${rewardAmount} ${item.emoji} ${item.name}(s)!`),
+    const sent = await ctx.reply(
+      formatShopMessage(
+        updated,
+        `✅ Exchanged *${costAmount} ${costConfig.emoji} → ${rewardAmount} ${item.emoji} ${item.name}(s)*!`,
+        shopMenuTimeoutMs,
+      ),
       {
         parse_mode: "Markdown",
-        reply_markup: buildShopKeyboard(ctx.from.id),
+        reply_markup: buildShopKeyboard(ctx.from.id, updated),
       },
     );
+    scheduleShopAutoDelete(ctx.api, sent.chat.id, sent.message_id);
   });
 
-  feature.callbackQuery(/^shop:buy:([^:]+):(\d+)$/, async (ctx) => {
+  feature.callbackQuery(/^shop:buy:([^:]+):(?:(\d+):)?(\d+)$/, async (ctx) => {
     const itemId = ctx.match[1];
-    const callerId = Number(ctx.match[2]);
+    const quantityRaw = ctx.match[2] ? Number(ctx.match[2]) : 1;
+    const callerId = Number(ctx.match[3]);
     if (!ctx.from || !itemId) return;
 
     if (ctx.from.id !== callerId) {
@@ -173,38 +208,81 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
       return;
     }
 
+    if (!Number.isInteger(quantityRaw) || quantityRaw < 1 || quantityRaw > MAX_SHOP_QUANTITY) {
+      await ctx.answerCallbackQuery({ text: "Invalid quantity.", show_alert: true });
+      return;
+    }
+
+    const costAmount = item.cost.amount * quantityRaw;
+    const rewardAmount = item.reward.amount * quantityRaw;
     const costConfig = BALL_CONFIGS[item.cost.ballType];
     const updated = await deps.userDataSource.exchangeBalls(ctx.from.id, {
       costField: getBallUserField(item.cost.ballType),
-      costAmount: item.cost.amount,
+      costAmount,
       rewardField: getBallUserField(item.reward.ballType),
-      rewardAmount: item.reward.amount,
+      rewardAmount,
     });
 
     if (!updated) {
       await ctx.answerCallbackQuery({
-        text: `Not enough ${costConfig.name}s! You need ${item.cost.amount} ${costConfig.emoji}.`,
+        text: `Not enough ${costConfig.name}s! You need ${costAmount} ${costConfig.emoji}.`,
         show_alert: true,
       });
       return;
     }
 
     await ctx.answerCallbackQuery({
-      text: `Purchased ${item.reward.amount} ${item.name}!`,
+      text: `Purchased ${rewardAmount} ${item.name}!`,
     });
+
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      scheduleShopAutoDelete(ctx.api, msgChatId, msgId);
+    }
 
     await ctx
       .editMessageText(
         formatShopMessage(
           updated,
-          `✅ Purchased ${item.reward.amount} ${item.emoji} ${item.name}!`,
+          `✅ Exchanged *${costAmount} ${costConfig.emoji} → ${rewardAmount} ${item.emoji} ${item.name}${rewardAmount > 1 ? "s" : ""}*!`,
+          shopMenuTimeoutMs,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: buildShopKeyboard(ctx.from.id),
+          reply_markup: buildShopKeyboard(ctx.from.id, updated),
         },
       )
       .catch(() => {});
+  });
+
+  feature.callbackQuery(/^shop:close:(\d+)$/, async (ctx) => {
+    const callerId = Number(ctx.match[1]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "This shop menu belongs to another trainer! Use /shop to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      clearShopAutoDelete(msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery({ text: "Shop closed." });
+
+    if (msgChatId !== undefined && msgId !== undefined) {
+      await ctx.api.deleteMessage(msgChatId, msgId).catch(async () => {
+        await ctx
+          .editMessageText("🏪 *Poké Mart closed.*", { parse_mode: "Markdown" })
+          .catch(() => {});
+      });
+    }
   });
 
   feature.use(commandGroup.middleware());

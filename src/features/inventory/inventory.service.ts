@@ -1,9 +1,15 @@
 import { InlineKeyboard } from "grammy";
 
 import type { UserEntity } from "../../domain/entities/users.entity.js";
-import { BALL_CONFIGS } from "../../domain/items/ballTypes.js";
+import { BALL_CONFIGS, getUserBallCount } from "../../domain/items/ballTypes.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
-import { MAX_SHOP_QUANTITY, resolveShopItem, SHOP_ITEMS, type ShopItem } from "./shop.config.js";
+import {
+  MAX_SHOP_QUANTITY,
+  resolveShopItem,
+  SHOP_ITEMS,
+  SHOP_MENU_TIMEOUT_MS,
+  type ShopItem,
+} from "./shop.config.js";
 
 export interface DailyRewards {
   pokeballs: number;
@@ -165,34 +171,74 @@ export function parseShopPurchaseArgs(rawText: string): ParsedShopArgs {
   return { kind: "purchase", item, quantity };
 }
 
-export function formatShopMessage(user: UserEntity, statusLine?: string): string {
+function formatShopTimeout(timeoutMs: number): string {
+  if (timeoutMs < 60_000) {
+    return `${Math.max(1, Math.round(timeoutMs / 1000))}s`;
+  }
+  const minutes = Math.round(timeoutMs / 60_000);
+  return `${minutes} min`;
+}
+
+export function formatShopMessage(
+  user: UserEntity,
+  statusLine?: string,
+  timeoutMs: number = SHOP_MENU_TIMEOUT_MS,
+): string {
   const username = escapeMarkdown(user.username);
   const catalogLines = SHOP_ITEMS.map((item) => {
     const costConfig = BALL_CONFIGS[item.cost.ballType];
     const rewardConfig = BALL_CONFIGS[item.reward.ballType];
-    return `• ${item.emoji} *${item.name}* — ${item.cost.amount} ${costConfig.emoji} ${costConfig.name}s → ${item.reward.amount} ${rewardConfig.emoji}`;
+    const available = getUserBallCount(user, item.cost.ballType);
+    const maxAffordable = Math.floor(available / item.cost.amount);
+    const statusBadge =
+      maxAffordable > 0
+        ? `_(can buy ${maxAffordable})_`
+        : `_(need ${item.cost.amount} ${costConfig.emoji})_`;
+    const prefix = maxAffordable > 0 ? item.emoji : `🔒 ${item.emoji}`;
+    return `${prefix} *${item.name}* · \`${item.cost.amount} ${costConfig.emoji} → ${item.reward.amount} ${rewardConfig.emoji}\` ${statusBadge}`;
   });
 
-  const footer = statusLine ? `\n\n${statusLine}` : "";
+  const statusBlock = statusLine ? `\n${statusLine}\n` : "";
 
   return (
-    `🏪 *Trainer Shop* — @${username}\n\n` +
-    `*Your Balls:*\n` +
-    `🔴 Pokéball: ${user.pokeballs}  •  🔵 Great: ${user.greatballs}\n` +
-    `🟡 Ultra: ${user.ultraballs}  •  🟣 Master: ${user.masterballs}\n\n` +
-    `*Exchange Rates:*\n` +
-    `${catalogLines.join("\n")}\n\n` +
-    `Tap a button below or use \`/shop <great|ultra|master> [qty]\`${footer}`
+    `🏪 *Poké Mart* — @${username}\n` +
+    `━━━━━━━━━━━━━━━━━━\n` +
+    `🎒 *Your Balance*\n` +
+    `🔴 Pokéball: *${user.pokeballs}*  |  🔵 Great: *${user.greatballs}*\n` +
+    `🟡 Ultra: *${user.ultraballs}*  |  🟣 Master: *${user.masterballs}*\n\n` +
+    `💱 *Ball Exchange*\n` +
+    `${catalogLines.join("\n")}\n` +
+    `━━━━━━━━━━━━━━━━━━` +
+    `${statusBlock}\n` +
+    `💡 Quick buy: \`/shop <great|ultra|master> [qty]\`\n` +
+    `⏳ _Auto-closes after ${formatShopTimeout(timeoutMs)} of inactivity._`
   );
 }
 
-export function buildShopKeyboard(callerId: number): InlineKeyboard {
+export function buildShopKeyboard(callerId: number, user?: UserEntity): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   for (const item of SHOP_ITEMS) {
     const costConfig = BALL_CONFIGS[item.cost.ballType];
-    const rewardConfig = BALL_CONFIGS[item.reward.ballType];
-    const label = `${item.emoji} ${item.name} (${item.cost.amount} ${costConfig.emoji} → ${item.reward.amount} ${rewardConfig.emoji})`;
-    keyboard.text(label, `shop:buy:${item.id}:${callerId}`).row();
+    const shortName = item.name.replace(" Ball", "");
+    const singleLabel = `${item.emoji} +1 ${shortName} (${item.cost.amount} ${costConfig.emoji})`;
+    keyboard.text(singleLabel, `shop:buy:${item.id}:1:${callerId}`);
+
+    if (user) {
+      const available = getUserBallCount(user, item.cost.ballType);
+      const maxAffordable = Math.floor(available / item.cost.amount);
+      if (maxAffordable >= 2) {
+        const bulkQty = Math.min(maxAffordable, 5);
+        const bulkCost = bulkQty * item.cost.amount;
+        keyboard.text(
+          `⚡ ×${bulkQty} (${bulkCost} ${costConfig.emoji})`,
+          `shop:buy:${item.id}:${bulkQty}:${callerId}`,
+        );
+      }
+    }
+
+    keyboard.row();
   }
+
+  keyboard.text("❌ Cancel / Close", `shop:close:${callerId}`);
   return keyboard;
 }

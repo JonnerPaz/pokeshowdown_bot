@@ -11,6 +11,7 @@ export const SHOP_BALL_RATES = {
 } as const;
 
 export const MAX_SHOP_QUANTITY = 100;
+export const SHOP_MENU_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutes of inactivity
 
 export type ShopItemCategory = "ball";
 
