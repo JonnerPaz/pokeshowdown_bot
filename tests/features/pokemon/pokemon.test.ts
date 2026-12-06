@@ -1099,7 +1099,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     expect(afterStart.some((m) => m.text?.includes("There was an error during request"))).toBe(
       false,
     );
-    expect(afterStart.some((m) => m.text?.includes("Welcome to PokeBotShowdown"))).toBe(true);
+    expect(
+      afterStart.some((m) => m.text?.includes("PokeBotShowdown is ready in this group!")),
+    ).toBe(true);
   });
 
   it("converts a pokemon to shiny and updates nickname across conversation replays", async () => {
@@ -1199,7 +1201,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
     // 2. A third trainer runs /start in the same group
     await dispatchCommand("/start", { fromId: userCId, isGroup: true });
     expect(
-      client.getSentMessages().some((m) => m.text?.includes("Welcome to PokeBotShowdown")),
+      client
+        .getSentMessages()
+        .some((m) => m.text?.includes("PokeBotShowdown is ready in this group!")),
     ).toBe(true);
 
     // 3. The trade must survive: trainer B can still accept the invite

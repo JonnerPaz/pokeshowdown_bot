@@ -41,6 +41,6 @@ describe("Integration Test Harness (ApiClientOptions)", () => {
 
     const sent = client.getSentMessages();
     expect(sent.length).toBeGreaterThanOrEqual(1);
-    expect(sent[0]?.text).toContain("Welcome to PokeBotShowdown");
+    expect(sent[0]?.text).toContain("PokeBotShowdown is ready in this group!");
   });
 });
