@@ -97,14 +97,16 @@ calls during battles).
   `/api/me/presets` endpoints, and a quick preset picker/save bar in the Mini
   App Arena lobby.
 
-## 10. Spectator Reactions in Live Battles (Upcoming)
+## 10. Spectator Reactions in Live Battles (Completed)
 
-- **Open spectator chat/reactions over SSE:** Add `POST /api/battles/:code/reactions`
-  allowing spectators to send any emoji or short message (length-capped and
-  HTML-escaped) with a per-spectator cooldown to prevent spam, broadcast as
-  ephemeral SSE events without mutating `BattleEngine` state or writing to DB.
-- **Spectator HUD:** Input/reaction bar in spectator mode and animated floating
-  reaction/message bubbles on the battle stage with a mute/hide toggle.
+- **Open spectator chat/reactions over SSE:** Added
+  `POST /api/battles/:code/reactions` allowing active spectators to send any
+  emoji or short message (1–60 chars, HTML-escaped on render) with a 3-second
+  per-spectator cooldown, broadcast as ephemeral `reaction` SSE events without
+  mutating `BattleEngine` state or writing to DB.
+- **Spectator HUD:** Added a spectator reaction bar (quick emoji buttons + free
+  text input), animated floating reaction bubbles on the battle stage, and a
+  show/hide toggle.
 
 ## 11. Group Tournaments — Bracket 4 / 8 (Upcoming)
 

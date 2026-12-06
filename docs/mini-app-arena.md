@@ -127,25 +127,26 @@ returns `401`; an unregistered trainer returns `404`.
 All routes below are under `/api`. Unless noted, they require the
 `X-Telegram-Init-Data` header.
 
-| Method   | Path                      | Body                                               | Response                        |
-| :------- | :------------------------ | :------------------------------------------------- | :------------------------------ |
-| `GET`    | `/health`                 | —                                                  | `{ "status": "ok" }`            |
-| `GET`    | `/me`                     | —                                                  | `{ user, party, botUsername }`  |
-| `POST`   | `/battles`                | `{ "format": "3v3" \| "6v6" }`                     | `201 { room }`                  |
-| `POST`   | `/battles/cpu`            | `{ "format": "3v3" \| "6v6" }`                     | `201 { room }` (unranked)       |
-| `POST`   | `/battles/quick-match`    | `{ "format": "3v3" \| "6v6" }`                     | `{ status, format?, room? }`    |
-| `GET`    | `/battles/quick-match`    | —                                                  | `{ status, format?, room? }`    |
-| `DELETE` | `/battles/quick-match`    | —                                                  | `{ status: "idle" }`            |
-| `GET`    | `/battles/current`        | —                                                  | `{ room: Room \| null }`        |
-| `POST`   | `/battles/:code/join`     | —                                                  | `{ room }`                      |
-| `POST`   | `/battles/:code/spectate` | —                                                  | `{ room }` (read-only)          |
-| `POST`   | `/battles/:code/pokemon`  | `{ "pokemonIds": [1, 2, 3] }`                      | `{ room }`                      |
-| `POST`   | `/battles/:code/action`   | `{ "action": { "type": "move", "moveIndex": 0 } }` | `{ room, resolved, events }`    |
-| `POST`   | `/battles/:code/leave`    | —                                                  | `{ room: Room \| null }`        |
-| `POST`   | `/battles/:code/rematch`  | —                                                  | `{ room }`                      |
-| `POST`   | `/battles/:code/ticket`   | —                                                  | `{ ticket }`                    |
-| `GET`    | `/battles/:code`          | —                                                  | `{ room }`                      |
-| `GET`    | `/battles/:code/events`   | —                                                  | SSE stream; requires `?ticket=` |
+| Method   | Path                       | Body                                               | Response                        |
+| :------- | :------------------------- | :------------------------------------------------- | :------------------------------ |
+| `GET`    | `/health`                  | —                                                  | `{ "status": "ok" }`            |
+| `GET`    | `/me`                      | —                                                  | `{ user, party, botUsername }`  |
+| `POST`   | `/battles`                 | `{ "format": "3v3" \| "6v6" }`                     | `201 { room }`                  |
+| `POST`   | `/battles/cpu`             | `{ "format": "3v3" \| "6v6" }`                     | `201 { room }` (unranked)       |
+| `POST`   | `/battles/quick-match`     | `{ "format": "3v3" \| "6v6" }`                     | `{ status, format?, room? }`    |
+| `GET`    | `/battles/quick-match`     | —                                                  | `{ status, format?, room? }`    |
+| `DELETE` | `/battles/quick-match`     | —                                                  | `{ status: "idle" }`            |
+| `GET`    | `/battles/current`         | —                                                  | `{ room: Room \| null }`        |
+| `POST`   | `/battles/:code/join`      | —                                                  | `{ room }`                      |
+| `POST`   | `/battles/:code/spectate`  | —                                                  | `{ room }` (read-only)          |
+| `POST`   | `/battles/:code/reactions` | `{ message }`                                      | `{ reaction }` (ephemeral SSE)  |
+| `POST`   | `/battles/:code/pokemon`   | `{ "pokemonIds": [1, 2, 3] }`                      | `{ room }`                      |
+| `POST`   | `/battles/:code/action`    | `{ "action": { "type": "move", "moveIndex": 0 } }` | `{ room, resolved, events }`    |
+| `POST`   | `/battles/:code/leave`     | —                                                  | `{ room: Room \| null }`        |
+| `POST`   | `/battles/:code/rematch`   | —                                                  | `{ room }`                      |
+| `POST`   | `/battles/:code/ticket`    | —                                                  | `{ ticket }`                    |
+| `GET`    | `/battles/:code`           | —                                                  | `{ room }`                      |
+| `GET`    | `/battles/:code/events`    | —                                                  | SSE stream; requires `?ticket=` |
 
 `/health` is public. The SSE route is authenticated by its ticket instead of the
 init-data header.
