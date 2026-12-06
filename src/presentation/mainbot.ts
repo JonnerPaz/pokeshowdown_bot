@@ -183,7 +183,13 @@ export class MainBot {
         webAppUrl: deps.webAppUrl,
       }),
     );
-    this.bot.use(createAuthFeature({ userDataSource: deps.userDataSource, pokeApi: deps.pokeApi }));
+    this.bot.use(
+      createAuthFeature({
+        userDataSource: deps.userDataSource,
+        pokeApi: deps.pokeApi,
+        webAppUrl: deps.webAppUrl,
+      }),
+    );
     this.bot.use(
       createBattleFeature({
         userDataSource: deps.userDataSource,
