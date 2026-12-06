@@ -68,10 +68,28 @@ export interface TestBotContext {
     query: string,
     opts?: { fromId?: number; username?: string },
   ) => Promise<void>;
+  dispatchPreCheckoutQuery: (opts: {
+    id?: string;
+    fromId?: number;
+    username?: string;
+    currency?: string;
+    totalAmount: number;
+    invoicePayload: string;
+  }) => Promise<void>;
+  dispatchSuccessfulPayment: (opts: {
+    fromId?: number;
+    username?: string;
+    languageCode?: string;
+    currency?: string;
+    totalAmount: number;
+    invoicePayload: string;
+    chargeId?: string;
+  }) => Promise<void>;
 }
 
 import type { GroupEncounterService } from "../../src/features/pokemon/groupEncounter.service.js";
 import type { ArenaService } from "../../src/features/arena/arena.service.js";
+import type { DonationConfig } from "../../src/features/donate/donate.config.js";
 
 export async function createTestBot(options?: {
   pokeApiService?: Partial<PokeApiService>;
@@ -79,6 +97,7 @@ export async function createTestBot(options?: {
   arena?: ArenaService | null;
   webAppUrl?: string;
   generateAllowedUsername?: string | null;
+  donationConfig?: DonationConfig;
 }): Promise<TestBotContext> {
   const client = new MockTelegramClient();
   const userDataSource = new InMemoryUserDataSource();
@@ -184,6 +203,7 @@ export async function createTestBot(options?: {
     arena: options?.arena,
     webAppUrl: options?.webAppUrl,
     generateAllowedUsername: options?.generateAllowedUsername,
+    donationConfig: options?.donationConfig,
   });
 
   await mainBot.registerControllers();
@@ -370,6 +390,82 @@ export async function createTestBot(options?: {
     await dispatchUpdate(update);
   };
 
+  const dispatchPreCheckoutQuery = async (opts: {
+    id?: string;
+    fromId?: number;
+    username?: string;
+    currency?: string;
+    totalAmount: number;
+    invoicePayload: string;
+  }) => {
+    const fromId = opts.fromId ?? 99901;
+    const username = opts.username ?? `user_${fromId}`;
+    const from: User = {
+      id: fromId,
+      is_bot: false,
+      first_name: `Trainer_${fromId}`,
+      username,
+    };
+
+    const update = {
+      update_id: updateIdCounter++,
+      pre_checkout_query: {
+        id: opts.id ?? `pcq_${updateIdCounter}`,
+        from,
+        currency: opts.currency ?? "XTR",
+        total_amount: opts.totalAmount,
+        invoice_payload: opts.invoicePayload,
+      },
+    } as unknown as Update;
+
+    await dispatchUpdate(update);
+  };
+
+  const dispatchSuccessfulPayment = async (opts: {
+    fromId?: number;
+    username?: string;
+    languageCode?: string;
+    currency?: string;
+    totalAmount: number;
+    invoicePayload: string;
+    chargeId?: string;
+  }) => {
+    const fromId = opts.fromId ?? 99901;
+    const username = opts.username ?? `user_${fromId}`;
+    const from: User = {
+      id: fromId,
+      is_bot: false,
+      first_name: `Trainer_${fromId}`,
+      username,
+      ...(opts.languageCode ? { language_code: opts.languageCode } : {}),
+    };
+    const chat: Chat = {
+      id: fromId,
+      type: "private",
+      first_name: from.first_name,
+      username,
+    };
+
+    const update = {
+      update_id: updateIdCounter++,
+      message: {
+        message_id: messageIdCounter++,
+        date: Math.floor(Date.now() / 1000),
+        chat,
+        from,
+        successful_payment: {
+          currency: opts.currency ?? "XTR",
+          total_amount: opts.totalAmount,
+          invoice_payload: opts.invoicePayload,
+          telegram_payment_charge_id: opts.chargeId ?? `tg_charge_${updateIdCounter}`,
+          provider_payment_charge_id: "",
+        },
+      },
+    } as unknown as Update;
+
+    await dispatchUpdate(update);
+  };
+
   return {
     mainBot,
     client,
@@ -386,5 +482,7 @@ export async function createTestBot(options?: {
     dispatchCallback,
     dispatchText,
     dispatchInlineQuery,
+    dispatchPreCheckoutQuery,
+    dispatchSuccessfulPayment,
   };
 }

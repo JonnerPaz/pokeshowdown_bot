@@ -26,6 +26,7 @@ describe("System Commands Integration (/start, /help)", () => {
     const startButtons = getInlineButtons(messagesAfterStart[0]?.reply_markup);
     expect(startButtons.some((b) => b.callback_data === "start:register")).toBe(true);
     expect(startButtons.some((b) => b.callback_data === "start:help")).toBe(true);
+    expect(startButtons.some((b) => b.callback_data === "start:donate")).toBe(true);
 
     client.clear();
 
@@ -62,6 +63,7 @@ describe("System Commands Integration (/start, /help)", () => {
     expect(buttons.some((b) => b.callback_data === "start:daily")).toBe(true);
     expect(buttons.some((b) => b.callback_data === "start:bag")).toBe(true);
     expect(buttons.some((b) => b.callback_data === "start:help")).toBe(true);
+    expect(buttons.some((b) => b.callback_data === "start:donate")).toBe(true);
     expect(buttons.some((b) => b.web_app?.url === "https://arena.example.com")).toBe(true);
   });
 

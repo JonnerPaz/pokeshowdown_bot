@@ -21,9 +21,14 @@ export class MockTelegramClient {
   public calls: CapturedTelegramCall[] = [];
   private nextMessageId = 1000;
   private chatMemberStatuses = new Map<string, string>();
+  private blockedSendChatIds = new Set<number>();
 
   public setChatMemberStatus(chatId: number, userId: number, status: string): void {
     this.chatMemberStatuses.set(`${chatId}:${userId}`, status);
+  }
+
+  public blockSendMessageTo(chatId: number): void {
+    this.blockedSendChatIds.add(chatId);
   }
 
   public createFetch(): typeof fetch {
@@ -104,6 +109,21 @@ export class MockTelegramClient {
             );
           }
         }
+      }
+
+      if (method === "sendMessage" && this.blockedSendChatIds.has(Number(payload.chat_id))) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error_code: 403,
+            description: "Forbidden: bot can't initiate conversation with a user",
+            parameters: {},
+          }),
+          {
+            status: 403,
+            headers: { "Content-Type": "application/json" },
+          },
+        );
       }
 
       const responseBody = this.resolveResponse(method, payload);
@@ -204,8 +224,31 @@ export class MockTelegramClient {
         };
       }
 
+      case "sendInvoice":
+        return {
+          ok: true,
+          result: {
+            message_id: this.nextMessageId++,
+            date: now,
+            chat: { id: chatId, type: "private", first_name: "Test User" },
+            invoice: {
+              title: String(payload.title ?? ""),
+              description: String(payload.description ?? ""),
+              start_parameter: "",
+              currency: String(payload.currency ?? "XTR"),
+              total_amount: Array.isArray(payload.prices)
+                ? (payload.prices as Array<{ amount?: number }>).reduce(
+                    (sum, item) => sum + Number(item.amount ?? 0),
+                    0,
+                  )
+                : 0,
+            },
+          },
+        };
+
       case "deleteMessage":
       case "answerCallbackQuery":
+      case "answerPreCheckoutQuery":
       case "setMyCommands":
       case "deleteMyCommands":
         return {
@@ -265,6 +308,42 @@ export class MockTelegramClient {
         typeof c.payload.callback_query_id === "string" ? c.payload.callback_query_id : undefined,
       text: typeof c.payload.text === "string" ? c.payload.text : undefined,
       show_alert: typeof c.payload.show_alert === "boolean" ? c.payload.show_alert : undefined,
+    }));
+  }
+
+  public getSentInvoices(): Array<{
+    chatId: number;
+    title: string;
+    description: string;
+    payload: string;
+    currency: string;
+    provider_token?: string | undefined;
+    prices: Array<{ label: string; amount: number }>;
+  }> {
+    return this.getCalls("sendInvoice").map((c) => ({
+      chatId: Number(c.payload.chat_id),
+      title: String(c.payload.title ?? ""),
+      description: String(c.payload.description ?? ""),
+      payload: String(c.payload.payload ?? ""),
+      currency: String(c.payload.currency ?? ""),
+      provider_token:
+        typeof c.payload.provider_token === "string" ? c.payload.provider_token : undefined,
+      prices: Array.isArray(c.payload.prices)
+        ? (c.payload.prices as Array<{ label: string; amount: number }>)
+        : [],
+    }));
+  }
+
+  public getPreCheckoutAnswers(): Array<{
+    pre_checkout_query_id: string;
+    ok: boolean;
+    error_message?: string | undefined;
+  }> {
+    return this.getCalls("answerPreCheckoutQuery").map((c) => ({
+      pre_checkout_query_id: String(c.payload.pre_checkout_query_id ?? ""),
+      ok: Boolean(c.payload.ok),
+      error_message:
+        typeof c.payload.error_message === "string" ? c.payload.error_message : undefined,
     }));
   }
 
