@@ -8,6 +8,7 @@ import {
 } from "./domain/data/constants.js";
 import { ARENA_DEFAULT_TURN_TIMEOUT_MS } from "./features/arena/arena.service.js";
 import { normalizeTelegramUsername } from "./features/common/stringHelper.js";
+import { resolveDonationConfig } from "./features/donate/donate.config.js";
 import { ScheduledGroupSpawnService } from "./features/pokemon/scheduledSpawn.service.js";
 import type { AppContext } from "./presentation/data/types.js";
 import { MainBot } from "./presentation/mainbot.js";
@@ -97,8 +98,14 @@ async function startup() {
     ARENA_DEFAULT_TURN_TIMEOUT_MS,
   );
   const generateAllowedUsername = normalizeTelegramUsername(process.env.GENERATE_ALLOWED_USERNAME);
+  const donationConfig = resolveDonationConfig(process.env);
 
-  const botInstance = new MainBot(apiKey, { webAppUrl, turnTimeoutMs, generateAllowedUsername });
+  const botInstance = new MainBot(apiKey, {
+    webAppUrl,
+    turnTimeoutMs,
+    generateAllowedUsername,
+    donationConfig,
+  });
   await botInstance.registerControllers();
 
   const arena = botInstance.deps.arena;

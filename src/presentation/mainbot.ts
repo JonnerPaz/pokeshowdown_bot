@@ -14,6 +14,8 @@ import { createAuthFeature } from "../features/auth/auth.feature.js";
 import { createBattleFeature, formatArenaBattleResult } from "../features/battle/battle.feature.js";
 import type { BattleService } from "../features/battle/battle.service.js";
 import { logError, logInfo } from "../features/common/logger.js";
+import type { DonationConfig } from "../features/donate/donate.config.js";
+import { createDonateFeature } from "../features/donate/donate.feature.js";
 import { createInlineFeature } from "../features/inline/inline.feature.js";
 import { createInventoryFeature } from "../features/inventory/inventory.feature.js";
 import { createPokedexFeature } from "../features/pokedex/pokedex.feature.js";
@@ -57,6 +59,7 @@ export interface MainBotOptions {
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
+  donationConfig?: DonationConfig | undefined;
 }
 
 export class MainBot {
@@ -94,6 +97,7 @@ export class MainBot {
       webAppUrl: options.webAppUrl,
       turnTimeoutMs: options.turnTimeoutMs,
       generateAllowedUsername: options.generateAllowedUsername,
+      donationConfig: options.donationConfig,
       onBattleFinished: async (room) => {
         deps.metrics.recordEvent("battle.finished");
         if (room.tournamentId) {
@@ -188,6 +192,15 @@ export class MainBot {
         userDataSource: deps.userDataSource,
         pokeApi: deps.pokeApi,
         webAppUrl: deps.webAppUrl,
+        donationConfig: deps.donationConfig,
+      }),
+    );
+    this.bot.use(
+      createDonateFeature({
+        donationConfig: deps.donationConfig,
+        userDataSource: deps.userDataSource,
+        metrics: deps.metrics,
+        generateAllowedUsername: deps.generateAllowedUsername,
       }),
     );
     this.bot.use(

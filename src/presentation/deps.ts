@@ -6,6 +6,7 @@ import type { UserDataSource } from "../domain/datasource/user.datasource.js";
 import { ArenaService } from "../features/arena/arena.service.js";
 import type { ArenaRoom } from "../features/arena/arena.types.js";
 import { BattleService } from "../features/battle/battle.service.js";
+import { resolveDonationConfig, type DonationConfig } from "../features/donate/donate.config.js";
 import { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
 import { TournamentService } from "../features/tournament/tournament.service.js";
 import { BattleMatchDataSourceImpl } from "../infrastructure/datasource/battleMatch.datasource.impl.js";
@@ -40,6 +41,7 @@ export interface AppDeps {
   tournamentService: TournamentService | null;
   webAppUrl: string | undefined;
   generateAllowedUsername: string | null;
+  donationConfig: DonationConfig;
 }
 
 export interface AppDepsOverrides {
@@ -59,6 +61,7 @@ export interface AppDepsOverrides {
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
+  donationConfig?: DonationConfig | undefined;
   onBattleFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
 }
 
@@ -77,6 +80,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   const roomAudit = overrides.roomAudit ?? new RoomAuditService();
   const webAppUrl = overrides.webAppUrl;
   const generateAllowedUsername = normalizeTelegramUsername(overrides.generateAllowedUsername);
+  const donationConfig = overrides.donationConfig ?? resolveDonationConfig();
   const arena =
     overrides.arena !== undefined
       ? overrides.arena
@@ -113,5 +117,6 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     tournamentService,
     webAppUrl,
     generateAllowedUsername,
+    donationConfig,
   };
 }

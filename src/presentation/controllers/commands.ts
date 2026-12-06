@@ -232,6 +232,16 @@ export const userCommands = {
       description: "Ver o activar/desactivar apariciones periodicas en este grupo",
     },
   },
+  DONATE: {
+    [LanguageCodes.English]: {
+      command: "donate",
+      description: "Support server hosting with a voluntary donation",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "donar",
+      description: "Apoya los servidores con una donacion voluntaria",
+    },
+  },
 } as const;
 
 export const adminCommands = {
