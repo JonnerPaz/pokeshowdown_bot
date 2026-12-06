@@ -7,6 +7,7 @@ import { ArenaService } from "../features/arena/arena.service.js";
 import type { ArenaRoom } from "../features/arena/arena.types.js";
 import { BattleService } from "../features/battle/battle.service.js";
 import { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
+import { TournamentService } from "../features/tournament/tournament.service.js";
 import { BattleMatchDataSourceImpl } from "../infrastructure/datasource/battleMatch.datasource.impl.js";
 import { GroupChatDataSourceImpl } from "../infrastructure/datasource/groupChat.datasource.impl.js";
 import { PokemonDataSourceImpl } from "../infrastructure/datasource/pokemon.datasource.impl.js";
@@ -36,6 +37,7 @@ export interface AppDeps {
   metrics: MetricsService;
   roomAudit: RoomAuditService;
   arena: ArenaService | null;
+  tournamentService: TournamentService | null;
   webAppUrl: string | undefined;
   generateAllowedUsername: string | null;
 }
@@ -53,6 +55,7 @@ export interface AppDepsOverrides {
   metrics?: MetricsService | undefined;
   roomAudit?: RoomAuditService | undefined;
   arena?: ArenaService | null | undefined;
+  tournamentService?: TournamentService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
@@ -87,6 +90,12 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
             ...(overrides.onBattleFinished ? { onFinished: overrides.onBattleFinished } : {}),
           })
         : null;
+  const tournamentService =
+    overrides.tournamentService !== undefined
+      ? overrides.tournamentService
+      : arena
+        ? new TournamentService({ arena, battleService })
+        : null;
 
   return {
     userDataSource,
@@ -101,6 +110,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     metrics,
     roomAudit,
     arena,
+    tournamentService,
     webAppUrl,
     generateAllowedUsername,
   };

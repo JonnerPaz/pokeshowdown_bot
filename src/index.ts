@@ -166,6 +166,7 @@ async function startup() {
     try {
       scheduledSpawns.stop();
       botInstance.deps.groupEncounterService.clearActiveEncounters();
+      botInstance.deps.tournamentService?.destroy();
       if (mode === "polling") {
         await botInstance.bot.stop();
       }

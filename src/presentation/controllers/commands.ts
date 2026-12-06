@@ -122,6 +122,16 @@ export const userCommands = {
       description: "Abre una sala de combate en la Arena",
     },
   },
+  TOURNAMENT: {
+    [LanguageCodes.English]: {
+      command: "tournament",
+      description: "Host or view a group bracket tournament (4 or 8 players)",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "torneo",
+      description: "Crea o consulta un torneo grupal (4 u 8 jugadores)",
+    },
+  },
   POKEDEX: {
     [LanguageCodes.English]: {
       command: "pokedex",

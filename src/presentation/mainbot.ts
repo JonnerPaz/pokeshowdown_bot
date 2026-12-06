@@ -21,6 +21,18 @@ import type { GroupEncounterService } from "../features/pokemon/groupEncounter.s
 import { createPokemonFeature } from "../features/pokemon/pokemon.feature.js";
 import { createProfileFeature } from "../features/profile/profile.feature.js";
 import { createSystemFeature } from "../features/system/system.feature.js";
+import { createTournamentFeature } from "../features/tournament/tournament.feature.js";
+import {
+  formatChampionAnnouncement,
+  formatMatchFinishedGroup,
+  formatMatchReadyDm,
+  formatMatchReadyGroup,
+} from "../features/tournament/tournament.format.js";
+import {
+  createMatchDmKeyboard,
+  createMatchReadyKeyboard,
+} from "../features/tournament/tournament.keyboards.js";
+import type { TournamentService } from "../features/tournament/tournament.service.js";
 import { getCommandRegistrations } from "./controllers/commands.js";
 import type { AppContext } from "./data/types.js";
 import { createAppDeps, type AppDeps } from "./deps.js";
@@ -41,6 +53,7 @@ export interface MainBotOptions {
   groupEncounterService?: GroupEncounterService | undefined;
   metrics?: MetricsService | undefined;
   arena?: ArenaService | null | undefined;
+  tournamentService?: TournamentService | null | undefined;
   webAppUrl?: string | undefined;
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
@@ -77,11 +90,15 @@ export class MainBot {
       groupEncounterService: options.groupEncounterService,
       metrics: options.metrics,
       arena: options.arena,
+      tournamentService: options.tournamentService,
       webAppUrl: options.webAppUrl,
       turnTimeoutMs: options.turnTimeoutMs,
       generateAllowedUsername: options.generateAllowedUsername,
       onBattleFinished: async (room) => {
         deps.metrics.recordEvent("battle.finished");
+        if (room.tournamentId) {
+          await deps.tournamentService?.handleArenaRoomFinished(room);
+        }
         if (room.chatId === null) return;
         const text = formatArenaBattleResult(room);
         if (!text) return;
@@ -90,10 +107,82 @@ export class MainBot {
     });
     this.deps = deps;
 
+    if (deps.tournamentService) {
+      deps.tournamentService.setCallbacks({
+        onRegistrationExpired: async (tournament) => {
+          await this.bot.api
+            .sendMessage(
+              tournament.chatId,
+              `⌛ Tournament \`#${tournament.id}\` registration expired without enough locked-in players.`,
+              { parse_mode: "Markdown" },
+            )
+            .catch(() => {});
+        },
+        onMatchReady: async (tournament, match) => {
+          if (!match.arenaRoomCode || match.playerAId === null || match.playerBId === null) return;
+          const botUsername = this.bot.botInfo.username;
+          await this.bot.api
+            .sendMessage(tournament.chatId, formatMatchReadyGroup(tournament, match), {
+              parse_mode: "Markdown",
+              reply_markup: createMatchReadyKeyboard(
+                botUsername,
+                match.arenaRoomCode,
+                tournament,
+                match,
+              ),
+            })
+            .catch(() => {});
+          await this.bot.api
+            .sendMessage(match.playerAId, formatMatchReadyDm(tournament, match, match.playerBId), {
+              parse_mode: "Markdown",
+              reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode),
+            })
+            .catch(() => {});
+          await this.bot.api
+            .sendMessage(match.playerBId, formatMatchReadyDm(tournament, match, match.playerAId), {
+              parse_mode: "Markdown",
+              reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode),
+            })
+            .catch(() => {});
+        },
+        onMatchTimeoutNeedsAdmin: async (tournament, match) => {
+          await this.bot.api
+            .sendMessage(
+              tournament.chatId,
+              `⏳ Check-in timed out for match \`#${match.arenaRoomCode ?? match.id}\` with no players present. A group admin can award a walkover using the match buttons.`,
+              { parse_mode: "Markdown" },
+            )
+            .catch(() => {});
+        },
+        onMatchFinished: async (tournament, match) => {
+          await this.bot.api
+            .sendMessage(tournament.chatId, formatMatchFinishedGroup(tournament, match), {
+              parse_mode: "Markdown",
+            })
+            .catch(() => {});
+        },
+        onChampion: async (tournament) => {
+          await this.bot.api
+            .sendMessage(tournament.chatId, formatChampionAnnouncement(tournament), {
+              parse_mode: "Markdown",
+            })
+            .catch(() => {});
+        },
+      });
+    }
+
     this.setupObservabilityMiddleware();
 
     // Setup features
     this.bot.use(createSystemFeature({ generateAllowedUsername: deps.generateAllowedUsername }));
+    this.bot.use(
+      createTournamentFeature({
+        userDataSource: deps.userDataSource,
+        teamPresetDataSource: deps.teamPresetDataSource,
+        tournamentService: deps.tournamentService,
+        webAppUrl: deps.webAppUrl,
+      }),
+    );
     this.bot.use(createAuthFeature({ userDataSource: deps.userDataSource, pokeApi: deps.pokeApi }));
     this.bot.use(
       createBattleFeature({
