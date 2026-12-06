@@ -85,7 +85,10 @@ export type ArenaErrorCode =
   | "invalid_switch"
   | "pokemon_not_owned"
   | "pokemon_not_in_party"
-  | "spectator_limit";
+  | "spectator_limit"
+  | "not_spectator"
+  | "invalid_reaction"
+  | "reaction_cooldown";
 
 export class ArenaError extends Error {
   public readonly code: ArenaErrorCode;
@@ -99,9 +102,19 @@ export class ArenaError extends Error {
   }
 }
 
+export interface SpectatorReaction {
+  id: string;
+  roomCode: string;
+  senderTelegramId: number;
+  senderUsername: string;
+  message: string;
+  createdAt: string;
+}
+
 export type ArenaEvent =
   | { type: "room"; room: ArenaRoom }
   | { type: "turn"; room: ArenaRoom; events: BattleEvent[] }
-  | { type: "finished"; room: ArenaRoom };
+  | { type: "finished"; room: ArenaRoom }
+  | { type: "reaction"; room: ArenaRoom; reaction: SpectatorReaction };
 
 export type ArenaListener = (event: ArenaEvent) => void;

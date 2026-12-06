@@ -1,4 +1,4 @@
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
 import {
@@ -36,6 +36,7 @@ import {
   type ArenaParticipant,
   type ArenaRoom,
   type ArenaRoomMode,
+  type SpectatorReaction,
 } from "./arena.types.js";
 
 /** Total rounds allowed before the battle is declared a draw. */
@@ -46,6 +47,8 @@ export const ARENA_FINISHED_TTL_MS = 10 * 60_000;
 export const ARENA_SWEEP_INTERVAL_MS = 60_000;
 export const ARENA_QUEUE_TTL_MS = 5 * 60_000;
 export const MAX_SPECTATORS_PER_ROOM = 20;
+export const SPECTATOR_REACTION_MAX_LENGTH = 60;
+export const SPECTATOR_REACTION_COOLDOWN_MS = 3_000;
 
 export type QuickMatchResult =
   | { status: "queued"; format: BattleFormat }
@@ -112,6 +115,7 @@ export class ArenaService {
   private readonly quickMatchQueue = new Map<BattleFormat, QuickMatchEntry[]>();
   private readonly dailyRewardCounts = new Map<string, number>();
   private readonly pairRewardCooldowns = new Map<string, number>();
+  private readonly spectatorReactionCooldowns = new Map<string, number>();
   private readonly battleService: ArenaBattlePort;
   private readonly battleMatchDataSource?: BattleMatchDataSource | undefined;
   private readonly rng: () => number;
@@ -702,6 +706,55 @@ export class ArenaService {
     };
   }
 
+  public sendSpectatorReaction(
+    code: string,
+    user: UserEntity,
+    rawMessage: string,
+  ): SpectatorReaction {
+    const room = this.findRoom(code);
+    if (room.status === "finished") {
+      throw new ArenaError("invalid_state", 409, "Cannot react in a finished battle");
+    }
+
+    const telegramId = this.requireTelegramId(user);
+    if (!room.spectatorIds.has(telegramId)) {
+      throw new ArenaError(
+        "not_spectator",
+        403,
+        "Only active spectators can send battle reactions",
+      );
+    }
+
+    const message = rawMessage.replace(/[\r\n]+/g, " ").trim();
+    if (!message || Array.from(message).length > SPECTATOR_REACTION_MAX_LENGTH) {
+      throw new ArenaError(
+        "invalid_reaction",
+        400,
+        `Reaction must be 1–${SPECTATOR_REACTION_MAX_LENGTH} characters`,
+      );
+    }
+
+    const nowMs = this.now();
+    const cooldownKey = `${room.code}:${telegramId}`;
+    const lastAt = this.spectatorReactionCooldowns.get(cooldownKey);
+    if (lastAt !== undefined && nowMs - lastAt < SPECTATOR_REACTION_COOLDOWN_MS) {
+      throw new ArenaError("reaction_cooldown", 429, "Please wait before sending another reaction");
+    }
+
+    this.spectatorReactionCooldowns.set(cooldownKey, nowMs);
+    const reaction: SpectatorReaction = {
+      id: randomUUID(),
+      roomCode: room.code,
+      senderTelegramId: telegramId,
+      senderUsername: user.username,
+      message,
+      createdAt: new Date(nowMs).toISOString(),
+    };
+
+    this.emit({ type: "reaction", room, reaction });
+    return reaction;
+  }
+
   public destroy(): void {
     if (this.sweepTimer) {
       clearInterval(this.sweepTimer);
@@ -714,6 +767,7 @@ export class ArenaService {
     this.quickMatchQueue.clear();
     this.dailyRewardCounts.clear();
     this.pairRewardCooldowns.clear();
+    this.spectatorReactionCooldowns.clear();
     this.store.clear();
   }
 
