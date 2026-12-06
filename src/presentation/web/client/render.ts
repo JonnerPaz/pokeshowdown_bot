@@ -231,48 +231,52 @@ function renderHome(state: AppState, t: Translator): string {
         <p class="pixel-label">${escapeHtml(t("quickMatchSearching", { format: state.quickMatchQueuedFormat }))}</p>
         <button type="button" class="btn btn-ghost btn-block" data-command="cancel-quick-match" ${state.busy ? "disabled" : ""}>${escapeHtml(t("cancelSearch"))}</button>
       </div>`
-    : `<div class="mode-grid">
-        <button type="button" class="mode-card is-pvp" data-command="create" ${canCreate ? "" : "disabled"}>
+    : `<div class="mode-stack">
+        <button type="button" class="mode-card is-pvp is-featured" data-command="create" ${canCreate ? "" : "disabled"}>
           <span class="mode-icon">${uiIcon("pvp")}</span>
           <span class="mode-copy">
             <strong>${escapeHtml(t("createRoom"))}</strong>
             <small>${escapeHtml(t("createHintShort"))}</small>
           </span>
+          <span class="mode-arrow" aria-hidden="true">&#8250;</span>
         </button>
-        <button type="button" class="mode-card is-quick" data-command="quick-match" ${canCreate ? "" : "disabled"}>
-          <span class="mode-icon">${uiIcon("radar")}</span>
-          <span class="mode-copy">
-            <strong>${escapeHtml(t("quickMatch"))}</strong>
-            <small>${escapeHtml(t("quickMatchHint"))}</small>
-          </span>
-        </button>
-        <button type="button" class="mode-card is-cpu" data-command="create-cpu" ${canCreate ? "" : "disabled"}>
-          <span class="mode-icon">${uiIcon("cpu")}</span>
-          <span class="mode-copy">
-            <strong>${escapeHtml(t("practiceCpu"))}</strong>
-            <small>${escapeHtml(t("practiceCpuHint"))}</small>
-          </span>
-        </button>
+        <div class="mode-secondary-row">
+          <button type="button" class="mode-card is-quick" data-command="quick-match" ${canCreate ? "" : "disabled"}>
+            <span class="mode-icon">${uiIcon("radar")}</span>
+            <span class="mode-copy">
+              <strong>${escapeHtml(t("quickMatch"))}</strong>
+              <small>${escapeHtml(t("quickMatchHint"))}</small>
+            </span>
+          </button>
+          <button type="button" class="mode-card is-cpu" data-command="create-cpu" ${canCreate ? "" : "disabled"}>
+            <span class="mode-icon">${uiIcon("cpu")}</span>
+            <span class="mode-copy">
+              <strong>${escapeHtml(t("practiceCpu"))}</strong>
+              <small>${escapeHtml(t("practiceCpuHint"))}</small>
+            </span>
+          </button>
+        </div>
       </div>`;
 
   const content = `<section class="rpg-box trainer-card">
       <div class="trainer-banner">
         <div class="trainer-avatar">${escapeHtml(initialOf(user.username))}</div>
         <div class="trainer-meta">
-          <span class="eyebrow">${escapeHtml(t("trainer"))}</span>
           <h2>@${escapeHtml(user.username)}</h2>
+          <p class="trainer-record">
+            <span><strong>${user.wins}</strong> ${escapeHtml(t("wins"))}</span>
+            <span class="record-sep" aria-hidden="true">/</span>
+            <span><strong>${user.losses}</strong> ${escapeHtml(t("losses"))}</span>
+            <span class="record-sep" aria-hidden="true">/</span>
+            <span><strong>${winRate}%</strong> ${escapeHtml(t("winRate"))}</span>
+          </p>
         </div>
-        <div class="trainer-badge">${uiIcon("pokeball", "tiny-icon")} ${party.length}/6</div>
+        <div class="trainer-party-count" aria-label="${escapeHtml(t("party"))}">${uiIcon("pokeball", "tiny-icon")} ${party.length}/6</div>
       </div>
-      <dl class="stat-grid">
-        <div class="stat-cell"><dt>${user.wins}</dt><dd>${escapeHtml(t("wins"))}</dd></div>
-        <div class="stat-cell"><dt>${user.losses}</dt><dd>${escapeHtml(t("losses"))}</dd></div>
-        <div class="stat-cell"><dt>${winRate}%</dt><dd>${escapeHtml(t("winRate"))}</dd></div>
-      </dl>
       ${renderPartyDock(party, t)}
     </section>
 
-    <section class="rpg-box">
+    <section class="rpg-box battle-station">
       <div class="section-head">
         <h2>${escapeHtml(t("formatLabel"))}</h2>
         <div class="format-picker" role="radiogroup" aria-label="${escapeHtml(t("formatLabel"))}">
@@ -281,24 +285,24 @@ function renderHome(state: AppState, t: Translator): string {
         </div>
       </div>
       ${modePanel}
-    </section>
-
-    <section class="rpg-box">
-      <h2 class="compact-heading">${escapeHtml(t("joinRoom"))}</h2>
-      <form class="join-form" data-command="join-form">
-        <input
-          name="code"
-          type="text"
-          maxlength="6"
-          placeholder="${escapeHtml(t("joinPlaceholder"))}"
-          autocomplete="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          aria-label="${escapeHtml(t("joinPlaceholder"))}"
-          ${state.busy ? "disabled" : ""}
-        >
-        <button type="submit" class="btn btn-primary" ${state.busy ? "disabled" : ""}>${escapeHtml(t("join"))}</button>
-      </form>
+      <div class="station-divider" aria-hidden="true"></div>
+      <div class="join-section">
+        <h3 class="compact-heading">${escapeHtml(t("joinRoom"))}</h3>
+        <form class="join-form" data-command="join-form">
+          <input
+            name="code"
+            type="text"
+            maxlength="6"
+            placeholder="${escapeHtml(t("joinPlaceholder"))}"
+            autocomplete="off"
+            autocapitalize="characters"
+            spellcheck="false"
+            aria-label="${escapeHtml(t("joinPlaceholder"))}"
+            ${state.busy ? "disabled" : ""}
+          >
+          <button type="submit" class="btn btn-secondary" ${state.busy ? "disabled" : ""}>${escapeHtml(t("join"))}</button>
+        </form>
+      </div>
     </section>
 
     ${renderMatchHistoryPanel(state, t)}`;
@@ -346,13 +350,13 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
   const headerCard =
     room.mode === "cpu"
       ? `<section class="rpg-box code-card is-cpu">
-          <span class="eyebrow">${uiIcon("cpu", "tiny-icon")} ${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</span>
+          <p class="code-meta">${uiIcon("cpu", "tiny-icon")} ${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</p>
         </section>`
       : `<section class="rpg-box code-card">
           <div class="code-strip">
             <div>
-              <span class="eyebrow">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</span>
               <div class="room-code">${escapeHtml(room.code)}</div>
+              <p class="code-meta">${escapeHtml(t("roomCode"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</p>
             </div>
             <div class="code-actions">
               <button type="button" class="btn btn-small btn-ghost" data-command="copy-code">${uiIcon(state.copiedCode ? "check" : "copy", "btn-icon")} ${escapeHtml(state.copiedCode ? t("copied") : t("copyCode"))}</button>
@@ -608,27 +612,23 @@ function renderHudPlate(
     })
     .join("");
 
-  const itemTag =
-    pokemon.heldItem && !pokemon.heldItemConsumed
-      ? `<span class="item-tag">${escapeHtml(getHeldItemName(pokemon.heldItem))}</span>`
-      : "";
-
   const hpText = side === "mine" ? `${currentHp}/${maxHp}` : `${percent}%`;
+  const activeTags = `${statusPill}${confusionPill}${hazardPills.join("")}${stagePills}`;
 
-  return `<article class="hud-plate is-${side}">
+  return `<article
+    class="hud-plate is-${side}"
+    data-command="inspect-stats"
+    data-side="${side}"
+    role="button"
+    tabindex="0"
+    aria-label="${escapeHtml(`${pokemon.name} — ${t("inspectStats")}`)}"
+  >
     <div class="hud-top">
       <div class="hud-identity">
         <strong class="hud-name">${pokemon.isShiny ? "&#10022;" : ""}${escapeHtml(pokemon.name)}</strong>
         <span class="hud-lv">Lv${pokemon.level}</span>
       </div>
-      <button
-        type="button"
-        class="hud-info-btn"
-        data-command="inspect-stats"
-        data-side="${side}"
-        title="${escapeHtml(t("inspectStats"))}"
-        aria-label="${escapeHtml(t("inspectStats"))}"
-      >${uiIcon("info", "tiny-icon")}</button>
+      <span class="hud-info-btn" aria-hidden="true">${uiIcon("info", "tiny-icon")}</span>
     </div>
     <div class="hud-sub">
       <span class="hud-trainer">@${escapeHtml(trainer.name)}</span>
@@ -642,12 +642,7 @@ function renderHudPlate(
       </div>
       <span class="hp-numbers">${hpText}</span>
     </div>
-    <div class="hud-tags">
-      ${statusPill}${confusionPill}${hazardPills.join("")}
-      <span class="ability-tag">${escapeHtml(t("abilityLabel"))}: ${escapeHtml(pokemon.ability)}</span>
-      ${itemTag}
-      ${stagePills}
-    </div>
+    ${activeTags ? `<div class="hud-tags">${activeTags}</div>` : ""}
   </article>`;
 }
 
@@ -809,6 +804,7 @@ function renderBattle(state: AppState, room: ArenaRoomDto, t: Translator): strin
 
     <section class="battle-stage ${weatherClass} ${step?.shakeStage ? "stage-shake" : ""} ${isPlaying ? "is-playing" : ""}" ${stageCommand}>
       <div class="stage-sky" aria-hidden="true"></div>
+      <div class="stage-beams" aria-hidden="true"></div>
       <div class="stage-horizon" aria-hidden="true"></div>
       <div class="stage-ground" aria-hidden="true"></div>
       ${renderWeatherPill(battle.weather, t)}
