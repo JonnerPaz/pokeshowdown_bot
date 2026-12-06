@@ -274,6 +274,8 @@ describe("mini app renderer & localized logs", () => {
       historyError: null,
       historyMatches: null,
       presets: [],
+      reactions: [],
+      reactionsHidden: false,
     };
 
     const lobbyHtml = renderScreen(baseState, t);
