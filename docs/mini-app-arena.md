@@ -140,6 +140,8 @@ All routes below are under `/api`. Unless noted, they require the
 | `POST`   | `/battles/:code/join`      | —                                                  | `{ room }`                      |
 | `POST`   | `/battles/:code/spectate`  | —                                                  | `{ room }` (read-only)          |
 | `POST`   | `/battles/:code/reactions` | `{ message }`                                      | `{ reaction }` (ephemeral SSE)  |
+| `GET`    | `/admin/overview`          | — (admin only)                                     | Totals, metrics, rooms, audit   |
+| `POST`   | `/admin/rooms/:code/close` | — (admin only)                                     | Force-closed `{ room }`         |
 | `POST`   | `/battles/:code/pokemon`   | `{ "pokemonIds": [1, 2, 3] }`                      | `{ room }`                      |
 | `POST`   | `/battles/:code/action`    | `{ "action": { "type": "move", "moveIndex": 0 } }` | `{ room, resolved, events }`    |
 | `POST`   | `/battles/:code/leave`     | —                                                  | `{ room: Room \| null }`        |

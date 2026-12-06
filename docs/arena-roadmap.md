@@ -130,31 +130,28 @@ calls during battles).
     advancement from linked Arena rooms, no-show check-in timeout / admin
     walkover override, and champion announcement.
 
-## 12. Real PostgreSQL Integration Tests (Upcoming)
+## 12. Real PostgreSQL Integration Tests (Completed)
 
-- **Dedicated Postgres suite (`tests/integration/postgres/`):** Run integration
-  tests against a real PostgreSQL instance (`prisma migrate deploy` + isolated
-  cleanup) covering capture/evolution/trade transactions, concurrent atomic ball
-  operations (`decrementBall`, `exchangeBalls`, `claimDaily`), `BattleMatch`
-  history, and `GroupChat` stats.
-- **Local & CI workflow:** Add `pnpm test:pg` locally and a `postgres:18`
-  service container job in `.github/workflows/ci.yml` without slowing down the
-  fast in-memory test suite.
+- **Dedicated Postgres suite (`tests/integration/postgres/`):** Added real
+  PostgreSQL integration tests (`postgres.integration.test.ts`) covering
+  atomic concurrent ball operations (`decrementBall`, `exchangeBalls`,
+  `claimDaily`), transactional Pokémon creation/trading/batch release/presets,
+  `BattleMatch` history, and `GroupChat` statistics.
+- **Local & CI workflow:** Added `vitest.pg.config.ts`, `pnpm run test:pg`, and
+  a `postgres-integration` job running `postgres:18` in `.github/workflows/ci.yml`.
 
-## 13. Web API Rate Limiting, Room Abuse Audit & Admin Web Panel (Upcoming)
+## 13. Web API Rate Limiting, Room Abuse Audit & Admin Web Panel (Completed)
 
 - **Global web rate limiting & room abuse audit:**
-  - Global Express rate-limiting middleware per IP / `telegramId` (`429` with
-    `Retry-After`) plus stricter quotas for room creation, SSE ticket issuance,
-    and spectator reactions.
-  - Room abuse auditing to track excessive room creation, repeated abandonments,
-    and reconnect storms with structured logs and admin alerts.
+  - Added sliding-window `createWebRateLimiter` (`429` + `Retry-After`) globally
+    on `/api` and with stricter quotas on room creation, SSE tickets, and
+    spectator reactions.
+  - Added `RoomAuditService` to track room creation bursts, ticket storms,
+    abandonments, rate-limit hits, and admin force-closes.
 - **Admin Web Panel (evolution of `/adminstats`):**
-  - Authenticated web dashboard (`/admin` + `/api/admin/*`) strictly gated by
-    `X-Telegram-Init-Data` and `ADMIN_IDS`.
-  - Real-time visibility into system metrics (`MetricsService`), registered
-    groups (`GroupChat`), live Arena rooms (`ArenaService`, including force-close
-    controls), recent match history, and abuse audit events.
+  - Added `/admin` dashboard and `/api/admin/overview` +
+    `/api/admin/rooms/:code/close` routes gated by `X-Telegram-Init-Data` and
+    `ADMIN_IDS` / `GENERATE_ALLOWED_USERNAME`.
 
 ## 14. Full Bot Localization (Upcoming)
 

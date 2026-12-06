@@ -82,3 +82,15 @@ typecheck plus tests on pre-push.
 - Keep tests independent; do not share mutable room or encounter state between
   cases.
 - Add a regression test for every bug fix that changes behavior.
+
+## Real PostgreSQL Integration Suite
+
+Run the dedicated real-database integration tests (requires a running
+PostgreSQL instance and `DATABASE_URL` with deployed migrations):
+
+```bash
+pnpm run test:pg
+```
+
+This suite lives under `tests/integration/postgres/` (configured via
+`vitest.pg.config.ts`) and is excluded from the fast in-memory `pnpm test` run.
