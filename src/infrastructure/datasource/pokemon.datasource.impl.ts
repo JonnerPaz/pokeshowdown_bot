@@ -214,6 +214,55 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
     });
   }
 
+  async deletePokemonsBatch(pokemonIds: number[], userId: number): Promise<number> {
+    const uniqueIds = Array.from(new Set(pokemonIds)).filter(
+      (id) => Number.isInteger(id) && id > 0,
+    );
+    if (uniqueIds.length === 0) return 0;
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.pokemon.findMany({
+        where: { id: { in: uniqueIds }, userId },
+        select: { id: true, isInParty: true },
+      });
+      if (existing.length === 0) {
+        return 0;
+      }
+
+      const existingIds = existing.map((p) => p.id);
+
+      await tx.user.updateMany({
+        where: { id: userId, buddyPokemonId: { in: existingIds } },
+        data: { buddyPokemonId: null },
+      });
+
+      const deleted = await tx.pokemon.deleteMany({
+        where: { id: { in: existingIds }, userId },
+      });
+
+      if (deleted.count > 0 && existing.some((p) => p.isInParty)) {
+        const remainingParty = await tx.pokemon.count({
+          where: { userId, isInParty: true },
+        });
+        if (remainingParty === 0) {
+          const nextBoxed = await tx.pokemon.findFirst({
+            where: { userId, isInParty: false },
+            orderBy: { id: "asc" },
+            select: { id: true },
+          });
+          if (nextBoxed) {
+            await tx.pokemon.update({
+              where: { id: nextBoxed.id },
+              data: { isInParty: true },
+            });
+          }
+        }
+      }
+
+      return deleted.count;
+    });
+  }
+
   async tradePokemon(
     userA: UserEntity,
     pokemonA: PokemonEntity,

@@ -13,6 +13,7 @@ export abstract class PokemonDataSource {
   ): Promise<PokemonEntity>;
   abstract createPokemon(pokemon: PokemonEntity, user?: UserEntity): Promise<PokemonEntity>;
   abstract deletePokemon(target: PokemonEntity | number, userId?: number): Promise<boolean>;
+  abstract deletePokemonsBatch(pokemonIds: number[], userId: number): Promise<number>;
   abstract tradePokemon(
     userA: UserEntity,
     pokemonA: PokemonEntity,
