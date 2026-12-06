@@ -3,6 +3,7 @@ import { InputMediaBuilder } from "grammy";
 import type { InputMediaPhoto } from "grammy/types";
 import type { AppContext, AppConversation } from "../../presentation/data/types.js";
 import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
+import type { TeamPresetDataSource } from "../../domain/datasource/teamPreset.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasource.js";
 import type { MetricsService } from "../../presentation/services/metrics.service.js";
@@ -46,6 +47,7 @@ export interface PokemonConversationDeps {
   userDataSource: UserDataSource;
   pokemonDataSource: PokemonDataSource;
   groupChatDataSource?: GroupChatDataSource | undefined;
+  teamPresetDataSource?: TeamPresetDataSource | undefined;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
   metrics?: MetricsService | undefined;

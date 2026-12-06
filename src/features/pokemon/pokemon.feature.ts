@@ -43,6 +43,13 @@ import {
   type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
+import { MAX_TEAM_PRESETS } from "../../domain/entities/teamPreset.entity.js";
+import {
+  createTeamPresetsKeyboard,
+  formatTeamPresetsMessage,
+  parseTeamCommand,
+  resolvePresetTarget,
+} from "./teamPreset.service.js";
 import {
   GROUP_SCHEDULED_MAX_MISSED,
   GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
@@ -1378,6 +1385,253 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         { parse_mode: "Markdown" },
       );
     }
+  });
+
+  // Mount /team (/equipo) Battle Team Presets command
+  registerFeatureCommand(commandGroup, "TEAM", async (ctx) => {
+    const userId = ctx.from?.id;
+    if (!userId) return;
+
+    if (!effectiveDeps.teamPresetDataSource) {
+      await ctx.reply("Team presets are not configured on this server.");
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
+    if (!user || user.id === null) {
+      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      return;
+    }
+
+    const parsed = parseTeamCommand(ctx.message?.text ?? "");
+    const presets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+
+    if (parsed.action === "error") {
+      await ctx.reply(parsed.message, { parse_mode: "Markdown" });
+      return;
+    }
+
+    if (parsed.action === "list") {
+      await ctx.reply(formatTeamPresetsMessage(user, presets), {
+        parse_mode: "Markdown",
+        reply_markup: createTeamPresetsKeyboard(presets, String(userId)),
+      });
+      return;
+    }
+
+    if (parsed.action === "save") {
+      const party = user.party.length > 0 ? user.party : user.pokemons.slice(0, MAX_PKMN_PARTY);
+      const pokemonIds = party.map((p) => p.id).filter((id): id is number => id !== null);
+      if (pokemonIds.length === 0) {
+        await ctx.reply("You need at least 1 Pokémon in your active party to save a preset.");
+        return;
+      }
+
+      const existing = presets.find((p) => p.name.toLowerCase() === parsed.name.toLowerCase());
+      if (!existing && presets.length >= MAX_TEAM_PRESETS) {
+        await ctx.reply(
+          `🚫 You already have ${MAX_TEAM_PRESETS}/${MAX_TEAM_PRESETS} presets. Delete or overwrite an existing one first.`,
+        );
+        return;
+      }
+
+      const format = parsed.format ?? (pokemonIds.length <= 3 ? "3v3" : "6v6");
+      const saved = await effectiveDeps.teamPresetDataSource.savePreset({
+        userId: user.id,
+        name: existing ? existing.name : parsed.name,
+        format,
+        pokemonIds,
+      });
+      const updatedPresets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+      await ctx.reply(
+        formatTeamPresetsMessage(
+          user,
+          updatedPresets,
+          `✅ Saved preset *${escapeMarkdown(saved.name)}* [${saved.format}]!`,
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+        },
+      );
+      return;
+    }
+
+    if (parsed.action === "load") {
+      const target = resolvePresetTarget(presets, parsed.target);
+      if (!target) {
+        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+          parse_mode: "Markdown",
+        });
+        return;
+      }
+
+      const activatedIds = await effectiveDeps.pokemonDataSource.applyPartyPreset(
+        user.id,
+        target.pokemonIds,
+      );
+      if (activatedIds.length === 0) {
+        await ctx.reply(
+          "⚠️ None of the Pokémon in that preset are still in your collection! Update or delete it.",
+        );
+        return;
+      }
+
+      const refreshedUser =
+        (await effectiveDeps.userDataSource.findUserByTelegramId(userId)) ?? user;
+      await ctx.reply(
+        formatTeamPresetsMessage(
+          refreshedUser,
+          presets,
+          `📥 Loaded preset *${escapeMarkdown(target.name)}* (${activatedIds.length} Pokémon active)!`,
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: createTeamPresetsKeyboard(presets, String(userId)),
+        },
+      );
+      return;
+    }
+
+    if (parsed.action === "rename") {
+      const target = resolvePresetTarget(presets, parsed.target);
+      if (!target || target.id === null) {
+        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+          parse_mode: "Markdown",
+        });
+        return;
+      }
+
+      const conflict = presets.find(
+        (p) => p.id !== target.id && p.name.toLowerCase() === parsed.newName.toLowerCase(),
+      );
+      if (conflict) {
+        await ctx.reply("🚫 You already have another preset with that name.");
+        return;
+      }
+
+      const renamed = await effectiveDeps.teamPresetDataSource.renamePreset(
+        target.id,
+        user.id,
+        parsed.newName,
+      );
+      const updatedPresets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+      await ctx.reply(
+        formatTeamPresetsMessage(
+          user,
+          updatedPresets,
+          renamed
+            ? `✏️ Renamed preset to *${escapeMarkdown(renamed.name)}*!`
+            : "❌ Failed to rename preset.",
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+        },
+      );
+      return;
+    }
+
+    if (parsed.action === "delete") {
+      const target = resolvePresetTarget(presets, parsed.target);
+      if (!target || target.id === null) {
+        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+          parse_mode: "Markdown",
+        });
+        return;
+      }
+
+      await effectiveDeps.teamPresetDataSource.deletePreset(target.id, user.id);
+      const updatedPresets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+      await ctx.reply(
+        formatTeamPresetsMessage(
+          user,
+          updatedPresets,
+          `🗑️ Deleted preset *${escapeMarkdown(target.name)}*.`,
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+        },
+      );
+    }
+  });
+
+  // Inline callbacks for /team preset Load & Delete
+  feature.callbackQuery(/^pkmn:team:(load|del):(\d+):(\d+)$/, async (ctx) => {
+    const action = ctx.match[1] as "load" | "del";
+    const presetId = Number(ctx.match[2]);
+    const targetUserId = ctx.match[3]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 These team presets belong to another trainer! Use /team to manage yours.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (!effectiveDeps.teamPresetDataSource) {
+      await ctx.answerCallbackQuery({ text: "Team presets unavailable.", show_alert: true });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user || user.id === null) return;
+
+    const preset = await effectiveDeps.teamPresetDataSource.findById(presetId, user.id);
+    if (!preset) {
+      await ctx.answerCallbackQuery({ text: "Preset not found.", show_alert: true });
+      return;
+    }
+
+    if (action === "load") {
+      const activatedIds = await effectiveDeps.pokemonDataSource.applyPartyPreset(
+        user.id,
+        preset.pokemonIds,
+      );
+      if (activatedIds.length === 0) {
+        await ctx.answerCallbackQuery({
+          text: "No valid Pokémon left in this preset!",
+          show_alert: true,
+        });
+        return;
+      }
+      const refreshedUser =
+        (await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id)) ?? user;
+      const presets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+      await ctx.answerCallbackQuery({ text: `Loaded ${preset.name}!` });
+      await ctx
+        .editMessageText(
+          formatTeamPresetsMessage(
+            refreshedUser,
+            presets,
+            `📥 Loaded preset *${escapeMarkdown(preset.name)}* (${activatedIds.length} Pokémon active)!`,
+          ),
+          {
+            parse_mode: "Markdown",
+            reply_markup: createTeamPresetsKeyboard(presets, targetUserId),
+          },
+        )
+        .catch(() => {});
+      return;
+    }
+
+    await effectiveDeps.teamPresetDataSource.deletePreset(presetId, user.id);
+    const updatedPresets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
+    await ctx.answerCallbackQuery({ text: `Deleted ${preset.name}!` });
+    await ctx
+      .editMessageText(
+        formatTeamPresetsMessage(
+          user,
+          updatedPresets,
+          `🗑️ Deleted preset *${escapeMarkdown(preset.name)}*.`,
+        ),
+        {
+          parse_mode: "Markdown",
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, targetUserId),
+        },
+      )
+      .catch(() => {});
   });
 
   feature.use(commandGroup.middleware());

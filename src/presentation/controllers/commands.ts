@@ -92,6 +92,16 @@ export const userCommands = {
       description: "Intercambia pokemons con tus amigos",
     },
   },
+  TEAM: {
+    [LanguageCodes.English]: {
+      command: "team",
+      description: "Save, load, rename, or delete up to 3 battle team presets",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "equipo",
+      description: "Guarda, carga, renombra o elimina hasta 3 presets de equipo",
+    },
+  },
   NICKNAME: {
     [LanguageCodes.English]: {
       command: "nickname",

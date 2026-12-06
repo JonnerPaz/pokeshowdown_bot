@@ -6,6 +6,7 @@ import { Bot, type BotConfig } from "grammy";
 import type { BattleMatchDataSource } from "../domain/datasource/battleMatch.datasource.js";
 import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
+import type { TeamPresetDataSource } from "../domain/datasource/teamPreset.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
 import { createAdminFeature } from "../features/admin/admin.feature.js";
 import type { ArenaService } from "../features/arena/arena.service.js";
@@ -33,6 +34,7 @@ export interface MainBotOptions {
   pokemonDatasource?: PokemonDataSource | undefined;
   groupChatDatasource?: GroupChatDataSource | undefined;
   battleMatchDatasource?: BattleMatchDataSource | undefined;
+  teamPresetDatasource?: TeamPresetDataSource | undefined;
   pokeApi?: PokeApiService | undefined;
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
@@ -68,6 +70,7 @@ export class MainBot {
       pokemonDataSource: options.pokemonDatasource,
       groupChatDataSource: options.groupChatDatasource,
       battleMatchDataSource: options.battleMatchDatasource,
+      teamPresetDataSource: options.teamPresetDatasource,
       pokeApi: options.pokeApi,
       rateLimiter: options.rateLimiter,
       battleService: options.battleService,
@@ -104,6 +107,7 @@ export class MainBot {
         userDataSource: deps.userDataSource,
         pokemonDataSource: deps.pokemonDataSource,
         groupChatDataSource: deps.groupChatDataSource,
+        teamPresetDataSource: deps.teamPresetDataSource,
         pokeApi: deps.pokeApi,
         rateLimiter: deps.rateLimiter,
         metrics: deps.metrics,
