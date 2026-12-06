@@ -398,6 +398,33 @@ export class InMemoryPokemonDataSource implements PokemonDataSource {
     return deleted;
   }
 
+  public async deletePokemonsBatch(pokemonIds: number[], userId: number): Promise<number> {
+    const uniqueIds = new Set(pokemonIds);
+    if (uniqueIds.size === 0) return 0;
+
+    const user = this.userDataSource.users.get(userId);
+    if (!user) return 0;
+
+    const toDelete = user.pokemons.filter((p) => p.id !== null && uniqueIds.has(p.id));
+    if (toDelete.length === 0) return 0;
+
+    const deleteSet = new Set(toDelete.map((p) => p.id!));
+    user.pokemons = user.pokemons.filter((p) => p.id === null || !deleteSet.has(p.id));
+    if (user.buddyPokemonId !== null && deleteSet.has(user.buddyPokemonId)) {
+      user.buddyPokemonId = null;
+    }
+
+    if (toDelete.some((p) => p.isInParty) && user.party.length === 0 && user.box.length > 0) {
+      user.box[0]!.isInParty = true;
+    }
+
+    for (const id of deleteSet) {
+      this.pokemons.delete(id);
+    }
+
+    return deleteSet.size;
+  }
+
   public async tradePokemon(
     userA: UserEntity,
     pokemonA: PokemonEntity,
