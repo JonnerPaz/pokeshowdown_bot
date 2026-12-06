@@ -200,6 +200,11 @@ const en = {
   matchHistoryLoss: "LOSS",
   matchHistoryDraw: "DRAW",
   matchHistoryTurns: "{turns} turns",
+  presetsLabel: "Team presets",
+  presetSaveBtn: "Save preset",
+  presetApplied: 'Loaded preset "{name}".',
+  presetNoMatch: "No Pokémon from that preset are in your current party.",
+  presetSaved: 'Saved preset "{name}".',
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -405,6 +410,11 @@ const es: Record<TranslationKey, string> = {
   matchHistoryLoss: "DERROTA",
   matchHistoryDraw: "EMPATE",
   matchHistoryTurns: "{turns} rondas",
+  presetsLabel: "Presets de equipo",
+  presetSaveBtn: "Guardar preset",
+  presetApplied: 'Preset "{name}" cargado.',
+  presetNoMatch: "Ningún Pokémon de ese preset está en tu equipo actual.",
+  presetSaved: 'Preset "{name}" guardado.',
 };
 
 const dictionaries: Record<Language, Record<TranslationKey, string>> = { en, es };

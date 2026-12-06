@@ -5,6 +5,7 @@ import type {
   MatchTeamMemberSnapshot,
 } from "../../domain/entities/battleMatch.entity.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
+import type { TeamPresetEntity } from "../../domain/entities/teamPreset.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 
 export interface SerializedPokemon {
@@ -59,6 +60,14 @@ export interface SerializedBattleMatch {
   finishReason: BattleMatchFinishReason;
   turnsPlayed: number;
   finishedAt: string;
+}
+
+export interface SerializedTeamPreset {
+  id: number | null;
+  name: string;
+  format: BattleFormat;
+  pokemonIds: number[];
+  updatedAt: string;
 }
 
 export function serializePokemon(pokemon: PokemonEntity): SerializedPokemon {
@@ -133,5 +142,15 @@ export function serializeBattleMatchForUser(
     finishReason: match.finishReason,
     turnsPlayed: match.turnsPlayed,
     finishedAt: match.finishedAt.toISOString(),
+  };
+}
+
+export function serializeTeamPreset(preset: TeamPresetEntity): SerializedTeamPreset {
+  return {
+    id: preset.id,
+    name: preset.name,
+    format: preset.format,
+    pokemonIds: [...preset.pokemonIds],
+    updatedAt: preset.updatedAt.toISOString(),
   };
 }

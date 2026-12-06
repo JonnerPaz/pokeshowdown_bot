@@ -70,6 +70,7 @@ const state: AppState = {
   historyLoading: false,
   historyError: null,
   historyMatches: null,
+  presets: [],
 };
 
 let stopStream: (() => void) | null = null;
@@ -212,7 +213,12 @@ async function boot(): Promise<void> {
   showLoading();
 
   try {
-    const [profile, currentRoom] = await Promise.all([api.getProfile(), api.getCurrentRoom()]);
+    const [profile, currentRoom, presets] = await Promise.all([
+      api.getProfile(),
+      api.getCurrentRoom(),
+      api.getPresets().catch(() => []),
+    ]);
+    state.presets = presets;
     state.profile = profile;
     state.error = null;
     state.retryable = false;
@@ -682,6 +688,52 @@ async function confirmTeam(): Promise<void> {
   if (result.ok) applyRoom(result.value);
 }
 
+function applyPresetToDraft(presetId: number): void {
+  const room = state.room;
+  const profile = state.profile;
+  if (!room || room.status !== "open" || !profile) return;
+
+  const preset = state.presets.find((item) => item.id === presetId);
+  if (!preset) return;
+
+  const maxSize = room.format === "6v6" ? 6 : 3;
+  const partyIds = new Set(
+    profile.party.map((pokemon) => pokemon.id).filter((id): id is number => id !== null),
+  );
+  const matching = preset.pokemonIds.filter((id) => partyIds.has(id)).slice(0, maxSize);
+  if (matching.length === 0) {
+    state.notice = t("presetNoMatch");
+    render();
+    return;
+  }
+
+  state.draftTeamIds = matching;
+  state.notice = t("presetApplied", { name: preset.name });
+  sound.play("confirm");
+  haptic("selection");
+  render();
+}
+
+async function saveCurrentDraftPreset(): Promise<void> {
+  const room = state.room;
+  if (!room || state.draftTeamIds.length === 0) return;
+
+  const defaultName = `Team ${state.presets.length + 1}`;
+  const rawName = window.prompt(t("presetSaveBtn"), defaultName);
+  const name = rawName?.trim();
+  if (!name) return;
+
+  const result = await withBusy(() => api.savePreset(name, room.format, state.draftTeamIds));
+  if (!result.ok) return;
+
+  state.presets = [
+    result.value,
+    ...state.presets.filter((item) => item.id !== result.value.id),
+  ].slice(0, 3);
+  state.notice = t("presetSaved", { name: result.value.name });
+  render();
+}
+
 async function submitAction(action: BattleAction): Promise<void> {
   const code = state.room?.code;
   if (!code || state.playback !== null) return;
@@ -958,6 +1010,15 @@ function handleCommand(command: string, element: HTMLElement): void {
     }
     case "confirm-team":
       void confirmTeam();
+      break;
+    case "apply-preset": {
+      const raw = element.dataset.presetId;
+      const presetId = raw ? Number(raw) : Number.NaN;
+      if (Number.isInteger(presetId)) applyPresetToDraft(presetId);
+      break;
+    }
+    case "save-preset":
+      void saveCurrentDraftPreset();
       break;
     case "leave":
       sound.play("tap");

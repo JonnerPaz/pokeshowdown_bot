@@ -1,6 +1,10 @@
 import type { BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
-import type { SerializedBattleMatch, SerializedProfile } from "../serialize.js";
+import type {
+  SerializedBattleMatch,
+  SerializedProfile,
+  SerializedTeamPreset,
+} from "../serialize.js";
 import type { PlaybackStep } from "./playback.js";
 import type { RoomStreamStatus } from "./sse.js";
 import type { BattleSide } from "./vfx.js";
@@ -40,4 +44,5 @@ export interface AppState {
   historyLoading: boolean;
   historyError: string | null;
   historyMatches: SerializedBattleMatch[] | null;
+  presets: SerializedTeamPreset[];
 }

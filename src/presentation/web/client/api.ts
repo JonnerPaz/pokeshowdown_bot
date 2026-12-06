@@ -2,7 +2,11 @@
 
 import type { BattleAction, BattleEvent, BattleFormat } from "../../../domain/battle/types.js";
 import type { ArenaRoomDto } from "../../../features/arena/arena.serializer.js";
-import type { SerializedBattleMatch, SerializedProfile } from "../serialize.js";
+import type {
+  SerializedBattleMatch,
+  SerializedProfile,
+  SerializedTeamPreset,
+} from "../serialize.js";
 
 export interface ApiErrorBody {
   error?: {
@@ -45,6 +49,14 @@ interface MatchHistoryEnvelope {
   matches: SerializedBattleMatch[];
 }
 
+interface PresetsEnvelope {
+  presets: SerializedTeamPreset[];
+}
+
+interface PresetEnvelope {
+  preset: SerializedTeamPreset;
+}
+
 export type QuickMatchResponse =
   | { status: "idle" }
   | { status: "queued"; format: BattleFormat }
@@ -66,6 +78,29 @@ export class ArenaApi {
       `/me/matches?limit=${encodeURIComponent(String(limit))}`,
     );
     return body.matches;
+  }
+
+  public async getPresets(): Promise<SerializedTeamPreset[]> {
+    const body = await this.request<PresetsEnvelope>("/me/presets");
+    return body.presets;
+  }
+
+  public async savePreset(
+    name: string,
+    format: BattleFormat,
+    pokemonIds: number[],
+  ): Promise<SerializedTeamPreset> {
+    const body = await this.request<PresetEnvelope>("/me/presets", {
+      method: "POST",
+      body: JSON.stringify({ name, format, pokemonIds }),
+    });
+    return body.preset;
+  }
+
+  public async deletePreset(id: number): Promise<void> {
+    await this.request<{ ok: boolean }>(`/me/presets/${encodeURIComponent(String(id))}`, {
+      method: "DELETE",
+    });
   }
 
   public async getCurrentRoom(): Promise<ArenaRoomDto | null> {

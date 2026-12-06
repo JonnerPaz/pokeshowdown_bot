@@ -438,10 +438,28 @@ function renderPartyPicker(
   });
 
   const canConfirm = selectedIds.length >= 1 && selectedIds.length <= maxTeam && !state.busy;
+  const presetChips = state.presets
+    .map((preset) => {
+      if (preset.id === null) return "";
+      return `<button type="button" class="btn btn-secondary" data-command="apply-preset" data-preset-id="${preset.id}" ${state.busy ? "disabled" : ""}>${escapeHtml(preset.name)} (${preset.format})</button>`;
+    })
+    .join("");
+  const canSavePreset = selectedIds.length >= 1 && state.presets.length < 3 && !state.busy;
+  const presetsBar =
+    presetChips || canSavePreset
+      ? `<div class="preset-bar">
+          <span class="muted">${escapeHtml(t("presetsLabel"))}:</span>
+          <div class="btn-row">
+            ${presetChips}
+            ${canSavePreset ? `<button type="button" class="btn btn-secondary" data-command="save-preset">${escapeHtml(t("presetSaveBtn"))}</button>` : ""}
+          </div>
+        </div>`
+      : "";
 
   return `<section class="rpg-box">
     <h2>${escapeHtml(t("pickTeam", { max: maxSelectable }))}</h2>
     <p class="muted">${escapeHtml(t("pickTeamHint"))}</p>
+    ${presetsBar}
     <div class="party-grid">${cards.join("")}</div>
     <div class="team-confirm-bar">
       <button type="button" class="btn btn-primary btn-block" data-command="confirm-team" ${canConfirm ? "" : "disabled"}>

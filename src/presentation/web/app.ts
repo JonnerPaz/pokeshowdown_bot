@@ -87,6 +87,7 @@ export function createWebApp(options: WebAppOptions): Router {
     createMeRouter({
       botUsername: options.botUsername,
       battleMatchDataSource: options.deps.battleMatchDataSource,
+      teamPresetDataSource: options.deps.teamPresetDataSource,
     }),
   );
 
