@@ -39,7 +39,8 @@ export function formatPrivateStartMessage(
         `🚀 *Guía Rápida (3 pasos):*\n` +
         `1️⃣ Pulsa *Registrarme* abajo (o escribe /register) para elegir tu Pokémon inicial y recibir *10 Pokéballs + 2 Great Balls*.\n` +
         `2️⃣ Usa /daily para reclamar tus primeras recompensas diarias.\n` +
-        `3️⃣ Añádeme a un grupo para capturar Pokémon salvajes, intercambiar o abrir combates en la Arena (/battle).`
+        `3️⃣ Añádeme a un grupo para capturar Pokémon salvajes, intercambiar o abrir combates en la Arena (/battle).\n\n` +
+        `💖 ¿Te gusta el proyecto? Puedes apoyar los servidores de forma voluntaria con /donar.`
       );
     }
 
@@ -55,7 +56,8 @@ export function formatPrivateStartMessage(
       `🚀 *Quick Start (3 Steps):*\n` +
       `1️⃣ Tap *Register & Pick Starter* below (or send /register) to choose your starter and receive *10 Pokéballs + 2 Great Balls*.\n` +
       `2️⃣ Claim your first daily supplies with /daily.\n` +
-      `3️⃣ Add me to a group chat to catch wild spawns, trade, or start Arena battles (/battle).`
+      `3️⃣ Add me to a group chat to catch wild spawns, trade, or start Arena battles (/battle).\n\n` +
+      `💖 Enjoying the bot? You can voluntarily help cover server costs with /donate.`
     );
   }
 
@@ -75,7 +77,8 @@ export function formatPrivateStartMessage(
       `• /pokemons y /box — Gestiona tu equipo, presets (/team) y Caja PC\n` +
       `• /battle — Abre una sala \`3v3\` / \`6v6\` en la Arena\n` +
       `• /pokedex \`<nombre>\` — Consulta estadísticas base y lore\n\n` +
-      `Usa los botones de abajo o /help para ver todos los comandos.`
+      `Usa los botones de abajo o /help para ver todos los comandos.\n` +
+      `💖 ¿Quieres ayudar a mantener los servidores? Usa /donar.`
     );
   }
 
@@ -90,7 +93,8 @@ export function formatPrivateStartMessage(
     `• /pokemons & /box — Manage your party, presets (/team), and PC Box\n` +
     `• /battle — Open a \`3v3\` / \`6v6\` Battle Arena room\n` +
     `• /pokedex \`<name>\` — Look up base stats and lore\n\n` +
-    `Use the buttons below or /help to explore every command.`
+    `Use the buttons below or /help to explore every command.\n` +
+    `💖 Want to help cover server costs? Use /donate.`
   );
 }
 
@@ -114,7 +118,7 @@ export function formatGroupStartMessage(locale: StartLocale): string {
 
 export function createPrivateStartKeyboard(
   locale: StartLocale,
-  options: { isRegistered: boolean; webAppUrl?: string | undefined },
+  options: { isRegistered: boolean; webAppUrl?: string | undefined; showDonate?: boolean },
 ): InlineKeyboard {
   const kb = new InlineKeyboard();
 
@@ -124,6 +128,9 @@ export function createPrivateStartKeyboard(
       "start:register",
     ).row();
     kb.text(locale === "es" ? "📖 Comandos (/help)" : "📖 Commands (/help)", "start:help");
+    if (options.showDonate) {
+      kb.text(locale === "es" ? "💖 Apoyar el proyecto" : "💖 Support the Project", "start:donate");
+    }
     return kb;
   }
 
@@ -135,6 +142,13 @@ export function createPrivateStartKeyboard(
     kb.webApp(locale === "es" ? "⚔️ Abrir Arena" : "⚔️ Open Arena", options.webAppUrl);
   }
   kb.text(locale === "es" ? "📖 Comandos (/help)" : "📖 Commands (/help)", "start:help");
+
+  if (options.showDonate) {
+    kb.row().text(
+      locale === "es" ? "💖 Apoyar el proyecto" : "💖 Support the Project",
+      "start:donate",
+    );
+  }
 
   return kb;
 }

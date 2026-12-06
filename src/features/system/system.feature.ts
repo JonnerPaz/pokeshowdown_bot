@@ -38,7 +38,11 @@ export function createSystemFeature(deps: SystemFeatureDeps = {}): Composer<AppC
         msg += "\nAdmin commands (private only): /adminhelp (/ayuda_admin)\n";
       }
 
-      await ctx.reply(msg + "\nFor more information, type /start");
+      await ctx.reply(
+        msg +
+          "\nFor more information, type /start\n" +
+          "💖 Enjoying PokeBotShowdown? Support server costs voluntarily with /donate (/donar).",
+      );
     } catch (error) {
       await displayCommandError(error as Error, ctx);
     }

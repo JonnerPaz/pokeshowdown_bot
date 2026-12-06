@@ -15,6 +15,12 @@ import {
   formatBagMessage,
   processDailyClaim,
 } from "../inventory/inventory.service.js";
+import {
+  hasAnyDonationMethod,
+  resolveDonationConfig,
+  type DonationConfig,
+} from "../donate/donate.config.js";
+import { createDonateMainKeyboard, formatDonateMainMessage } from "../donate/donate.service.js";
 import { registerConversation, deleteAccountConversation } from "./auth.conversations.js";
 import {
   createGroupStartKeyboard,
@@ -28,11 +34,13 @@ export interface AuthFeatureDeps {
   userDataSource: UserDataSource;
   pokeApi: PokeApiService;
   webAppUrl?: string | undefined;
+  donationConfig?: DonationConfig | undefined;
 }
 
 export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
   const commandGroup = new CommandGroup<AppContext>();
+  const donationConfig = deps.donationConfig ?? resolveDonationConfig({});
 
   // Mount conversations
   feature.use(
@@ -60,6 +68,15 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
       return;
     }
 
+    const startArg = ctx.message?.text?.trim().split(/\s+/).slice(1)[0]?.toLowerCase();
+    if (startArg === "donate") {
+      await ctx.reply(formatDonateMainMessage(locale, donationConfig), {
+        parse_mode: "Markdown",
+        reply_markup: createDonateMainKeyboard(locale, donationConfig),
+      });
+      return;
+    }
+
     const userId = ctx.from?.id;
     const user = userId ? await deps.userDataSource.findUserByTelegramId(userId) : null;
     await ctx.reply(formatPrivateStartMessage(locale, user, ctx.me.username), {
@@ -67,6 +84,7 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
       reply_markup: createPrivateStartKeyboard(locale, {
         isRegistered: Boolean(user),
         webAppUrl: deps.webAppUrl,
+        showDonate: hasAnyDonationMethod(donationConfig),
       }),
     });
   });
@@ -160,6 +178,15 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
         : `Available commands for @${ctx.me.username}:`;
     const list = cmds.map((c) => `/${c.command} - ${c.description}`).join("\n");
     await ctx.reply(`${header}\n\n${list}`);
+  });
+
+  feature.callbackQuery("start:donate", async (ctx) => {
+    await ctx.answerCallbackQuery();
+    const locale = resolveStartLocale(ctx);
+    await ctx.reply(formatDonateMainMessage(locale, donationConfig), {
+      parse_mode: "Markdown",
+      reply_markup: createDonateMainKeyboard(locale, donationConfig),
+    });
   });
 
   // Mount conversation commands
