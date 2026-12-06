@@ -26,7 +26,8 @@ model User {
   losses         Int   @default(0)
   buddyPokemonId Int?
 
-  pokemons  Pokemon[]
+  pokemons    Pokemon[]
+  teamPresets TeamPreset[]
 }
 
 model Pokemon {
@@ -76,4 +77,19 @@ model BattleMatch {
 
   @@index([player1TelegramId, finishedAt(sort: Desc)])
   @@index([player2TelegramId, finishedAt(sort: Desc)])
+}
+
+model TeamPreset {
+  id         Int      @id @default(autoincrement())
+  userId     Int      @map("user_id")
+  name       String
+  format     String   @default("3v3")
+  pokemonIds Int[]    @map("pokemon_ids")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt  DateTime @updatedAt @default(now()) @map("updated_at") @db.Timestamp(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@index([userId, updatedAt(sort: Desc)])
 }

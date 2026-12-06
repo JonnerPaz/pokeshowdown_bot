@@ -450,6 +450,38 @@ export class PokemonDataSourceImpl implements PokemonDataSource {
     });
   }
 
+  async applyPartyPreset(userId: number, pokemonIds: number[]): Promise<number[]> {
+    const requestedIds = Array.from(new Set(pokemonIds))
+      .filter((id) => Number.isInteger(id) && id > 0)
+      .slice(0, MAX_PKMN_PARTY);
+    if (requestedIds.length === 0) {
+      return [];
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const owned = await tx.pokemon.findMany({
+        where: { userId, id: { in: requestedIds } },
+        select: { id: true },
+      });
+      const ownedSet = new Set(owned.map((p) => p.id));
+      const activeIds = requestedIds.filter((id) => ownedSet.has(id)).slice(0, MAX_PKMN_PARTY);
+      if (activeIds.length === 0) {
+        return [];
+      }
+
+      await tx.pokemon.updateMany({
+        where: { userId, isInParty: true },
+        data: { isInParty: false },
+      });
+      await tx.pokemon.updateMany({
+        where: { userId, id: { in: activeIds } },
+        data: { isInParty: true },
+      });
+
+      return activeIds;
+    });
+  }
+
   public async countPokemons(): Promise<number> {
     return prisma.pokemon.count();
   }

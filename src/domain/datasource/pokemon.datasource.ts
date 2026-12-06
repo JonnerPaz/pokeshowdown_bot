@@ -30,5 +30,6 @@ export abstract class PokemonDataSource {
     partyPokemonId: number,
     userId?: number,
   ): Promise<void>;
+  abstract applyPartyPreset(userId: number, pokemonIds: number[]): Promise<number[]>;
   abstract countPokemons(): Promise<number>;
 }

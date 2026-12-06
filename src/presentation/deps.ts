@@ -1,6 +1,7 @@
 import type { BattleMatchDataSource } from "../domain/datasource/battleMatch.datasource.js";
 import type { GroupChatDataSource } from "../domain/datasource/groupChat.datasource.js";
 import type { PokemonDataSource } from "../domain/datasource/pokemon.datasource.js";
+import type { TeamPresetDataSource } from "../domain/datasource/teamPreset.datasource.js";
 import type { UserDataSource } from "../domain/datasource/user.datasource.js";
 import { ArenaService } from "../features/arena/arena.service.js";
 import type { ArenaRoom } from "../features/arena/arena.types.js";
@@ -9,6 +10,7 @@ import { GroupEncounterService } from "../features/pokemon/groupEncounter.servic
 import { BattleMatchDataSourceImpl } from "../infrastructure/datasource/battleMatch.datasource.impl.js";
 import { GroupChatDataSourceImpl } from "../infrastructure/datasource/groupChat.datasource.impl.js";
 import { PokemonDataSourceImpl } from "../infrastructure/datasource/pokemon.datasource.impl.js";
+import { TeamPresetDataSourceImpl } from "../infrastructure/datasource/teamPreset.datasource.impl.js";
 import { UserDataSourceImpl } from "../infrastructure/datasource/user.datasource.impl.js";
 import { normalizeTelegramUsername } from "../features/common/stringHelper.js";
 import { MetricsService } from "./services/metrics.service.js";
@@ -25,6 +27,7 @@ export interface AppDeps {
   pokemonDataSource: PokemonDataSource;
   groupChatDataSource: GroupChatDataSource;
   battleMatchDataSource: BattleMatchDataSource;
+  teamPresetDataSource: TeamPresetDataSource;
   pokeApi: PokeApiService;
   rateLimiter: RateLimiterService;
   battleService: BattleService;
@@ -40,6 +43,7 @@ export interface AppDepsOverrides {
   pokemonDataSource?: PokemonDataSource | undefined;
   groupChatDataSource?: GroupChatDataSource | undefined;
   battleMatchDataSource?: BattleMatchDataSource | undefined;
+  teamPresetDataSource?: TeamPresetDataSource | undefined;
   pokeApi?: PokeApiService | undefined;
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
@@ -57,6 +61,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   const pokemonDataSource = overrides.pokemonDataSource ?? new PokemonDataSourceImpl();
   const groupChatDataSource = overrides.groupChatDataSource ?? new GroupChatDataSourceImpl();
   const battleMatchDataSource = overrides.battleMatchDataSource ?? new BattleMatchDataSourceImpl();
+  const teamPresetDataSource = overrides.teamPresetDataSource ?? new TeamPresetDataSourceImpl();
   const pokeApi = overrides.pokeApi ?? new PokeApiService();
   const rateLimiter = overrides.rateLimiter ?? new RateLimiterService();
   const battleService =
@@ -84,6 +89,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     pokemonDataSource,
     groupChatDataSource,
     battleMatchDataSource,
+    teamPresetDataSource,
     pokeApi,
     rateLimiter,
     battleService,
