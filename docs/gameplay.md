@@ -88,12 +88,16 @@ additional catches are routed to the PC Storage Box.
 
 - `/pokemons` opens the interactive party carousel.
 - `/box` opens PC storage and supports withdrawing, depositing, and swapping
-  Pokémon between the party and the box.
-- `/release` transfers a Pokémon to Professor Oak. The confirmation is
-  irreversible.
+  Pokémon between the party and the box. You can filter by type, `shiny` /
+  `nonshiny`, and partial name/nickname (e.g. `/box fire shiny` or `/box char`),
+  or use the inline filter buttons.
+- `/release` transfers a Pokémon to Professor Oak (or `/release batch [filters]`
+  / **Batch Release** inside `/box` to release multiple boxed Pokémon at once).
+  The confirmation is irreversible.
   - Normal Pokémon: +3 Pokéballs.
-  - Shiny Pokémon: +5 Pokéballs and +1 Great Ball.
-  - The last remaining Pokémon cannot be released.
+  - Shiny Pokémon: +5 Pokéballs and +1 Great Ball (protected by default in batch
+    releases unless explicitly confirmed).
+  - Your active buddy and your last remaining Pokémon are always protected.
 
 Party and box writes update the `isInParty` flag and keep the six-member limit
 consistent.

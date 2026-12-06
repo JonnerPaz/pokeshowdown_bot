@@ -77,20 +77,15 @@ calls during battles).
   `20 Ultra Balls → 1 Master Ball`), inline purchase buttons, and atomic
   `exchangeBalls` persistence.
 
-## 7. Full Bot Localization (Upcoming)
-
-- **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
-  helper based on `ctx.from?.language_code` so bot replies match the localized
-  command menus and Mini App UI.
-
-## 8. PC Box Filters & Batch Release (Upcoming)
+## 8. PC Box Filters & Batch Release (Completed)
 
 - **Filtered `/box` search:** Filter stored Pokémon by type, shiny status, and
   partial name/nickname—combinable via command arguments (e.g. `/box fire shiny`)
   and interactive toggle buttons inside the `/box` carousel.
-- **Batch release:** Multi-select or filter-based bulk release flow showing a
-  preview of affected Pokémon and total Pokéball rewards, with 2-step
-  confirmation and strict safety guards (never release the last Pokémon, protect
+- **Batch release:** Filter-based bulk release flow (`/release batch [filters]`
+  or directly from `/box`) showing a preview of affected Pokémon and total
+  Pokéball rewards, with 2-step confirmation, atomic `deletePokemonsBatch`
+  persistence, and strict safety guards (never release the last Pokémon, protect
   the active buddy, and require explicit confirmation before releasing shinies).
 
 ## 9. Battle Team Presets (Upcoming)
@@ -158,3 +153,9 @@ calls during battles).
   - Real-time visibility into system metrics (`MetricsService`), registered
     groups (`GroupChat`), live Arena rooms (`ArenaService`, including force-close
     controls), recent match history, and abuse audit events.
+
+## 14. Full Bot Localization (Upcoming)
+
+- **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
+  helper based on `ctx.from?.language_code` so bot replies match the localized
+  command menus and Mini App UI.
