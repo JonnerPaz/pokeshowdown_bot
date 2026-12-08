@@ -59,7 +59,7 @@ pnpm install
 cp env-sample.env .env
 # Edit .env: set API_KEY and DATABASE_URL.
 
-docker compose -f compose.dev.yaml up -d db
+docker compose up -d db
 pnpm prisma:generate
 pnpm prisma:deploy
 pnpm dev

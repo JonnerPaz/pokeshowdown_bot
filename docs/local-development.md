@@ -56,30 +56,30 @@ Useful optional variables:
 
 ## 3. Start PostgreSQL
 
-For a host-run bot, start only the development database:
+For a host-run bot, start only the PostgreSQL service from `compose.yaml` (or
+point `DATABASE_URL` directly to a Supabase project):
 
 ```bash
-docker compose -f compose.dev.yaml up -d db
+docker compose up -d db
 ```
 
-The development stack binds PostgreSQL to host port `2300` and keeps its data in
-`./postgres` (gitignored). Wait for the health check before running migrations:
+The Compose stack binds PostgreSQL to host port `2300` (overridable via
+`DB_PORT_BIND`) and stores data in the named Docker volume `postgres_data`.
+Wait for the health check before running migrations:
 
 ```bash
-docker compose -f compose.dev.yaml ps
+docker compose ps
 ```
 
-If you prefer to run the bot inside the container too:
+If you prefer to run the full self-hosted stack inside containers:
 
 ```bash
-docker compose -f compose.dev.yaml up
+docker compose up -d --build
 ```
 
-That service installs dependencies, generates the Prisma client, applies
-migrations, and runs `pnpm dev` inside the container. Do not run `pnpm dev` on
-the host at the same time: both processes try to use port `5000`. The container
-uses its own `DATABASE_URL` pointing at the `db` service; the host workflow uses
-`localhost:2300`.
+Do not run `pnpm dev` on the host at the same time as the `bot` container: both
+processes try to use port `5000`. The container uses its own `DATABASE_URL`
+pointing at the `db` service; the host workflow uses `localhost:2300`.
 
 ## 4. Prepare Prisma
 

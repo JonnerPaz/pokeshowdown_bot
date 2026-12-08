@@ -1,8 +1,86 @@
 # Deployment
 
-This guide is provider-neutral. Use the bundled Compose stack as a starting
-point or adapt the same contract to your platform. **Do not commit real hostnames,
-tokens, or database URLs**.
+This guide covers both the recommended **Fly.io + Supabase** setup and the
+self-hosted **Docker Compose** stack (`compose.yaml`, including optional
+`cloudflared`). **Do not commit real hostnames, tokens, or database URLs**.
+
+## Deploying to Fly.io + Supabase (Recommended)
+
+This architecture runs the bot + Battle Arena Mini App on a single always-on
+Fly.io machine (`fly.toml`) backed by Supabase PostgreSQL, with automatic HTTPS
+and zero need for `cloudflared` or a local database container.
+
+### 1. Create the Supabase database
+
+1. Create a Supabase project in the same region you plan to use on Fly.io
+   (for example, Supabase `us-east-1` ↔ Fly.io `iad`).
+2. Open **Connect → Session Pooler** and copy the URI:
+
+   ```text
+   postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+   ```
+
+   - **Why Session Pooler (port `5432`)?** On Supabase Free Tier, direct
+     connections are IPv6-only, while the Session Pooler supports both IPv4 and
+     IPv6, allows prepared statements used by `@prisma/adapter-pg`, and runs SQL
+     migrations cleanly.
+   - URL-encode special characters in the password if any.
+   - Keep `DB_POOL_MAX="5"` (the default) so the app stays well within the free
+     tier connection cap.
+   - If Node reports `SELF_SIGNED_CERT_IN_CHAIN` against your pooler, set
+     `DATABASE_SSL_NO_VERIFY="true"`.
+
+### 2. Provision and deploy on Fly.io
+
+1. Install `flyctl` and sign in (`fly auth login`).
+2. Update `app` and `primary_region` in `fly.toml`, then create the app:
+
+   ```bash
+   fly apps create <your-app-name>
+   ```
+
+3. Set secrets (webhook mode, recommended on Fly.io):
+
+   ```bash
+   fly secrets set \
+     API_KEY="<your_telegram_bot_token>" \
+     DATABASE_URL="postgresql://postgres.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require" \
+     WEBAPP_URL="https://<your-app-name>.fly.dev" \
+     WEBHOOK_URL="https://<your-app-name>.fly.dev/webhook" \
+     WEBHOOK_SECRET="$(openssl rand -hex 32)" \
+     GENERATE_ALLOWED_USERNAME="<your_telegram_username>"
+   ```
+
+   Optional donation secrets: `DONATE_PAYPAL_URL`, `DONATE_BINANCE_PAY_ID`,
+   `DONATE_BINANCE_URL`, `DONATE_KOFI_URL` (`DONATE_STARS_ENABLED` defaults to
+   `true`).
+
+   > If you prefer **polling mode** on Fly.io, omit `WEBHOOK_URL` and
+   > `WEBHOOK_SECRET` and set `BOT_MODE = "polling"` in `fly.toml`.
+
+4. Deploy and ensure strictly **1 always-on machine**:
+
+   ```bash
+   fly deploy
+   fly scale count 1
+   ```
+
+   `fly.toml` runs `node scripts/migrate-sql.mjs` as `release_command` before
+   replacing the running machine, uses `strategy = "immediate"` to prevent two
+   instances from colliding, and keeps `auto_stop_machines = "off"` so scheduled
+   spawns, Arena rooms, and tournaments stay alive 24/7.
+
+5. Verify:
+
+   ```bash
+   fly status
+   fly logs
+   curl https://<your-app-name>.fly.dev/health
+   ```
+
+---
+
+## Self-hosted Docker Compose (`compose.yaml`)
 
 ## Deployment shape
 
