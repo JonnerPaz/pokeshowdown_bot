@@ -20,7 +20,7 @@ ENV PORT=5000
 RUN npm install -g pnpm@10.16.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm install --prod --frozen-lockfile
+RUN pnpm install --prod --frozen-lockfile --ignore-scripts
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma/migrations ./prisma/migrations
