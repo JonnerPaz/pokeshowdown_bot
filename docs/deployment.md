@@ -1,10 +1,73 @@
 # Deployment
 
-This guide covers both the recommended **Fly.io + Supabase** setup and the
-self-hosted **Docker Compose** stack (`compose.yaml`, including optional
-`cloudflared`). **Do not commit real hostnames, tokens, or database URLs**.
+This guide covers:
 
-## Deploying to Fly.io + Supabase (Recommended)
+1. **Render (Free Web Service, no credit card) + Supabase** (`render.yaml`) — Recommended for $0 hosting.
+2. **Fly.io + Supabase** (`fly.toml`) — Always-on single machine (~$3.20/mo, requires payment method).
+3. **Self-hosted Docker Compose** (`compose.yaml`, including optional `cloudflared`).
+
+**Do not commit real hostnames, tokens, or database URLs.**
+
+## Deploying to Render (Free) + Supabase
+
+Render's Free Web Service requires **no credit card**, provides 512 MB RAM, 750
+free instance hours/month, and automatic HTTPS (`https://<service>.onrender.com`)
+for both Telegram webhooks and the Battle Arena Mini App.
+
+### 1. Create the Supabase database
+
+1. Create a Supabase project in `us-east-1` (matches Render's `virginia` region).
+2. Open **Connect → Session Pooler** (port `5432`) and copy the URI:
+
+   ```text
+   postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require
+   ```
+
+   - **Why Session Pooler (port `5432`)?** It supports both IPv4 and IPv6,
+     allows prepared statements used by `@prisma/adapter-pg`, and runs SQL
+     migrations cleanly.
+   - Keep `DB_POOL_MAX="5"` (set by default in `render.yaml`).
+   - If Node reports `SELF_SIGNED_CERT_IN_CHAIN`, add `DATABASE_SSL_NO_VERIFY="true"`
+     in Render's Environment tab.
+
+### 2. Deploy the Blueprint on Render
+
+1. Push this repository to GitHub.
+2. In the Render dashboard, click **New → Blueprint** and select your repo.
+   Render reads `render.yaml` automatically (`plan: free`, `runtime: docker`,
+   `healthCheckPath: /health`, `BOT_MODE: webhook`, and auto-generates `WEBHOOK_SECRET`).
+3. Fill in the prompted environment variables:
+   - `API_KEY`: your Telegram bot token from `@BotFather`.
+   - `DATABASE_URL`: your Supabase Session Pooler URI.
+   - `WEBAPP_URL`: `https://<your-service>.onrender.com` (no trailing slash).
+   - `WEBHOOK_URL`: `https://<your-service>.onrender.com/webhook`.
+   - `GENERATE_ALLOWED_USERNAME`: your Telegram username (without `@`).
+   - Optional donation variables: `DONATE_PAYPAL_URL`, `DONATE_BINANCE_PAY_ID`,
+     `DONATE_BINANCE_URL`, `DONATE_KOFI_URL`.
+4. Click **Apply**. The container runs `/app/docker-entrypoint.sh`, which waits
+   for Supabase, applies SQL migrations (`node scripts/migrate-sql.mjs`), and
+   starts the bot.
+
+> [!NOTE]
+> If you don't know your exact `*.onrender.com` URL before the first deploy,
+> leave `WEBAPP_URL` and `WEBHOOK_URL` blank (or set `BOT_MODE="polling"`) for
+> the first build, copy the assigned Render URL once deployed, then set
+> `WEBAPP_URL`, `WEBHOOK_URL`, and `BOT_MODE="webhook"` and trigger a redeploy.
+
+### 3. Keep the free instance awake 24/7
+
+Render Free spins down web services after **15 minutes** without inbound HTTP
+traffic. Because a single service uses ~744 h/month (within Render's 750 free
+hours/month), configure a free external HTTP ping (no credit card) on
+[cron-job.org](https://cron-job.org) or [UptimeRobot](https://uptimerobot.com):
+
+- **URL:** `https://<your-service>.onrender.com/health`
+- **Method:** `GET`
+- **Interval:** every **10 minutes**
+
+---
+
+## Deploying to Fly.io + Supabase
 
 This architecture runs the bot + Battle Arena Mini App on a single always-on
 Fly.io machine (`fly.toml`) backed by Supabase PostgreSQL, with automatic HTTPS

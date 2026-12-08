@@ -1,0 +1,43 @@
+# Render Blueprint for PokeBotShowdown (bot + Battle Arena Mini App) + Supabase PostgreSQL
+# Deploy via Render Dashboard -> New -> Blueprint and connect this repository.
+services:
+  - type: web
+    name: pokeshowdown-bot
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    dockerCommand: /app/docker-entrypoint.sh
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: BOT_MODE
+        value: webhook
+      - key: DROP_PENDING_UPDATES
+        value: "true"
+      - key: DB_POOL_MAX
+        value: "5"
+      - key: DONATE_STARS_ENABLED
+        value: "true"
+      - key: API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: WEBHOOK_URL
+        sync: false
+      - key: WEBHOOK_SECRET
+        generateValue: true
+      - key: GENERATE_ALLOWED_USERNAME
+        sync: false
+      - key: DONATE_PAYPAL_URL
+        sync: false
+      - key: DONATE_BINANCE_PAY_ID
+        sync: false
+      - key: DONATE_BINANCE_URL
+        sync: false
+      - key: DONATE_KOFI_URL
+        sync: false

@@ -15,4 +15,6 @@ tests
 docs
 coverage
 compose*.yaml
+render.yaml
+fly.toml
 *.log
