@@ -3,6 +3,7 @@ node_modules
 generated
 .env
 .git
+.github
 postgres
 .idea
 .vscode
@@ -10,3 +11,8 @@ tmp
 temp
 build
 dist
+tests
+docs
+coverage
+compose*.yaml
+*.log

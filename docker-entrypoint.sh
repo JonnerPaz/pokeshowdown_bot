@@ -16,10 +16,11 @@ TARGET_DB_HOST="${DB_HOST:-}"
 TARGET_DB_PORT="${DB_PORT:-}"
 
 if [ -z "${TARGET_DB_HOST}" ] || [ -z "${TARGET_DB_PORT}" ]; then
-  if [ -n "${DATABASE_URL:-}" ]; then
-    PARSED="$(node -e '
+  EFFECTIVE_DB_URL="${DIRECT_URL:-${DATABASE_URL:-}}"
+  if [ -n "${EFFECTIVE_DB_URL}" ]; then
+    PARSED="$(EFFECTIVE_DB_URL="${EFFECTIVE_DB_URL}" node -e '
       try {
-        const u = new URL(process.env.DATABASE_URL);
+        const u = new URL(process.env.EFFECTIVE_DB_URL);
         console.log((u.hostname || "db") + " " + (u.port || "5432"));
       } catch {
         console.log("db 5432");
@@ -50,7 +51,7 @@ const dns = require('node:dns/promises');
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const records = await dns.lookup(host, { all: true, family: 4 });
+      const records = await dns.lookup(host, { all: true });
       let lastErr;
       for (const rec of records) {
         try {
@@ -81,8 +82,8 @@ const dns = require('node:dns/promises');
 })();
 "
 
-echo "[entrypoint] Applying Prisma migrations..."
-pnpm run prisma:deploy
+echo "[entrypoint] Applying SQL migrations..."
+node scripts/migrate-sql.mjs
 
 echo "[entrypoint] Migrations applied. Starting bot..."
 exec node dist/index.js
