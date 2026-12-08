@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, URL } from "node:url";
 
 import pg from "pg";
 
@@ -79,14 +79,35 @@ export async function applySqlMigrations({ client, migrationsDir }) {
   return { applied, skipped };
 }
 
-async function main() {
-  const databaseUrl = process.env.DATABASE_URL;
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is required to run SQL migrations");
+export function resolveMigrationPoolConfig(env = process.env) {
+  const rawUrl = (env.DIRECT_URL || env.DATABASE_URL || "").trim();
+  if (!rawUrl) {
+    throw new Error("DIRECT_URL or DATABASE_URL is required to run SQL migrations");
   }
 
+  const noVerifySsl = (env.DATABASE_SSL_NO_VERIFY || "").trim().toLowerCase() === "true";
+  let connectionString = rawUrl;
+  if (noVerifySsl) {
+    try {
+      const parsed = new URL(rawUrl);
+      parsed.searchParams.delete("sslmode");
+      connectionString = parsed.toString();
+    } catch {
+      connectionString = rawUrl;
+    }
+  }
+
+  return {
+    connectionString,
+    max: 2,
+    connectionTimeoutMillis: 15_000,
+    ...(noVerifySsl ? { ssl: { rejectUnauthorized: false } } : {}),
+  };
+}
+
+async function main() {
   const migrationsDir = path.resolve(process.cwd(), "prisma", "migrations");
-  const pool = new pg.Pool({ connectionString: databaseUrl });
+  const pool = new pg.Pool(resolveMigrationPoolConfig(process.env));
   const client = await pool.connect();
 
   try {

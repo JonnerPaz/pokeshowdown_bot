@@ -10,6 +10,17 @@ export interface SqlQueryClient {
 
 export function readMigrationFiles(migrationsDir: string): SqlMigrationFile[];
 
+export interface MigrationPoolConfig {
+  connectionString: string;
+  max: number;
+  connectionTimeoutMillis: number;
+  ssl?: { rejectUnauthorized: boolean };
+}
+
+export function resolveMigrationPoolConfig(
+  env?: Record<string, string | undefined>,
+): MigrationPoolConfig;
+
 export function applySqlMigrations(options: {
   client: SqlQueryClient;
   migrationsDir: string;

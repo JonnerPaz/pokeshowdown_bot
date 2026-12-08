@@ -4,7 +4,12 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { applySqlMigrations, readMigrationFiles } from "../../scripts/migrate-sql.mjs";
+import {
+  applySqlMigrations,
+  readMigrationFiles,
+  resolveMigrationPoolConfig,
+} from "../../scripts/migrate-sql.mjs";
+import { buildPgPoolConfig } from "../../src/data/postgres/poolConfig.js";
 
 describe("zero-devDeps SQL migration runner", () => {
   const tempDirs: string[] = [];
@@ -76,5 +81,36 @@ describe("zero-devDeps SQL migration runner", () => {
       "syntax error",
     );
     expect(queries).toContain("ROLLBACK");
+  });
+
+  it("resolves DIRECT_URL over DATABASE_URL and configures SSL/pool options for Supabase", () => {
+    const runtimeConfig = buildPgPoolConfig({
+      DATABASE_URL:
+        "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require",
+      DB_POOL_MAX: "8",
+      DATABASE_SSL_NO_VERIFY: "true",
+    });
+
+    expect(runtimeConfig.max).toBe(8);
+    expect(runtimeConfig.connectionString).toBe(
+      "postgresql://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:5432/postgres",
+    );
+    expect(runtimeConfig.ssl).toEqual({ rejectUnauthorized: false });
+
+    const migrationConfig = resolveMigrationPoolConfig({
+      DATABASE_URL: "postgresql://pooler:6543/postgres",
+      DIRECT_URL: "postgresql://direct:5432/postgres?sslmode=require",
+      DATABASE_SSL_NO_VERIFY: "true",
+    });
+    expect(migrationConfig.connectionString).toBe("postgresql://direct:5432/postgres");
+    expect(migrationConfig.ssl).toEqual({ rejectUnauthorized: false });
+    expect(migrationConfig.max).toBe(2);
+
+    const defaultRuntime = buildPgPoolConfig({
+      DATABASE_URL: "postgresql://localhost:5432/db",
+      DB_POOL_MAX: "invalid",
+    });
+    expect(defaultRuntime.max).toBe(5);
+    expect(defaultRuntime.ssl).toBeUndefined();
   });
 });
