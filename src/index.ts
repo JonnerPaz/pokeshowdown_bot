@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import "dotenv/config";
 import type { Bot } from "grammy";
 import { prisma } from "./data/postgres/index.js";
@@ -16,6 +18,18 @@ import { Server } from "./presentation/server.js";
 import { createWebApp } from "./presentation/web/app.js";
 
 const WEBAPP_MENU_TEXT = "Open Arena";
+const TELEGRAM_WEBHOOK_SECRET_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+
+function normalizeWebhookSecret(raw: string | undefined): string | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  if (TELEGRAM_WEBHOOK_SECRET_PATTERN.test(value)) {
+    return value;
+  }
+  // Auto-generated PaaS secrets (e.g. Render base64) may contain +, /, = which
+  // Telegram rejects in setWebhook. Derive a deterministic Telegram-safe hex token.
+  return createHash("sha256").update(value).digest("hex");
+}
 
 function resolveWebAppUrl(raw: string | undefined): string | undefined {
   const value = raw?.trim();
@@ -71,10 +85,11 @@ async function startup() {
   const {
     API_KEY: apiKey,
     WEBHOOK_URL: webhookUrl,
-    WEBHOOK_SECRET: webhookSecret,
+    WEBHOOK_SECRET: rawWebhookSecret,
     BOT_MODE: rawBotMode,
     DROP_PENDING_UPDATES: rawDropPending,
   } = process.env;
+  const webhookSecret = normalizeWebhookSecret(rawWebhookSecret);
   const port = process.env.PORT ? Number(process.env.PORT) : 5000;
   if (!apiKey) throw new Error("API_KEY is not defined");
 
