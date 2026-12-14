@@ -2,31 +2,48 @@ import { InlineKeyboard } from "grammy";
 
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { TeamPresetEntity } from "../../domain/entities/teamPreset.entity.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import type { Tournament, TournamentMatch } from "./tournament.types.js";
 
-export function createTournamentSetupKeyboard(adminId: number): InlineKeyboard {
+export function createTournamentSetupKeyboard(
+  adminId: number,
+  locale: BotLocale = "en",
+): InlineKeyboard {
   return new InlineKeyboard()
-    .text("4 Players · 3v3", `tny:create:4:3v3:${adminId}`)
-    .text("4 Players · 6v6", `tny:create:4:6v6:${adminId}`)
+    .text(
+      t(locale, "tournament.btnSetupPlayers", { size: 4, format: "3v3" }),
+      `tny:create:4:3v3:${adminId}`,
+    )
+    .text(
+      t(locale, "tournament.btnSetupPlayers", { size: 4, format: "6v6" }),
+      `tny:create:4:6v6:${adminId}`,
+    )
     .row()
-    .text("8 Players · 3v3", `tny:create:8:3v3:${adminId}`)
-    .text("8 Players · 6v6", `tny:create:8:6v6:${adminId}`);
+    .text(
+      t(locale, "tournament.btnSetupPlayers", { size: 8, format: "3v3" }),
+      `tny:create:8:3v3:${adminId}`,
+    )
+    .text(
+      t(locale, "tournament.btnSetupPlayers", { size: 8, format: "6v6" }),
+      `tny:create:8:6v6:${adminId}`,
+    );
 }
 
 export function createTournamentLobbyKeyboard(
   tournament: Tournament,
   botUsername?: string,
+  locale: BotLocale = tournament.locale,
 ): InlineKeyboard {
   const kb = new InlineKeyboard()
-    .text("✅ Join", `tny:join:${tournament.id}`)
-    .text("🚪 Leave", `tny:leave:${tournament.id}`)
+    .text(t(locale, "tournament.btnJoin"), `tny:join:${tournament.id}`)
+    .text(t(locale, "tournament.btnLeave"), `tny:leave:${tournament.id}`)
     .row()
-    .text("🚀 Start Early", `tny:start:${tournament.id}`)
-    .text("❌ Cancel", `tny:cancel:${tournament.id}`);
+    .text(t(locale, "tournament.btnStartEarly"), `tny:start:${tournament.id}`)
+    .text(t(locale, "tournament.btnCancel"), `tny:cancel:${tournament.id}`);
 
   if (botUsername) {
     kb.row().url(
-      "🔒 Declare Team in DM",
+      t(locale, "tournament.btnDeclareDm"),
       `https://t.me/${botUsername}?start=tourney_${tournament.id}`,
     );
   }
@@ -36,9 +53,10 @@ export function createTournamentLobbyKeyboard(
 export function createDmTeamPickerKeyboard(
   tournamentId: string,
   presets: TeamPresetEntity[],
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const kb = new InlineKeyboard().text(
-    "🎒 Use Current Active Party",
+    t(locale, "tournament.btnUseActiveParty"),
     `tny:dm:party:${tournamentId}`,
   );
   for (const preset of presets) {
@@ -47,7 +65,7 @@ export function createDmTeamPickerKeyboard(
       `tny:dm:preset:${tournamentId}:${preset.id}`,
     );
   }
-  kb.row().text("🎯 Pick Custom Team", `tny:dm:pick:${tournamentId}`);
+  kb.row().text(t(locale, "tournament.btnPickCustom"), `tny:dm:pick:${tournamentId}`);
   return kb;
 }
 
@@ -56,6 +74,7 @@ export function createDmCustomTeamKeyboard(
   partyPokemons: PokemonEntity[],
   selectedIds: number[],
   maxSize: number,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const kb = new InlineKeyboard();
   partyPokemons.forEach((mon, idx) => {
@@ -72,11 +91,11 @@ export function createDmCustomTeamKeyboard(
 
   if (selectedIds.length >= 1) {
     kb.text(
-      `🔒 Lock Team (${selectedIds.length}/${maxSize})`,
+      t(locale, "tournament.btnLockTeam", { selected: selectedIds.length, maxSize }),
       `tny:dm:confirm:${tournamentId}`,
     ).row();
   }
-  kb.text("⬅️ Back", `tny:dm:back:${tournamentId}`);
+  kb.text(t(locale, "tournament.btnBack"), `tny:dm:back:${tournamentId}`);
   return kb;
 }
 
@@ -85,20 +104,21 @@ export function createMatchReadyKeyboard(
   roomCode: string,
   tournament: Tournament,
   match: TournamentMatch,
+  locale: BotLocale = tournament.locale,
 ): InlineKeyboard {
   const deepLink = `https://t.me/${botUsername}?startapp=${roomCode}`;
-  const kb = new InlineKeyboard().url("⚔️ Open Arena Match", deepLink);
+  const kb = new InlineKeyboard().url(t(locale, "tournament.btnOpenMatch"), deepLink);
 
   const playerA = tournament.players.find((p) => p.telegramId === match.playerAId);
   const playerB = tournament.players.find((p) => p.telegramId === match.playerBId);
   if (playerA && playerB) {
     kb.row()
       .text(
-        `🏆 Walkover @${playerA.username}`,
+        t(locale, "tournament.btnWalkover", { username: playerA.username }),
         `tny:wo:${tournament.id}:${match.id}:${playerA.telegramId}`,
       )
       .text(
-        `🏆 Walkover @${playerB.username}`,
+        t(locale, "tournament.btnWalkover", { username: playerB.username }),
         `tny:wo:${tournament.id}:${match.id}:${playerB.telegramId}`,
       );
   }
@@ -106,7 +126,11 @@ export function createMatchReadyKeyboard(
   return kb;
 }
 
-export function createMatchDmKeyboard(botUsername: string, roomCode: string): InlineKeyboard {
+export function createMatchDmKeyboard(
+  botUsername: string,
+  roomCode: string,
+  locale: BotLocale = "en",
+): InlineKeyboard {
   const deepLink = `https://t.me/${botUsername}?startapp=${roomCode}`;
-  return new InlineKeyboard().url("⚔️ Open Arena Match", deepLink);
+  return new InlineKeyboard().url(t(locale, "tournament.btnOpenMatch"), deepLink);
 }

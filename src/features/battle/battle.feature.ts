@@ -8,6 +8,7 @@ import type { ArenaService } from "../arena/arena.service.js";
 import { ArenaError, type ArenaRoom } from "../arena/arena.types.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
+import { resolveLocale, t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
 export interface BattleFeatureDeps {
@@ -16,7 +17,7 @@ export interface BattleFeatureDeps {
   webAppUrl?: string | undefined;
 }
 
-function formatRewardSummary(room: ArenaRoom): string {
+function formatRewardSummary(room: ArenaRoom, locale: BotLocale = "en"): string {
   const reward = room.reward;
   if (!reward || !reward.granted) return "";
 
@@ -31,12 +32,15 @@ function formatRewardSummary(room: ArenaRoom): string {
 
   if (items.length === 0) return "";
   const milestoneNote = reward.milestoneWins
-    ? ` · 🏅 *${reward.milestoneWins}-Win Milestone!*`
+    ? t(locale, "battle.milestoneNote", { wins: reward.milestoneWins })
     : "";
-  return `\n🎁 *Rewards:* ${items.join(", ")}${milestoneNote}`;
+  return t(locale, "battle.rewardSummary", {
+    items: items.join(", "),
+    milestoneNote,
+  });
 }
 
-export function formatArenaBattleResult(room: ArenaRoom): string | null {
+export function formatArenaBattleResult(room: ArenaRoom, locale: BotLocale = "en"): string | null {
   if (!room.state) return null;
 
   const { trainerA, trainerB } = room.state;
@@ -51,30 +55,49 @@ export function formatArenaBattleResult(room: ArenaRoom): string | null {
     const winnerPokemon = escapeMarkdown(BattleEngine.getActivePokemon(winner).name);
     const loserName = escapeMarkdown(loser.name);
     const loserPokemon = escapeMarkdown(BattleEngine.getActivePokemon(loser).name);
-    const rewardLine = formatRewardSummary(room);
+    const rewardLine = formatRewardSummary(room, locale);
+    const vars = {
+      winnerName,
+      winnerPokemon,
+      loserName,
+      loserPokemon,
+      code: room.code,
+      rewardLine,
+    };
 
     if (room.finishReason === "forfeit") {
-      return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) by forfeit in Arena \`#${room.code}\`!${rewardLine}`;
+      return t(locale, "battle.resultForfeit", vars);
     }
     if (room.finishReason === "abandoned") {
-      return `🏆 *${winnerName}* (${winnerPokemon}) won against *${loserName}* (${loserPokemon}) by abandonment in Arena \`#${room.code}\`!${rewardLine}`;
+      return t(locale, "battle.resultAbandoned", vars);
     }
-    return `🏆 *${winnerName}* (${winnerPokemon}) defeated *${loserName}* (${loserPokemon}) in Arena \`#${room.code}\`!${rewardLine}`;
+    return t(locale, "battle.resultDefault", vars);
   }
 
   const nameA = escapeMarkdown(trainerA.name);
   const pokemonA = escapeMarkdown(activeA.name);
   const nameB = escapeMarkdown(trainerB.name);
   const pokemonB = escapeMarkdown(activeB.name);
-  return `🤝 The Arena battle (\`#${room.code}\`) between *${nameA}* (${pokemonA}) and *${nameB}* (${pokemonB}) ended in a draw!`;
+  return t(locale, "battle.resultDraw", {
+    code: room.code,
+    nameA,
+    pokemonA,
+    nameB,
+    pokemonB,
+  });
 }
 
-function buildArenaKeyboard(ctx: AppContext, webAppUrl: string, code: string): InlineKeyboard {
+function buildArenaKeyboard(
+  ctx: AppContext,
+  webAppUrl: string,
+  code: string,
+  locale: BotLocale,
+): InlineKeyboard {
   if (isGroupChat(ctx)) {
     const deepLink = `https://t.me/${ctx.me.username}?startapp=${code}`;
-    return new InlineKeyboard().url("⚔️ Join the battle", deepLink);
+    return new InlineKeyboard().url(t(locale, "battle.btnJoin"), deepLink);
   }
-  return new InlineKeyboard().webApp("⚔️ Open Arena", `${webAppUrl}?room=${code}`);
+  return new InlineKeyboard().webApp(t(locale, "battle.btnOpenArena"), `${webAppUrl}?room=${code}`);
 }
 
 export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContext> {
@@ -82,8 +105,10 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
   const commandGroup = new CommandGroup<AppContext>();
 
   registerFeatureCommand(commandGroup, "BATTLE", async (ctx) => {
+    const locale = resolveLocale(ctx);
+
     if (!deps.arena || !deps.webAppUrl) {
-      await ctx.reply("⚔️ The Battle Arena is not available right now.");
+      await ctx.reply(t(locale, "battle.unavailable"));
       return;
     }
 
@@ -92,7 +117,7 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
 
     const user = await deps.userDataSource.findUserByTelegramId(fromId);
     if (!user) {
-      await ctx.reply("You are not registered! Use /register first.");
+      await ctx.reply(t(locale, "battle.notRegistered"));
       return;
     }
 
@@ -100,34 +125,26 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
       const chatId = isGroupChat(ctx) ? ctx.chat!.id : null;
       const room = deps.arena.createRoom(user, chatId);
       const trainerName = escapeMarkdown(user.username);
-      const keyboard = buildArenaKeyboard(ctx, deps.webAppUrl, room.code);
+      const keyboard = buildArenaKeyboard(ctx, deps.webAppUrl, room.code, locale);
 
-      await ctx.reply(
-        `⚔️ *${trainerName}* opened a Battle Arena room (\`#${room.code}\`)!\n\nTap below to join and pick your Pokémon:`,
-        {
-          parse_mode: "Markdown",
-          reply_markup: keyboard,
-        },
-      );
+      await ctx.reply(t(locale, "battle.roomOpened", { trainerName, code: room.code }), {
+        parse_mode: "Markdown",
+        reply_markup: keyboard,
+      });
     } catch (error) {
       if (error instanceof ArenaError) {
         if (error.code === "empty_party") {
-          await ctx.reply(
-            "Move at least one Pokémon to your active party with /box before battling!",
-          );
+          await ctx.reply(t(locale, "battle.emptyParty"));
           return;
         }
         if (error.code === "already_in_room") {
           const active = deps.arena.getCurrentRoom(fromId);
           if (active) {
-            const keyboard = buildArenaKeyboard(ctx, deps.webAppUrl, active.code);
-            await ctx.reply(
-              `⚔️ You are already in an active Battle Arena room (\`#${active.code}\`). Finish or leave it first:`,
-              {
-                parse_mode: "Markdown",
-                reply_markup: keyboard,
-              },
-            );
+            const keyboard = buildArenaKeyboard(ctx, deps.webAppUrl, active.code, locale);
+            await ctx.reply(t(locale, "battle.alreadyInRoom", { code: active.code }), {
+              parse_mode: "Markdown",
+              reply_markup: keyboard,
+            });
             return;
           }
         }

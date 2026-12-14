@@ -11,6 +11,7 @@ import {
   type ArenaService,
 } from "../arena/arena.service.js";
 import type { ArenaRoom } from "../arena/arena.types.js";
+import type { BotLocale } from "../common/i18n.js";
 import {
   hasTournamentReward,
   TOURNAMENT_REWARDS,
@@ -130,6 +131,7 @@ export class TournamentService {
     creatorTelegramId: number;
     maxPlayers?: number | undefined;
     format?: BattleFormat | undefined;
+    locale?: BotLocale | undefined;
   }): Tournament {
     const existing = this.getActiveForChat(options.chatId);
     if (existing) {
@@ -156,6 +158,7 @@ export class TournamentService {
       chatId: options.chatId,
       chatTitle: options.chatTitle ?? null,
       creatorTelegramId: options.creatorTelegramId,
+      locale: options.locale ?? "en",
       format,
       maxPlayers: maxPlayers as TournamentSize,
       status: "registration",
@@ -187,7 +190,11 @@ export class TournamentService {
     }
   }
 
-  public joinTournament(tournamentId: string, user: UserEntity): TournamentPlayer {
+  public joinTournament(
+    tournamentId: string,
+    user: UserEntity,
+    locale: BotLocale = "en",
+  ): TournamentPlayer {
     const tournament = this.requireTournament(tournamentId);
     if (tournament.status !== "registration") {
       throw new TournamentError("invalid_state", "Tournament registration is already closed.");
@@ -208,6 +215,7 @@ export class TournamentService {
       telegramId,
       userId: user.id ?? null,
       username: user.username,
+      locale,
       joinedAt: this.now(),
       teamLabel: null,
       pokemonIds: null,
@@ -237,6 +245,14 @@ export class TournamentService {
    * Resolves and freezes a player's team in private chat so it cannot be changed
    * or scouted in the group chat across tournament rounds.
    */
+  public setPlayerLocale(tournamentId: string, telegramId: number, locale: BotLocale): void {
+    const tournament = this.tournaments.get(tournamentId);
+    const player = tournament?.players.find((p) => p.telegramId === telegramId);
+    if (player) {
+      player.locale = locale;
+    }
+  }
+
   public async lockPlayerTeam(
     tournamentId: string,
     user: UserEntity,

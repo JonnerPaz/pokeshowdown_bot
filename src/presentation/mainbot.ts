@@ -13,6 +13,7 @@ import type { ArenaService } from "../features/arena/arena.service.js";
 import { createAuthFeature } from "../features/auth/auth.feature.js";
 import { createBattleFeature, formatArenaBattleResult } from "../features/battle/battle.feature.js";
 import type { BattleService } from "../features/battle/battle.service.js";
+import { t } from "../features/common/i18n.js";
 import { logError, logInfo } from "../features/common/logger.js";
 import type { DonationConfig } from "../features/donate/donate.config.js";
 import { createDonateFeature } from "../features/donate/donate.feature.js";
@@ -132,7 +133,7 @@ export class MainBot {
           await this.bot.api
             .sendMessage(
               tournament.chatId,
-              `⌛ Tournament \`#${tournament.id}\` registration expired without enough locked-in players.`,
+              t(tournament.locale, "tournament.registrationExpired", { id: tournament.id }),
               { parse_mode: "Markdown" },
             )
             .catch(() => {});
@@ -140,6 +141,10 @@ export class MainBot {
         onMatchReady: async (tournament, match) => {
           if (!match.arenaRoomCode || match.playerAId === null || match.playerBId === null) return;
           const botUsername = this.bot.botInfo.username;
+          const playerA = tournament.players.find((p) => p.telegramId === match.playerAId);
+          const playerB = tournament.players.find((p) => p.telegramId === match.playerBId);
+          const localeA = playerA?.locale ?? tournament.locale;
+          const localeB = playerB?.locale ?? tournament.locale;
           await this.bot.api
             .sendMessage(tournament.chatId, formatMatchReadyGroup(tournament, match), {
               parse_mode: "Markdown",
@@ -152,23 +157,33 @@ export class MainBot {
             })
             .catch(() => {});
           await this.bot.api
-            .sendMessage(match.playerAId, formatMatchReadyDm(tournament, match, match.playerBId), {
-              parse_mode: "Markdown",
-              reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode),
-            })
+            .sendMessage(
+              match.playerAId,
+              formatMatchReadyDm(tournament, match, match.playerBId, localeA),
+              {
+                parse_mode: "Markdown",
+                reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode, localeA),
+              },
+            )
             .catch(() => {});
           await this.bot.api
-            .sendMessage(match.playerBId, formatMatchReadyDm(tournament, match, match.playerAId), {
-              parse_mode: "Markdown",
-              reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode),
-            })
+            .sendMessage(
+              match.playerBId,
+              formatMatchReadyDm(tournament, match, match.playerAId, localeB),
+              {
+                parse_mode: "Markdown",
+                reply_markup: createMatchDmKeyboard(botUsername, match.arenaRoomCode, localeB),
+              },
+            )
             .catch(() => {});
         },
         onMatchTimeoutNeedsAdmin: async (tournament, match) => {
           await this.bot.api
             .sendMessage(
               tournament.chatId,
-              `⏳ Check-in timed out for match \`#${match.arenaRoomCode ?? match.id}\` with no players present. A group admin can award a walkover using the match buttons.`,
+              t(tournament.locale, "tournament.checkInTimeoutAdmin", {
+                code: match.arenaRoomCode ?? match.id,
+              }),
               { parse_mode: "Markdown" },
             )
             .catch(() => {});
@@ -181,8 +196,10 @@ export class MainBot {
             .catch(() => {});
         },
         onPlayerUpNext: async (tournament, winnerId, nextRoundIndex) => {
+          const winner = tournament.players.find((p) => p.telegramId === winnerId);
+          const winnerLocale = winner?.locale ?? tournament.locale;
           await this.bot.api
-            .sendMessage(winnerId, formatPlayerUpNextDm(tournament, nextRoundIndex), {
+            .sendMessage(winnerId, formatPlayerUpNextDm(tournament, nextRoundIndex, winnerLocale), {
               parse_mode: "Markdown",
             })
             .catch(() => {});
