@@ -155,8 +155,20 @@ calls during battles).
     `/api/admin/rooms/:code/close` routes gated by `X-Telegram-Init-Data` and
     `ADMIN_IDS` / `GENERATE_ALLOWED_USERNAME`.
 
-## 14. Full Bot Localization (Upcoming)
+## 14. Full Bot Localization (Completed)
 
-- **Full bot message localization (EN/ES):** Add a lightweight `t(ctx, key, vars)`
-  helper based on `ctx.from?.language_code` so bot replies match the localized
-  command menus and Mini App UI.
+- **Full bot message localization (EN/ES):**
+  - Added typed `t(source, key, vars)` and `resolveLocale(source)` in
+    `src/features/common/i18n.ts` with modular EN/ES catalogs under
+    `src/features/common/i18n/` (`core`, `economy`, `battle`, `pokemon`, `admin`)
+    and compile-time `Record<MessageKey, string>` parity.
+  - Auto-detects locale from Spanish-only command aliases (derived from
+    `commands.ts`, e.g. `/tienda`, `/caja`, `/torneo`, `/ayuda`) and
+    `ctx.from?.language_code`, falling back to English.
+  - Localized all 12 bot feature areas (commands, inline keyboards, conversations,
+    callbacks, errors, and admin commands), with per-admin group locale and
+    per-player DM locale in group tournaments, plus per-trainer catch alerts on
+    group encounters.
+  - Extended `tests/harness/testHarness.ts` with `languageCode` and added
+    `tests/features/common/i18n.test.ts` verifying key/placeholder parity and
+    multi-feature Spanish flows.
