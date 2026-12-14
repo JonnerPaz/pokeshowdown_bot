@@ -2,20 +2,13 @@ import { InlineKeyboard } from "grammy";
 
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import type { AppContext } from "../../presentation/data/types.js";
+import { resolveLocale, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
-export type StartLocale = "en" | "es";
+export type StartLocale = BotLocale;
 
 export function resolveStartLocale(ctx: AppContext): StartLocale {
-  const text = ctx.message?.text?.trim().toLowerCase() ?? "";
-  if (text.startsWith("/comenzar")) {
-    return "es";
-  }
-  const lang = ctx.from?.language_code?.toLowerCase() ?? "";
-  if (lang.startsWith("es")) {
-    return "es";
-  }
-  return "en";
+  return resolveLocale(ctx);
 }
 
 export function formatPrivateStartMessage(

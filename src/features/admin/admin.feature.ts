@@ -12,6 +12,7 @@ import type { PokeApiService } from "../../presentation/services/pokeapi.service
 import type { ArenaService } from "../arena/arena.service.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
 import { displayCommandError } from "../common/errorHandler.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 import type { GroupEncounterService } from "../pokemon/groupEncounter.service.js";
 import {
@@ -37,8 +38,6 @@ export interface AdminFeatureDeps {
   generateAllowedUsername?: string | null | undefined;
 }
 
-const ADMIN_DENIED_MESSAGE = "🚫 This command is restricted to bot administrators.";
-
 function getCommandArgs(ctx: AppContext): string[] {
   const text = (ctx.message?.text ?? "").trim();
   if (!text) return [];
@@ -52,7 +51,7 @@ async function requireAdmin(
   if (isAllowedDeveloperUsername(ctx.from?.username, generateAllowedUsername)) {
     return true;
   }
-  await ctx.reply(ADMIN_DENIED_MESSAGE);
+  await ctx.reply(t(ctx, "admin.denied"));
   return false;
 }
 
@@ -64,6 +63,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_GIVE_BALLS", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       const args = getCommandArgs(ctx);
       const isReply = Boolean(
@@ -79,52 +79,49 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
       } else if (isReply && args.length === 2) {
         [ballArg, amountArg] = args;
       } else {
-        await ctx.reply(
-          "Usage: `/giveballs <@username|telegramId> <pokeball|greatball|ultraball|masterball|all> <amount>`\n" +
-            "Or reply to a trainer's message with: `/giveballs <ballType> <amount>`",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "admin.giveBallsUsage"), { parse_mode: "Markdown" });
         return;
       }
 
       const ballTarget = parseBallTypeArg(ballArg);
       if (!ballTarget) {
-        await ctx.reply(
-          "❌ Invalid ball type. Use `pokeball`, `greatball`, `ultraball`, `masterball`, or `all`.",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "admin.invalidBallType"), { parse_mode: "Markdown" });
         return;
       }
 
       const amount = parsePositiveAmount(amountArg, MAX_ADMIN_BALL_GIFT);
       if (amount === null) {
-        await ctx.reply(`❌ Amount must be a whole number between 1 and ${MAX_ADMIN_BALL_GIFT}.`);
+        await ctx.reply(t(locale, "admin.invalidAmount", { max: MAX_ADMIN_BALL_GIFT }));
         return;
       }
 
       const target = await resolveTargetUser(ctx, targetArg, deps.userDataSource);
       if (!target || target.telegramId === null) {
-        await ctx.reply("❌ Target trainer not found or not registered.");
+        await ctx.reply(t(locale, "admin.targetNotFound"));
         return;
       }
 
       const delta = buildBallDelta(ballTarget, amount);
       const updated = await deps.userDataSource.addBalls(target.telegramId, delta);
-      const giftLabel = formatBallGiftLabel(ballTarget, amount);
+      const giftLabel = formatBallGiftLabel(ballTarget, amount, locale);
 
       await ctx.reply(
-        `🎁 Gifted *${giftLabel}* to @${escapeMarkdown(updated.username)}!\n` +
-          `New bag: 🔴 ${updated.pokeballs} | 🔵 ${updated.greatballs} | 🟡 ${updated.ultraballs} | 🟣 ${updated.masterballs}`,
+        t(locale, "admin.giftedBallsReply", {
+          giftLabel,
+          username: escapeMarkdown(updated.username),
+          pokeballs: updated.pokeballs,
+          greatballs: updated.greatballs,
+          ultraballs: updated.ultraballs,
+          masterballs: updated.masterballs,
+        }),
         { parse_mode: "Markdown" },
       );
 
       if (ctx.from?.id && BigInt(target.telegramId) !== BigInt(ctx.from.id)) {
         await ctx.api
-          .sendMessage(
-            Number(target.telegramId),
-            `🎁 An administrator gifted you *${giftLabel}*! Check /bag.`,
-            { parse_mode: "Markdown" },
-          )
+          .sendMessage(Number(target.telegramId), t(locale, "admin.giftedBallsDm", { giftLabel }), {
+            parse_mode: "Markdown",
+          })
           .catch(() => {});
       }
     } catch (error) {
@@ -136,6 +133,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_GIVE_POKEMON", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       const args = getCommandArgs(ctx);
       const isReply = Boolean(
@@ -158,22 +156,18 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
       } else if (args.length >= 3) {
         [targetArg, speciesArg, shinyArg] = args;
       } else {
-        await ctx.reply(
-          "Usage: `/givepokemon <@username|telegramId> <pokemonName|dexId> [shiny]`\n" +
-            "Or reply to a trainer's message with: `/givepokemon <pokemonName|dexId> [shiny]`",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "admin.givePokemonUsage"), { parse_mode: "Markdown" });
         return;
       }
 
       if (!speciesArg) {
-        await ctx.reply("❌ Please provide a Pokémon name or Pokédex ID.");
+        await ctx.reply(t(locale, "admin.provideSpecies"));
         return;
       }
 
       const target = await resolveTargetUser(ctx, targetArg, deps.userDataSource);
       if (!target || target.id === null) {
-        await ctx.reply("❌ Target trainer not found or not registered.");
+        await ctx.reply(t(locale, "admin.targetNotFound"));
         return;
       }
 
@@ -186,7 +180,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
       try {
         pokemon = await deps.pokeApi.createPokemon(speciesQuery);
       } catch {
-        await ctx.reply(`❌ Could not find Pokémon "${speciesArg}" in PokéAPI.`);
+        await ctx.reply(t(locale, "admin.speciesNotFound", { species: speciesArg }));
         return;
       }
 
@@ -207,16 +201,26 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
           timesCaught: existing.timesCaught + 1,
         });
         await ctx.reply(
-          `🎁 Gifted *${escapedName}*${shinyLabel} to @${escapedUser}! (Stacked catches: ${existing.timesCaught + 1})`,
+          t(locale, "admin.giftedPokemonStacked", {
+            name: escapedName,
+            shinyLabel,
+            username: escapedUser,
+            catches: existing.timesCaught + 1,
+          }),
           { parse_mode: "Markdown" },
         );
       } else {
         const goesToParty = target.party.length < MAX_PKMN_PARTY;
         pokemon.isInParty = goesToParty;
         await deps.pokemonDataSource.createPokemon(pokemon, target);
-        const dest = goesToParty ? "active party" : "PC Storage Box 📦";
+        const dest = goesToParty ? t(locale, "admin.destParty") : t(locale, "admin.destBox");
         await ctx.reply(
-          `🎁 Gifted *${escapedName}*${shinyLabel} to @${escapedUser}! (Added to ${dest})`,
+          t(locale, "admin.giftedPokemonAdded", {
+            name: escapedName,
+            shinyLabel,
+            username: escapedUser,
+            dest,
+          }),
           { parse_mode: "Markdown" },
         );
       }
@@ -229,7 +233,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
         await ctx.api
           .sendMessage(
             Number(target.telegramId),
-            `🎁 An administrator gifted you *${escapedName}*${shinyLabel}! Check /pokemons or /box.`,
+            t(locale, "admin.giftedPokemonDm", { name: escapedName, shinyLabel }),
             { parse_mode: "Markdown" },
           )
           .catch(() => {});
@@ -243,18 +247,16 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_USER_INFO", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       const [targetArg] = getCommandArgs(ctx);
       const target = await resolveTargetUser(ctx, targetArg, deps.userDataSource);
       if (!target) {
-        await ctx.reply(
-          "❌ Target trainer not found. Usage: `/userinfo <@username|telegramId>` (or reply to a message).",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "admin.userInfoNotFound"), { parse_mode: "Markdown" });
         return;
       }
 
-      await ctx.reply(formatUserInfoCard(target), { parse_mode: "Markdown" });
+      await ctx.reply(formatUserInfoCard(target, locale), { parse_mode: "Markdown" });
     } catch (error) {
       await displayCommandError(error as Error, ctx);
     }
@@ -264,20 +266,18 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_RESET_DAILY", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       const [targetArg] = getCommandArgs(ctx);
       const target = await resolveTargetUser(ctx, targetArg, deps.userDataSource);
       if (!target) {
-        await ctx.reply(
-          "❌ Target trainer not found. Usage: `/resetdaily <@username|telegramId>` (or reply to a message).",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "admin.resetDailyNotFound"), { parse_mode: "Markdown" });
         return;
       }
 
       await deps.userDataSource.updateUser(target, { lastDailyAt: null });
       await ctx.reply(
-        `✅ Reset daily claim cooldown for @${escapeMarkdown(target.username)}. They can claim /daily right away.`,
+        t(locale, "admin.resetDailySuccess", { username: escapeMarkdown(target.username) }),
         { parse_mode: "Markdown" },
       );
     } catch (error) {
@@ -289,6 +289,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_STATS", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       const [usersCount, pokemonsCount, groupStats] = await Promise.all([
         deps.userDataSource.countUsers(),
@@ -296,19 +297,22 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
         deps.groupChatDataSource.getGroupStats(),
       ]);
 
-      const card = formatAdminStatsCard({
-        usersCount,
-        pokemonsCount,
-        groupStats,
-        activeGroupEncounters: deps.groupEncounterService?.activeEncounterCount ?? 0,
-        activeArenaRooms: deps.arena ? deps.arena.getRoomCount() : null,
-        metrics: deps.metrics?.getSnapshot(),
-      });
+      const card = formatAdminStatsCard(
+        {
+          usersCount,
+          pokemonsCount,
+          groupStats,
+          activeGroupEncounters: deps.groupEncounterService?.activeEncounterCount ?? 0,
+          activeArenaRooms: deps.arena ? deps.arena.getRoomCount() : null,
+          metrics: deps.metrics?.getSnapshot(),
+        },
+        locale,
+      );
 
       const replyMarkup =
         deps.webAppUrl && ctx.chat?.type === "private"
           ? new InlineKeyboard().webApp(
-              "🛠️ Open Admin Panel",
+              t(locale, "admin.btnOpenPanel"),
               `${deps.webAppUrl.replace(/\/+$/, "")}/admin`,
             )
           : undefined;
@@ -326,11 +330,10 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
   registerFeatureCommand(commandGroup, "ADMIN_HELP", async (ctx) => {
     try {
       if (!(await requireAdmin(ctx, deps.generateAllowedUsername))) return;
+      const locale = resolveLocale(ctx);
 
       if (ctx.chat?.type !== "private") {
-        await ctx.reply(
-          "🔒 Please use /adminhelp in a private chat with the bot so admin commands are not exposed in groups.",
-        );
+        await ctx.reply(t(locale, "admin.helpPrivateOnly"));
         return;
       }
 
@@ -341,17 +344,7 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
         .map((c) => `/${c.command} — ${c.description}`)
         .join("\n");
 
-      const msg =
-        `🛡️ *Admin Commands (Private)*\n\n` +
-        `*English:*\n${enList}\n\n` +
-        `*Español:*\n${esList}\n\n` +
-        `*Examples:*\n` +
-        `• \`/giveballs @ash ultraball 10\`\n` +
-        `• \`/giveballs @ash all 5\`\n` +
-        `• \`/givepokemon @ash pikachu shiny\`\n` +
-        `• \`/userinfo @ash\`\n` +
-        `• \`/resetdaily @ash\`\n` +
-        `• \`/adminstats\``;
+      const msg = t(locale, "admin.helpCard", { enList, esList });
 
       await ctx.reply(msg, { parse_mode: "Markdown" });
     } catch (error) {

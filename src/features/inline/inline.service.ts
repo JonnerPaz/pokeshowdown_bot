@@ -2,9 +2,10 @@ import type { PokedexEntryData } from "../../presentation/services/pokeapi.servi
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { getPokemonTypeDisplay, getPokemonLevel } from "../pokemon/pokemon.service.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
-export function formatInlinePokedexCard(entry: PokedexEntryData): string {
+export function formatInlinePokedexCard(entry: PokedexEntryData, locale: BotLocale = "en"): string {
   const titleName = escapeMarkdown(entry.name.charAt(0).toUpperCase() + entry.name.slice(1));
   const typesDisplay = getPokemonTypeDisplay(entry.types);
   const abilityDisplay = escapeMarkdown(
@@ -12,26 +13,30 @@ export function formatInlinePokedexCard(entry: PokedexEntryData): string {
   );
   const flavorText = entry.flavorText
     ? escapeMarkdown(entry.flavorText)
-    : "No Pokédex description available.";
+    : t(locale, "inline.noFlavorText");
 
-  return (
-    `📖 *Pokédex Entry #${entry.id}: ${titleName}*\n` +
-    `────────────────────────\n` +
-    `🏷️ *Type:* ${typesDisplay}\n` +
-    `🛡️ *Ability:* ${abilityDisplay}\n` +
-    `📏 *Height:* ${entry.heightM.toFixed(1)} m | ⚖️ *Weight:* ${entry.weightKg.toFixed(1)} kg\n` +
-    `────────────────────────\n` +
-    `📊 *Base Stats:*\n` +
-    `• HP: \`${entry.stats.hp}\` | Atk: \`${entry.stats.attack}\` | Def: \`${entry.stats.defense}\`\n` +
-    `• Sp.Atk: \`${entry.stats.specialAttack}\` | Sp.Def: \`${entry.stats.specialDefense}\` | Spe: \`${entry.stats.speed}\`\n` +
-    `────────────────────────\n` +
-    `💬 *Lore:*\n` +
-    `_${flavorText}_\n\n` +
-    `🎮 _Play with Pokémon on @PokeShowdownBot!_`
-  );
+  return t(locale, "inline.pokedexCard", {
+    id: entry.id,
+    titleName,
+    types: typesDisplay,
+    ability: abilityDisplay,
+    height: entry.heightM.toFixed(1),
+    weight: entry.weightKg.toFixed(1),
+    hp: entry.stats.hp,
+    atk: entry.stats.attack,
+    def: entry.stats.defense,
+    spa: entry.stats.specialAttack,
+    spd: entry.stats.specialDefense,
+    spe: entry.stats.speed,
+    flavorText,
+  });
 }
 
-export function formatInlineBuddyCard(user: UserEntity, buddy: PokemonEntity): string {
+export function formatInlineBuddyCard(
+  user: UserEntity,
+  buddy: PokemonEntity,
+  locale: BotLocale = "en",
+): string {
   const username = escapeMarkdown(user.username);
   const rawDisplayName = buddy.nickname
     ? `${buddy.nickname} (${buddy.name.charAt(0).toUpperCase() + buddy.name.slice(1)})`
@@ -46,32 +51,34 @@ export function formatInlineBuddyCard(user: UserEntity, buddy: PokemonEntity): s
 
   const totalBattles = user.wins + user.losses;
   const winRate =
-    totalBattles > 0 ? `${Math.round((user.wins / totalBattles) * 100)}%` : "N/A (0 battles)";
+    totalBattles > 0
+      ? `${Math.round((user.wins / totalBattles) * 100)}%`
+      : t(locale, "inline.winRateNone");
 
-  return (
-    `⭐ *Trainer ${username}'s Companion Buddy* ⭐\n` +
-    `────────────────────────\n` +
-    `🐾 *${displayName}*${shinyBadge} (Lv. ${level})\n` +
-    `🏷️ *Type:* ${typesDisplay}\n` +
-    `🛡️ *Ability:* ${abilityDisplay}\n` +
-    `🎯 *Times Caught:* ${buddy.timesCaught}x\n` +
-    `────────────────────────\n` +
-    `⚔️ *Trainer Battle Record:*\n` +
-    `🏆 Wins: \`${user.wins}\` | ❌ Losses: \`${user.losses}\` | 📈 Win Rate: \`${winRate}\`\n\n` +
-    `🎮 _Battle and collect with @PokeShowdownBot!_`
-  );
+  return t(locale, "inline.buddyCard", {
+    username,
+    displayName,
+    shinyBadge,
+    level,
+    types: typesDisplay,
+    ability: abilityDisplay,
+    timesCaught: buddy.timesCaught,
+    wins: user.wins,
+    losses: user.losses,
+    winRate,
+  });
 }
 
-export function formatInlineTeamCard(user: UserEntity): string {
+export function formatInlineTeamCard(user: UserEntity, locale: BotLocale = "en"): string {
   const username = escapeMarkdown(user.username);
   const party = user.party.slice(0, 6);
 
   if (user.pokemons.length === 0) {
-    return `🎒 *Trainer ${username}'s Party*\n\n_No Pokémon caught yet!_`;
+    return t(locale, "inline.teamEmpty", { username });
   }
 
   if (party.length === 0) {
-    return `🎒 *Trainer ${username}'s Party*\n\n_No active Pokémon in battle party!_`;
+    return t(locale, "inline.teamNoActive", { username });
   }
 
   const lines = party.map((pkmn, idx) => {
@@ -85,14 +92,13 @@ export function formatInlineTeamCard(user: UserEntity): string {
     );
     const level = getPokemonLevel(pkmn.timesCaught);
     const types = getPokemonTypeDisplay(pkmn.types);
-    return `${idx + 1}. ${buddyBadge}*${name}*${shiny} (Lv. ${level}) — ${types}`;
+    const lvLabel = locale === "es" ? "Nv." : "Lv.";
+    return `${idx + 1}. ${buddyBadge}*${name}*${shiny} (${lvLabel} ${level}) — ${types}`;
   });
 
-  return (
-    `🎒 *Trainer ${username}'s Active Party* (${user.pokemons.length} owned)\n` +
-    `────────────────────────\n` +
-    lines.join("\n") +
-    `\n────────────────────────\n` +
-    `🎮 _Play on Telegram: @PokeShowdownBot_`
-  );
+  return t(locale, "inline.teamCard", {
+    username,
+    owned: user.pokemons.length,
+    lines: lines.join("\n"),
+  });
 }

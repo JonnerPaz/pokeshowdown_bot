@@ -1,6 +1,7 @@
 import { InlineKeyboard } from "grammy";
 
 import type { AppContext } from "../../presentation/data/types.js";
+import { resolveLocale, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import {
   buildStarsPayload,
@@ -11,18 +12,10 @@ import {
   type DonationConfig,
 } from "./donate.config.js";
 
-export type DonateLocale = "en" | "es";
+export type DonateLocale = BotLocale;
 
 export function resolveDonateLocale(ctx: AppContext): DonateLocale {
-  const text = ctx.message?.text?.trim().toLowerCase() ?? "";
-  if (text.startsWith("/donar") || text.startsWith("/comenzar")) {
-    return "es";
-  }
-  const lang = ctx.from?.language_code?.toLowerCase() ?? "";
-  if (lang.startsWith("es")) {
-    return "es";
-  }
-  return "en";
+  return resolveLocale(ctx);
 }
 
 export function formatDonateMainMessage(locale: DonateLocale, config: DonationConfig): string {

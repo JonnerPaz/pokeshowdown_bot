@@ -2,6 +2,7 @@ import type { AppContext, AppConversation } from "../../presentation/data/types.
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import { CONVERSATION_TIMEOUT_MS } from "../../domain/data/constants.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import { formatTypeBadges, renderStat } from "../common/pokemonFormat.js";
 
@@ -15,12 +16,13 @@ export async function pokedexConversation(
   ctx: AppContext,
   deps: PokedexConversationDeps,
 ) {
+  const locale = resolveLocale(ctx);
   const rawText = ctx.message?.text ?? "";
   const parts = rawText.split(/\s+/).slice(1);
   let target = parts.join(" ").trim();
 
   if (!target) {
-    await ctx.reply("Which Pokemon do you want to look up? Send its name or Pokédex number:");
+    await ctx.reply(t(locale, "pokedex.askPrompt"));
     const answer = await conv
       .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
       .andFor(":text")
@@ -29,23 +31,24 @@ export async function pokedexConversation(
   }
 
   if (!target) {
-    await ctx.reply("Pokédex search cancelled.");
+    await ctx.reply(t(locale, "pokedex.cancelled"));
     return;
   }
 
   const entry = await conv.external(() => deps.pokeApi.getPokedexEntry(target));
   if (!entry) {
-    await ctx.reply(
-      `❌ Could not find Pokédex data for "${target}". Check the spelling and try again!`,
-    );
+    await ctx.reply(t(locale, "pokedex.notFound", { target }));
     return;
   }
 
   const user = await conv.external(() => deps.userDataSource.findUserByTelegramId(ctx.from!.id));
   const owned = user?.pokemons.find((p) => p.name.toLowerCase() === entry.name.toLowerCase());
   const ownedStatus = owned
-    ? `✅ In your bag (Caught: ${owned.timesCaught}x${owned.isShiny ? " ✨Shiny" : ""})`
-    : "⚪ Not yet in your collection";
+    ? t(locale, "pokedex.ownedStatus", {
+        timesCaught: owned.timesCaught,
+        shinyTag: owned.isShiny ? t(locale, "pokedex.shinyTag") : "",
+      })
+    : t(locale, "pokedex.notOwnedStatus");
 
   const formattedTypes = formatTypeBadges(entry.types);
 
@@ -58,24 +61,27 @@ export async function pokedexConversation(
     entry.stats.speed;
 
   const caption = [
-    `📖 *Pokédex Entry #${String(entry.id).padStart(3, "0")}*`,
+    t(locale, "pokedex.entryTitle", { id: String(entry.id).padStart(3, "0") }),
     `*${entry.name.toUpperCase()}*`,
-    `*Type:* ${formattedTypes}`,
-    `*Height:* ${entry.heightM.toFixed(1)}m | *Weight:* ${entry.weightKg.toFixed(1)}kg`,
-    `*Ability:* ${entry.ability}`,
+    t(locale, "pokedex.typeLabel", { types: formattedTypes }),
+    t(locale, "pokedex.heightWeightLabel", {
+      height: entry.heightM.toFixed(1),
+      weight: entry.weightKg.toFixed(1),
+    }),
+    t(locale, "pokedex.abilityLabel", { ability: entry.ability }),
     "",
-    `*Status:* ${ownedStatus}`,
+    t(locale, "pokedex.statusLabel", { status: ownedStatus }),
     "",
     `_"${escapeMarkdown(entry.flavorText)}"_`,
     "",
-    "📊 *Base Stats:*",
-    `\`${renderStat("HP", entry.stats.hp)}\``,
-    `\`${renderStat("Attack", entry.stats.attack)}\``,
-    `\`${renderStat("Defense", entry.stats.defense)}\``,
-    `\`${renderStat("Sp.Atk", entry.stats.specialAttack)}\``,
-    `\`${renderStat("Sp.Def", entry.stats.specialDefense)}\``,
-    `\`${renderStat("Speed", entry.stats.speed)}\``,
-    `*Total:* ${totalStats}`,
+    t(locale, "pokedex.baseStatsHeader"),
+    `\`${renderStat(t(locale, "pokedex.statHp"), entry.stats.hp)}\``,
+    `\`${renderStat(t(locale, "pokedex.statAttack"), entry.stats.attack)}\``,
+    `\`${renderStat(t(locale, "pokedex.statDefense"), entry.stats.defense)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpAtk"), entry.stats.specialAttack)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpDef"), entry.stats.specialDefense)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpeed"), entry.stats.speed)}\``,
+    t(locale, "pokedex.totalLabel", { total: totalStats }),
   ].join("\n");
 
   try {

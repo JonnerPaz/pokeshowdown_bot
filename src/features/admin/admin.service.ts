@@ -4,6 +4,7 @@ import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { BALL_CONFIGS, type BallType } from "../../domain/items/ballTypes.js";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { MetricsSnapshot } from "../../presentation/services/metrics.service.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
 export type AdminBallTarget = BallType | "all";
@@ -78,9 +79,13 @@ export function buildBallDelta(
   }
 }
 
-export function formatBallGiftLabel(target: AdminBallTarget, amount: number): string {
+export function formatBallGiftLabel(
+  target: AdminBallTarget,
+  amount: number,
+  locale: BotLocale = "en",
+): string {
   if (target === "all") {
-    return `${amount}x of each Pokéball tier (Pokéball, Great Ball, Ultra Ball, Master Ball)`;
+    return t(locale, "admin.ballGiftAll", { amount });
   }
   const cfg = BALL_CONFIGS[target];
   return `${amount}x ${cfg.emoji} ${cfg.name}`;
@@ -107,7 +112,7 @@ export async function resolveTargetUser(
   return null;
 }
 
-export function formatUserInfoCard(user: UserEntity): string {
+export function formatUserInfoCard(user: UserEntity, locale: BotLocale = "en"): string {
   const totalBattles = user.wins + user.losses;
   const winRate = totalBattles > 0 ? Math.round((user.wins / totalBattles) * 100) : 0;
   const buddy =
@@ -116,20 +121,30 @@ export function formatUserInfoCard(user: UserEntity): string {
       : undefined;
   const buddyLabel = buddy
     ? `${escapeMarkdown(buddy.nickname ?? buddy.name)}${buddy.isShiny ? " ✨" : ""}`
-    : "None";
-  const lastDaily = user.lastDailyAt ? user.lastDailyAt.toISOString() : "Never / Reset";
+    : t(locale, "common.none");
+  const lastDaily = user.lastDailyAt
+    ? user.lastDailyAt.toISOString()
+    : t(locale, "admin.neverReset");
 
-  return (
-    `🪪 *Trainer Info*\n\n` +
-    `• Username: @${escapeMarkdown(user.username)}\n` +
-    `• DB ID: \`${user.id ?? "N/A"}\`\n` +
-    `• Telegram ID: \`${user.telegramId ?? "N/A"}\`\n` +
-    `• Record: *${user.wins}W / ${user.losses}L* (${winRate}%)\n` +
-    `• Pokémon: *${user.pokemons.length}* (Party: ${user.party.length}, Box: ${user.box.length})\n` +
-    `• Buddy: ${buddyLabel}\n` +
-    `• Bag: 🔴 ${user.pokeballs} | 🔵 ${user.greatballs} | 🟡 ${user.ultraballs} | 🟣 ${user.masterballs}\n` +
-    `• Daily Streak: *${user.dailyStreak}* (Last: \`${lastDaily}\`)`
-  );
+  return t(locale, "admin.userInfoCard", {
+    username: escapeMarkdown(user.username),
+    dbId: user.id ?? "N/A",
+    telegramId:
+      user.telegramId !== null && user.telegramId !== undefined ? String(user.telegramId) : "N/A",
+    wins: user.wins,
+    losses: user.losses,
+    winRate,
+    total: user.pokemons.length,
+    party: user.party.length,
+    box: user.box.length,
+    buddyLabel,
+    pokeballs: user.pokeballs,
+    greatballs: user.greatballs,
+    ultraballs: user.ultraballs,
+    masterballs: user.masterballs,
+    streak: user.dailyStreak,
+    lastDaily,
+  });
 }
 
 function formatUptime(uptimeSec: number): string {
@@ -141,20 +156,23 @@ function formatUptime(uptimeSec: number): string {
   return `${secs}s`;
 }
 
-export function formatAdminStatsCard(stats: {
-  usersCount: number;
-  pokemonsCount: number;
-  groupStats: GroupChatStats;
-  activeGroupEncounters: number;
-  activeArenaRooms: number | null;
-  metrics?: MetricsSnapshot | undefined;
-}): string {
+export function formatAdminStatsCard(
+  stats: {
+    usersCount: number;
+    pokemonsCount: number;
+    groupStats: GroupChatStats;
+    activeGroupEncounters: number;
+    activeArenaRooms: number | null;
+    metrics?: MetricsSnapshot | undefined;
+  },
+  locale: BotLocale = "en",
+): string {
   const activeGroups = Math.max(0, stats.groupStats.enabled - stats.groupStats.paused);
   const disabledGroups = Math.max(0, stats.groupStats.total - stats.groupStats.enabled);
   const arenaLine =
     stats.activeArenaRooms !== null
-      ? `• Active Arena Rooms: *${stats.activeArenaRooms}*\n`
-      : `• Active Arena Rooms: _Disabled (no WEBAPP\\_URL)_\n`;
+      ? t(locale, "admin.arenaRoomsEnabled", { count: stats.activeArenaRooms })
+      : t(locale, "admin.arenaRoomsDisabled");
 
   let telemetrySection = "";
   if (stats.metrics) {
@@ -164,22 +182,30 @@ export function formatAdminStatsCard(stats: {
         ? m.topCommands
             .map((c) => `/${escapeMarkdown(c.command)} (${c.count}, ~${c.avgMs}ms)`)
             .join(", ")
-        : "None yet";
-    telemetrySection =
-      `\n📈 *Session Telemetry* (uptime: ${formatUptime(m.uptimeSec)})\n` +
-      `• Commands: *${m.totalCommands}* | Errors: *${m.totalErrors}*\n` +
-      `• Top: ${topStr}\n` +
-      `• Catches: *${m.events["catch.success"]}* ok / ${m.events["catch.miss"]} miss / ${m.events["catch.flee"]} flee\n` +
-      `• Spawns: ${m.events.group_spawn} | Trades: ${m.events["trade.completed"]} | Battles: ${m.events["battle.finished"]}`;
+        : t(locale, "admin.noneYet");
+    telemetrySection = t(locale, "admin.telemetrySection", {
+      uptime: formatUptime(m.uptimeSec),
+      commands: m.totalCommands,
+      errors: m.totalErrors,
+      topStr,
+      catchOk: m.events["catch.success"],
+      catchMiss: m.events["catch.miss"],
+      catchFlee: m.events["catch.flee"],
+      spawns: m.events.group_spawn,
+      trades: m.events["trade.completed"],
+      battles: m.events["battle.finished"],
+    });
   }
 
-  return (
-    `📊 *Bot Admin Statistics*\n\n` +
-    `• Registered Trainers: *${stats.usersCount}*\n` +
-    `• Total Pokémon Owned: *${stats.pokemonsCount}*\n` +
-    `• Tracked Groups: *${stats.groupStats.total}* (🟢 ${activeGroups} active, ⏸️ ${stats.groupStats.paused} paused, 🔴 ${disabledGroups} disabled)\n` +
-    `• Live Group Encounters: *${stats.activeGroupEncounters}*\n` +
-    arenaLine +
-    telemetrySection
-  );
+  return t(locale, "admin.statsCard", {
+    usersCount: stats.usersCount,
+    pokemonsCount: stats.pokemonsCount,
+    totalGroups: stats.groupStats.total,
+    activeGroups,
+    pausedGroups: stats.groupStats.paused,
+    disabledGroups,
+    encounters: stats.activeGroupEncounters,
+    arenaLine,
+    telemetrySection,
+  });
 }
