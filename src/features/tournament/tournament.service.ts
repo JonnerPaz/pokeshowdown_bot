@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { BattleFormat, BattlePokemonStats } from "../../domain/battle/types.js";
+import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import {
@@ -10,6 +11,11 @@ import {
   type ArenaService,
 } from "../arena/arena.service.js";
 import type { ArenaRoom } from "../arena/arena.types.js";
+import {
+  hasTournamentReward,
+  TOURNAMENT_REWARDS,
+  type TournamentRewardConfig,
+} from "./tournament.rewards.js";
 import {
   TournamentError,
   type Tournament,
@@ -24,9 +30,13 @@ export const TOURNAMENT_MIN_PLAYERS = 4;
 
 export interface TournamentCallbacks {
   onLobbyUpdated?: ((tournament: Tournament) => Promise<void> | void) | undefined;
+  onTournamentStarted?: ((tournament: Tournament) => Promise<void> | void) | undefined;
   onRegistrationExpired?: ((tournament: Tournament) => Promise<void> | void) | undefined;
   onMatchReady?:
     ((tournament: Tournament, match: TournamentMatch) => Promise<void> | void) | undefined;
+  onPlayerUpNext?:
+    | ((tournament: Tournament, winnerId: number, nextRoundIndex: number) => Promise<void> | void)
+    | undefined;
   onMatchTimeoutNeedsAdmin?:
     ((tournament: Tournament, match: TournamentMatch) => Promise<void> | void) | undefined;
   onMatchFinished?:
@@ -37,6 +47,8 @@ export interface TournamentCallbacks {
 export interface TournamentServiceOptions {
   arena: ArenaService;
   battleService: Pick<ArenaBattlePort, "resolveBattlePokemon">;
+  userDataSource?: Pick<UserDataSource, "addBalls"> | undefined;
+  rewards?: Partial<Record<TournamentSize, TournamentRewardConfig>> | undefined;
   now?: (() => number) | undefined;
   rng?: (() => number) | undefined;
   registrationMs?: number | undefined;
@@ -55,6 +67,8 @@ export class TournamentService {
   private readonly activeByChat = new Map<number, string>();
   private readonly arena: ArenaService;
   private readonly battleService: Pick<ArenaBattlePort, "resolveBattlePokemon">;
+  private readonly userDataSource?: Pick<UserDataSource, "addBalls"> | undefined;
+  private readonly rewards: Record<TournamentSize, TournamentRewardConfig>;
   private readonly now: () => number;
   private readonly rng: () => number;
   private readonly registrationMs: number;
@@ -65,6 +79,11 @@ export class TournamentService {
   constructor(options: TournamentServiceOptions) {
     this.arena = options.arena;
     this.battleService = options.battleService;
+    this.userDataSource = options.userDataSource;
+    this.rewards = {
+      4: options.rewards?.[4] ?? TOURNAMENT_REWARDS[4],
+      8: options.rewards?.[8] ?? TOURNAMENT_REWARDS[8],
+    };
     this.now = options.now ?? Date.now;
     this.rng = options.rng ?? Math.random;
     this.registrationMs = options.registrationMs ?? TOURNAMENT_REGISTRATION_MS;
@@ -90,6 +109,19 @@ export class TournamentService {
       return null;
     }
     return tournament;
+  }
+
+  public listActiveTournaments(): Tournament[] {
+    const active: Tournament[] = [];
+    for (const [chatId, id] of this.activeByChat) {
+      const tournament = this.tournaments.get(id);
+      if (!tournament || tournament.status === "finished" || tournament.status === "cancelled") {
+        this.activeByChat.delete(chatId);
+        continue;
+      }
+      active.push(tournament);
+    }
+    return active;
   }
 
   public createTournament(options: {
@@ -134,6 +166,7 @@ export class TournamentService {
       players: [],
       rounds: [],
       championId: null,
+      championReward: null,
     };
 
     const timer = setTimeout(() => {
@@ -316,6 +349,19 @@ export class TournamentService {
     return tournament;
   }
 
+  public handleArenaBattleStarted(room: ArenaRoom): void {
+    if (!room.tournamentId) return;
+    const tournament = this.tournaments.get(room.tournamentId);
+    if (!tournament || tournament.status !== "in_progress") return;
+
+    const match = this.findMatchByRoomCode(tournament, room.code);
+    if (!match || match.status !== "ready") return;
+
+    match.status = "in_battle";
+    match.checkInDeadline = null;
+    this.clearCheckInTimer(match);
+  }
+
   public async handleArenaRoomFinished(room: ArenaRoom): Promise<void> {
     if (!room.tournamentId) return;
     const tournament = this.tournaments.get(room.tournamentId);
@@ -384,7 +430,7 @@ export class TournamentService {
     tournament.registrationTimer = null;
     const lockedCount = tournament.players.filter((p) => p.team !== null).length;
 
-    if (lockedCount < tournament.maxPlayers) {
+    if (lockedCount < TOURNAMENT_MIN_PLAYERS) {
       tournament.status = "cancelled";
       this.activeByChat.delete(tournament.chatId);
       await this.safeCallback(() => this.callbacks.onRegistrationExpired?.(tournament));
@@ -392,7 +438,8 @@ export class TournamentService {
     }
 
     try {
-      await this.startTournament(tournamentId);
+      const started = await this.startTournament(tournamentId);
+      await this.safeCallback(() => this.callbacks.onTournamentStarted?.(started));
     } catch (error) {
       this.logger.error("tournament auto-start on registration end failed", {
         error,
@@ -500,7 +547,14 @@ export class TournamentService {
 
     const currentRound = tournament.rounds[match.roundIndex];
     const roundComplete = currentRound?.every((m) => m.status === "finished") ?? false;
-    if (!roundComplete) return;
+    if (!roundComplete) {
+      if (nextRound) {
+        await this.safeCallback(() =>
+          this.callbacks.onPlayerUpNext?.(tournament, winnerId, match.roundIndex + 1),
+        );
+      }
+      return;
+    }
 
     if (nextRound) {
       await this.launchRound(tournament, match.roundIndex + 1);
@@ -510,6 +564,23 @@ export class TournamentService {
     tournament.status = "finished";
     tournament.championId = winnerId;
     this.activeByChat.delete(tournament.chatId);
+
+    const configuredReward = this.rewards[tournament.maxPlayers];
+    if (hasTournamentReward(configuredReward)) {
+      tournament.championReward = { ...configuredReward };
+      if (this.userDataSource) {
+        try {
+          await this.userDataSource.addBalls(winnerId, configuredReward);
+        } catch (error) {
+          this.logger.error("tournament champion reward grant failed", {
+            error,
+            tournamentId: tournament.id,
+            winnerId,
+          });
+        }
+      }
+    }
+
     await this.safeCallback(() => this.callbacks.onChampion?.(tournament));
   }
 

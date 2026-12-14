@@ -29,6 +29,8 @@ import {
   formatMatchFinishedGroup,
   formatMatchReadyDm,
   formatMatchReadyGroup,
+  formatPlayerUpNextDm,
+  formatTournamentBracket,
 } from "../features/tournament/tournament.format.js";
 import {
   createMatchDmKeyboard,
@@ -98,10 +100,16 @@ export class MainBot {
       turnTimeoutMs: options.turnTimeoutMs,
       generateAllowedUsername: options.generateAllowedUsername,
       donationConfig: options.donationConfig,
+      onBattleStarted: (room) => {
+        if (room.tournamentId) {
+          deps.tournamentService?.handleArenaBattleStarted(room);
+        }
+      },
       onBattleFinished: async (room) => {
         deps.metrics.recordEvent("battle.finished");
         if (room.tournamentId) {
           await deps.tournamentService?.handleArenaRoomFinished(room);
+          return;
         }
         if (room.chatId === null) return;
         const text = formatArenaBattleResult(room);
@@ -113,6 +121,13 @@ export class MainBot {
 
     if (deps.tournamentService) {
       deps.tournamentService.setCallbacks({
+        onTournamentStarted: async (tournament) => {
+          await this.bot.api
+            .sendMessage(tournament.chatId, formatTournamentBracket(tournament), {
+              parse_mode: "Markdown",
+            })
+            .catch(() => {});
+        },
         onRegistrationExpired: async (tournament) => {
           await this.bot.api
             .sendMessage(
@@ -161,6 +176,13 @@ export class MainBot {
         onMatchFinished: async (tournament, match) => {
           await this.bot.api
             .sendMessage(tournament.chatId, formatMatchFinishedGroup(tournament, match), {
+              parse_mode: "Markdown",
+            })
+            .catch(() => {});
+        },
+        onPlayerUpNext: async (tournament, winnerId, nextRoundIndex) => {
+          await this.bot.api
+            .sendMessage(winnerId, formatPlayerUpNextDm(tournament, nextRoundIndex), {
               parse_mode: "Markdown",
             })
             .catch(() => {});

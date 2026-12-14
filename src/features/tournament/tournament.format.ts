@@ -1,6 +1,7 @@
 import type { TeamPresetEntity } from "../../domain/entities/teamPreset.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
+import { formatTournamentRewardItems, hasTournamentReward } from "./tournament.rewards.js";
 import type { Tournament, TournamentMatch } from "./tournament.types.js";
 
 function playerLabel(tournament: Tournament, telegramId: number | null): string {
@@ -58,8 +59,11 @@ export function formatTournamentBracket(tournament: Tournament): string {
         const tag = match.finishReason === "walkover" ? " (walkover)" : "";
         return `• ${a} vs ${b} → ✅ *${winner}*${tag}`;
       }
+      if (match.status === "in_battle" && match.arenaRoomCode) {
+        return `• ${a} vs ${b} → ⚔️ In Battle (\`#${match.arenaRoomCode}\`)`;
+      }
       if (match.status === "ready" && match.arenaRoomCode) {
-        return `• ${a} vs ${b} → ⚔️ Room \`#${match.arenaRoomCode}\``;
+        return `• ${a} vs ${b} → ⏳ Check-in (\`#${match.arenaRoomCode}\`)`;
       }
       return `• ${a} vs ${b} → ⏳ Pending`;
     });
@@ -127,6 +131,41 @@ export function formatMatchReadyDm(
   );
 }
 
+export function formatDmCustomTeamPrompt(
+  tournament: Tournament,
+  user: UserEntity,
+  selectedIds: number[],
+  maxSize: number,
+): string {
+  const byId = new Map(user.party.map((p) => [p.id, p]));
+  const pickedList =
+    selectedIds.length === 0
+      ? "_None selected yet._"
+      : selectedIds
+          .map((id, idx) => {
+            const mon = byId.get(id);
+            const name = mon ? escapeMarkdown(mon.nickname ?? mon.name) : `#${id}`;
+            return `${idx + 1}. ${name}${idx === 0 ? " (Lead)" : ""}`;
+          })
+          .join("\n");
+
+  return (
+    `🎯 *Pick Your Tournament Team* (\`#${tournament.id}\` · ${tournament.format.toUpperCase()})\n` +
+    `Tap up to *${maxSize}* Pokémon from your active party (first picked is your lead):\n\n` +
+    `${pickedList}`
+  );
+}
+
+export function formatPlayerUpNextDm(tournament: Tournament, nextRoundIndex: number): string {
+  const title = roundTitle(nextRoundIndex, tournament.rounds.length);
+  const groupName = tournament.chatTitle ? escapeMarkdown(tournament.chatTitle) : "your group";
+  return (
+    `🔜 *You're Up Next!*\n` +
+    `You advanced to *${title}* in *${groupName}* (\`#${tournament.id}\`).\n\n` +
+    `Stay ready — you'll get your Arena match link here as soon as your opponent finishes their match!`
+  );
+}
+
 export function formatMatchFinishedGroup(tournament: Tournament, match: TournamentMatch): string {
   const winner = playerLabel(tournament, match.winnerId);
   const title = roundTitle(match.roundIndex, tournament.rounds.length);
@@ -136,9 +175,14 @@ export function formatMatchFinishedGroup(tournament: Tournament, match: Tourname
 
 export function formatChampionAnnouncement(tournament: Tournament): string {
   const champion = playerLabel(tournament, tournament.championId);
+  const rewardLine =
+    tournament.championReward && hasTournamentReward(tournament.championReward)
+      ? `\n🎁 *Champion Prize:* ${formatTournamentRewardItems(tournament.championReward)}\n`
+      : "\n";
   return (
     `👑 *TOURNAMENT CHAMPION!* 👑\n\n` +
-    `Congratulations to ${champion} for winning Tournament \`#${tournament.id}\` (${tournament.format.toUpperCase()})!\n\n` +
+    `Congratulations to ${champion} for winning Tournament \`#${tournament.id}\` (${tournament.format.toUpperCase()})!` +
+    `${rewardLine}\n` +
     formatTournamentBracket(tournament)
   );
 }

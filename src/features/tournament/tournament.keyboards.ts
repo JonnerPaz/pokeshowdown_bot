@@ -1,5 +1,6 @@
 import { InlineKeyboard } from "grammy";
 
+import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { TeamPresetEntity } from "../../domain/entities/teamPreset.entity.js";
 import type { Tournament, TournamentMatch } from "./tournament.types.js";
 
@@ -46,6 +47,36 @@ export function createDmTeamPickerKeyboard(
       `tny:dm:preset:${tournamentId}:${preset.id}`,
     );
   }
+  kb.row().text("🎯 Pick Custom Team", `tny:dm:pick:${tournamentId}`);
+  return kb;
+}
+
+export function createDmCustomTeamKeyboard(
+  tournamentId: string,
+  partyPokemons: PokemonEntity[],
+  selectedIds: number[],
+  maxSize: number,
+): InlineKeyboard {
+  const kb = new InlineKeyboard();
+  partyPokemons.forEach((mon, idx) => {
+    if (mon.id === null) return;
+    const order = selectedIds.indexOf(mon.id);
+    const prefix = order !== -1 ? `✅#${order + 1} ` : "";
+    const shiny = mon.isShiny ? " ✨" : "";
+    const label = mon.nickname ?? mon.name.charAt(0).toUpperCase() + mon.name.slice(1);
+    kb.text(`${prefix}${label}${shiny}`, `tny:dm:tog:${tournamentId}:${mon.id}`);
+    if (idx % 2 === 1) kb.row();
+  });
+
+  if (partyPokemons.length % 2 !== 0) kb.row();
+
+  if (selectedIds.length >= 1) {
+    kb.text(
+      `🔒 Lock Team (${selectedIds.length}/${maxSize})`,
+      `tny:dm:confirm:${tournamentId}`,
+    ).row();
+  }
+  kb.text("⬅️ Back", `tny:dm:back:${tournamentId}`);
   return kb;
 }
 

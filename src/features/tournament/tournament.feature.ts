@@ -11,11 +11,13 @@ import { isGroupChat } from "../common/chatHelper.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import {
+  formatDmCustomTeamPrompt,
   formatDmTeamDeclarationPrompt,
   formatTournamentBracket,
   formatTournamentLobby,
 } from "./tournament.format.js";
 import {
+  createDmCustomTeamKeyboard,
   createDmTeamPickerKeyboard,
   createTournamentLobbyKeyboard,
   createTournamentSetupKeyboard,
@@ -31,6 +33,8 @@ export interface TournamentFeatureDeps {
 }
 
 const ADMIN_ONLY_MESSAGE = "🚫 Only Telegram group administrators can manage group tournaments.";
+const CREATOR_ONLY_START_MESSAGE =
+  "🚫 Only the group admin who created this tournament can start it early.";
 
 async function isGroupAdmin(ctx: AppContext, chatId: number, userId: number): Promise<boolean> {
   try {
@@ -102,6 +106,7 @@ async function refreshGroupLobbyMessage(ctx: AppContext, tournament: Tournament)
 export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<AppContext> {
   const feature = new Composer<AppContext>();
   const commandGroup = new CommandGroup<AppContext>();
+  const customDrafts = new Map<string, number[]>();
 
   // Intercept `/start tourney_<id>` deep links in DM before authFeature's `/start`
   feature.command("start", async (ctx, next) => {
@@ -205,6 +210,10 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
       }
       if (!active) {
         await ctx.reply("There is no active tournament in registration.");
+        return;
+      }
+      if (active.creatorTelegramId !== userId) {
+        await ctx.reply(CREATOR_ONLY_START_MESSAGE);
         return;
       }
       try {
@@ -378,6 +387,12 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
       return;
     }
 
+    const existing = deps.tournamentService.getTournament(tournamentId);
+    if (existing && existing.creatorTelegramId !== userId) {
+      await ctx.answerCallbackQuery({ text: CREATOR_ONLY_START_MESSAGE, show_alert: true });
+      return;
+    }
+
     try {
       const started = await deps.tournamentService.startTournament(tournamentId);
       await ctx.answerCallbackQuery({ text: "🚀 Tournament started!" });
@@ -520,6 +535,155 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
         show_alert: true,
       });
     }
+  });
+
+  // DM: Open custom team picker
+  feature.callbackQuery(/^tny:dm:pick:([a-zA-Z0-9_-]+)$/, async (ctx) => {
+    const tournamentId = ctx.match[1]!;
+    const userId = ctx.from?.id;
+    if (!userId || !deps.tournamentService) return;
+
+    const tournament = deps.tournamentService.getTournament(tournamentId);
+    if (!tournament || tournament.status !== "registration") {
+      await ctx.answerCallbackQuery({ text: "Team declaration is closed.", show_alert: true });
+      return;
+    }
+
+    const user = await deps.userDataSource.findUserByTelegramId(userId);
+    if (!user || user.party.length === 0) {
+      await ctx.answerCallbackQuery({ text: "Your active party is empty!", show_alert: true });
+      return;
+    }
+
+    const draftKey = `${tournamentId}:${userId}`;
+    const selectedIds = customDrafts.get(draftKey) ?? [];
+    const maxSize = maxTeamSizeForFormat(tournament.format);
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(formatDmCustomTeamPrompt(tournament, user, selectedIds, maxSize), {
+        parse_mode: "Markdown",
+        reply_markup: createDmCustomTeamKeyboard(tournamentId, user.party, selectedIds, maxSize),
+      })
+      .catch(() => {});
+  });
+
+  // DM: Toggle a Pokémon in the custom team picker
+  feature.callbackQuery(/^tny:dm:tog:([a-zA-Z0-9_-]+):(\d+)$/, async (ctx) => {
+    const tournamentId = ctx.match[1]!;
+    const pokemonId = Number(ctx.match[2]);
+    const userId = ctx.from?.id;
+    if (!userId || !deps.tournamentService) return;
+
+    const tournament = deps.tournamentService.getTournament(tournamentId);
+    if (!tournament || tournament.status !== "registration") {
+      await ctx.answerCallbackQuery({ text: "Team declaration is closed.", show_alert: true });
+      return;
+    }
+
+    const user = await deps.userDataSource.findUserByTelegramId(userId);
+    if (!user) return;
+
+    const maxSize = maxTeamSizeForFormat(tournament.format);
+    const draftKey = `${tournamentId}:${userId}`;
+    const current = [...(customDrafts.get(draftKey) ?? [])];
+    const existingIdx = current.indexOf(pokemonId);
+
+    if (existingIdx !== -1) {
+      current.splice(existingIdx, 1);
+    } else if (current.length < maxSize) {
+      current.push(pokemonId);
+    } else {
+      await ctx.answerCallbackQuery({
+        text: `You can pick at most ${maxSize} Pokémon for ${tournament.format.toUpperCase()}.`,
+        show_alert: true,
+      });
+      return;
+    }
+
+    customDrafts.set(draftKey, current);
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(formatDmCustomTeamPrompt(tournament, user, current, maxSize), {
+        parse_mode: "Markdown",
+        reply_markup: createDmCustomTeamKeyboard(tournamentId, user.party, current, maxSize),
+      })
+      .catch(() => {});
+  });
+
+  // DM: Confirm & lock custom team selection
+  feature.callbackQuery(/^tny:dm:confirm:([a-zA-Z0-9_-]+)$/, async (ctx) => {
+    const tournamentId = ctx.match[1]!;
+    const userId = ctx.from?.id;
+    if (!userId || !deps.tournamentService) return;
+
+    const tournament = deps.tournamentService.getTournament(tournamentId);
+    if (!tournament) {
+      await ctx.answerCallbackQuery({ text: "Tournament not found or expired.", show_alert: true });
+      return;
+    }
+
+    const user = await deps.userDataSource.findUserByTelegramId(userId);
+    if (!user) return;
+
+    const draftKey = `${tournamentId}:${userId}`;
+    const selectedIds = customDrafts.get(draftKey) ?? [];
+    if (selectedIds.length === 0) {
+      await ctx.answerCallbackQuery({ text: "Select at least 1 Pokémon first!", show_alert: true });
+      return;
+    }
+
+    try {
+      const player = await deps.tournamentService.lockPlayerTeam(
+        tournamentId,
+        user,
+        selectedIds,
+        "Custom Selection",
+      );
+      customDrafts.delete(draftKey);
+      await ctx.answerCallbackQuery({ text: "🔒 Custom team locked!" });
+      await ctx
+        .editMessageText(
+          `🔒 *Team Locked!* (${escapeMarkdown(player.teamLabel ?? "Custom Selection")})\n\nYour ${selectedIds.length} Pokémon are frozen for Tournament \`#${tournament.id}\`. You'll be notified here when your match is ready.`,
+          { parse_mode: "Markdown", reply_markup: new InlineKeyboard() },
+        )
+        .catch(() => {});
+      await refreshGroupLobbyMessage(ctx, tournament);
+    } catch (err) {
+      await ctx.answerCallbackQuery({
+        text: err instanceof TournamentError ? err.message : "Failed to lock custom team.",
+        show_alert: true,
+      });
+    }
+  });
+
+  // DM: Back from custom team picker to main declaration menu
+  feature.callbackQuery(/^tny:dm:back:([a-zA-Z0-9_-]+)$/, async (ctx) => {
+    const tournamentId = ctx.match[1]!;
+    const userId = ctx.from?.id;
+    if (!userId || !deps.tournamentService) return;
+
+    const tournament = deps.tournamentService.getTournament(tournamentId);
+    if (!tournament || tournament.status !== "registration") {
+      await ctx.answerCallbackQuery({ text: "Team declaration is closed.", show_alert: true });
+      return;
+    }
+
+    const user = await deps.userDataSource.findUserByTelegramId(userId);
+    if (!user) return;
+
+    const presets =
+      deps.teamPresetDataSource && user.id !== null
+        ? await deps.teamPresetDataSource.findByUserId(user.id)
+        : [];
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(formatDmTeamDeclarationPrompt(tournament, user, presets), {
+        parse_mode: "Markdown",
+        reply_markup: createDmTeamPickerKeyboard(tournament.id, presets),
+      })
+      .catch(() => {});
   });
 
   // Group Admin: Walkover override for a stuck/no-show match

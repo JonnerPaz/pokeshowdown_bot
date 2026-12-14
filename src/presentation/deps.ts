@@ -62,6 +62,7 @@ export interface AppDepsOverrides {
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
   donationConfig?: DonationConfig | undefined;
+  onBattleStarted?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   onBattleFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
 }
 
@@ -91,6 +92,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
             ...(overrides.turnTimeoutMs !== undefined
               ? { turnTimeoutMs: overrides.turnTimeoutMs }
               : {}),
+            ...(overrides.onBattleStarted ? { onBattleStarted: overrides.onBattleStarted } : {}),
             ...(overrides.onBattleFinished ? { onFinished: overrides.onBattleFinished } : {}),
           })
         : null;
@@ -98,7 +100,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     overrides.tournamentService !== undefined
       ? overrides.tournamentService
       : arena
-        ? new TournamentService({ arena, battleService })
+        ? new TournamentService({ arena, battleService, userDataSource })
         : null;
 
   return {
