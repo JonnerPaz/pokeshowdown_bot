@@ -339,16 +339,29 @@ function renderRoom(state: AppState, t: Translator): string {
 function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string {
   const myId = myTelegramId(state);
   const isSpectator = !room.participants.some((participant) => participant.telegramId === myId);
+  const isTournament = room.tournamentId !== null;
   const me = isSpectator
     ? (room.participants[0] ?? null)
     : (room.participants.find((participant) => participant.telegramId === myId) ?? null);
   const rival = isSpectator
     ? (room.participants[1] ?? null)
     : (room.participants.find((participant) => participant.telegramId !== myId) ?? null);
-  const hint = room.participants.length < 2 ? t("waitingRival") : t("waitingPicks");
+  const hint = isTournament
+    ? t("tournamentLockedHint")
+    : room.participants.length < 2
+      ? t("waitingRival")
+      : t("waitingPicks");
 
-  const headerCard =
-    room.mode === "cpu"
+  const headerCard = isTournament
+    ? `<section class="rpg-box code-card">
+          <div class="code-strip">
+            <div>
+              <div class="room-code">${escapeHtml(room.code)}</div>
+              <p class="code-meta">${escapeHtml(t("tournamentBadge"))} · ${escapeHtml(room.format)}${isSpectator ? ` · ${escapeHtml(t("spectatorBadge"))}` : ""}</p>
+            </div>
+          </div>
+        </section>`
+    : room.mode === "cpu"
       ? `<section class="rpg-box code-card is-cpu">
           <p class="code-meta">${uiIcon("cpu", "tiny-icon")} ${escapeHtml(t("practiceCpuBadge"))} · ${escapeHtml(room.format)}</p>
         </section>`
@@ -377,7 +390,7 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
               <span class="slot-role">${escapeHtml(t("rival"))}</span>
               <p>${escapeHtml(t("waitingRival"))}</p>
               ${
-                !isSpectator && room.mode === "pvp"
+                !isSpectator && !isTournament && room.mode === "pvp"
                   ? `<button type="button" class="btn btn-small btn-cpu" data-command="switch-to-cpu" ${state.busy ? "disabled" : ""}>${uiIcon("cpu", "btn-icon")} ${escapeHtml(t("practiceCpu"))}</button>`
                   : ""
               }
@@ -385,7 +398,7 @@ function renderLobby(state: AppState, room: ArenaRoomDto, t: Translator): string
       }
     </section>
 
-    ${!isSpectator && state.profile ? renderPartyPicker(state, room, state.profile, t) : ""}
+    ${!isSpectator && !isTournament && state.profile ? renderPartyPicker(state, room, state.profile, t) : ""}
 
     <p class="muted center">${escapeHtml(hint)}</p>
 
@@ -1162,6 +1175,7 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
       ? renderVictoryRewards(room.result?.reward ?? null, t)
       : "";
 
+  const isTournament = room.tournamentId !== null;
   const rematchLabel = room.rematchCode ? t("rematchPending") : t("rematch");
 
   return `<section class="rpg-box result-card ${outcome}">
@@ -1172,10 +1186,11 @@ function renderFinished(state: AppState, room: ArenaRoomDto, t: Translator): str
       ${spotlight}
       ${rewardsPanel}
       ${recap}
+      ${isTournament ? `<p class="muted center">${escapeHtml(t("tournamentFinishedHint"))}</p>` : ""}
     </section>
     <div class="footer-actions">
-      ${!isSpectator && battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
-      ${!isSpectator ? `<button type="button" class="btn ${battle ? "btn-secondary" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>` : ""}
+      ${!isSpectator && !isTournament && battle ? `<button type="button" class="btn btn-primary btn-block" data-command="rematch" ${state.busy ? "disabled" : ""}>${escapeHtml(rematchLabel)}</button>` : ""}
+      ${!isSpectator && !isTournament ? `<button type="button" class="btn ${battle ? "btn-secondary" : "btn-primary"} btn-block" data-command="play-again" ${state.busy ? "disabled" : ""}>${escapeHtml(t("playAgain"))}</button>` : ""}
       <button type="button" class="btn btn-ghost btn-block" data-command="home">${escapeHtml(t("backHome"))}</button>
     </div>`;
 }

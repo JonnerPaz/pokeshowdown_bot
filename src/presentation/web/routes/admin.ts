@@ -7,6 +7,7 @@ import type { UserEntity } from "../../../domain/entities/users.entity.js";
 import type { ArenaService } from "../../../features/arena/arena.service.js";
 import { serializeRoom } from "../../../features/arena/arena.serializer.js";
 import { isAllowedDeveloperUsername } from "../../../features/common/stringHelper.js";
+import type { TournamentService } from "../../../features/tournament/tournament.service.js";
 import type { MetricsService } from "../../services/metrics.service.js";
 import type { RoomAuditService } from "../../services/roomAudit.service.js";
 import { sendApiError } from "../errors.js";
@@ -19,6 +20,7 @@ export interface AdminRouterOptions {
   metrics: MetricsService;
   roomAudit: RoomAuditService;
   arena: ArenaService | null;
+  tournamentService?: TournamentService | null | undefined;
   generateAllowedUsername?: string | null | undefined;
 }
 
@@ -67,6 +69,18 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
 
       const rooms = options.arena ? options.arena.listRooms().map(serializeRoom) : [];
       const activeRooms = rooms.filter((room) => room.status !== "finished");
+      const activeTournaments = options.tournamentService
+        ? options.tournamentService.listActiveTournaments().map((t) => ({
+            id: t.id,
+            chatId: String(t.chatId),
+            chatTitle: t.chatTitle,
+            format: t.format,
+            maxPlayers: t.maxPlayers,
+            playersCount: t.players.length,
+            lockedCount: t.players.filter((p) => p.team !== null).length,
+            status: t.status,
+          }))
+        : [];
 
       res.status(200).json({
         totals: {
@@ -76,6 +90,7 @@ export function createAdminRouter(options: AdminRouterOptions): Router {
         },
         metrics: options.metrics.getSnapshot(),
         rooms: activeRooms,
+        tournaments: activeTournaments,
         audit: {
           summary: options.roomAudit.getSummary(),
           events: options.roomAudit.getRecentEvents(50),
@@ -160,6 +175,7 @@ export function renderAdminDashboardHtml(): string {
         ["Pokémon", data.totals.pokemons],
         ["Groups", data.totals.groups.total + " (" + data.totals.groups.enabled + " active)"],
         ["Active Rooms", data.rooms.length],
+        ["Active Tournaments", (data.tournaments || []).length],
         ["Audit Warns (1h)", data.audit.summary.warnEventsLastHour],
       ].map(([l, v]) => "<div class='card'><div class='label'>" + l + "</div><div class='value'>" + v + "</div></div>").join("");
 
