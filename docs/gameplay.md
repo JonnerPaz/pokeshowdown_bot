@@ -10,6 +10,23 @@ The Arena is the only battle system. Use `/battle` to create a room, then open
 the Telegram Mini App to pick a Pokémon and fight. See [Mini App Arena](mini-app-arena.md)
 for the full rules and API.
 
+### Group Tournaments (`/tournament` · `/torneo`)
+
+Telegram group administrators can host single-elimination **4- or 8-player**
+tournaments (`3v3` or `6v6`), with strictly **1 active tournament per group**:
+
+- **5-minute registration:** Trainers join via inline buttons and lock their
+  team privately in DM (active party, saved `/team` preset, or custom pick).
+- **Start & seeding:** The creating admin can start early once at least 4 teams
+  are locked; otherwise the bracket auto-starts at timeout if 4+ teams are ready
+  (downscaling 8-player lobbies with 4–7 ready players to a 4-player bracket) or
+  cancels automatically.
+- **Match flow & prizes:** Players receive both group and DM notifications when
+  their match is ready or when advancing up next. Each match has a 3-minute
+  check-in timeout (automatic walkover if 1 player checked in, or admin walkover
+  override). Champion rewards are configurable in
+  `src/features/tournament/tournament.rewards.ts`.
+
 ## Wild encounters and catching
 
 ### Solo encounters

@@ -108,27 +108,29 @@ calls during battles).
   text input), animated floating reaction bubbles on the battle stage, and a
   show/hide toggle.
 
-## 11. Group Tournaments — Bracket 4 / 8 (Upcoming)
+## 11. Group Tournaments — Bracket 4 / 8 (Completed)
 
 - **Group-scoped admin governance:**
-  - Only **Telegram group administrators** (verified via Telegram chat admin
-    status) can create, start, or cancel a tournament in that group.
-  - Strictly **1 active tournament per group (`chatId`)**: creating a new
-    tournament is rejected while another is in registration or in progress in the
-    same chat.
+  - Only **Telegram group administrators** can create or cancel a tournament in
+    that group; **Start Early** is restricted strictly to the creating group
+    admin.
+  - Strictly **1 active tournament per group (`chatId`)**.
 - **Tournament rules & lifecycle (4 or 8 players, `3v3`/`6v6`):**
-  - **5-minute registration window:** Players join/leave via inline buttons; the
-    starting admin can begin early once the minimum player count is reached, or
-    the tournament auto-cancels if the timer expires without enough players.
-  - **Private team declaration & lock:** Participants must declare their team in
-    private chat with the bot (compatible with Phase 9 team presets); once
-    locked, teams remain fixed for the entire tournament so rivals cannot scout
-    in the group chat.
-  - **Dual notifications (group + DM):** Notify players both in the group chat
-    and via private message when their match is up next or ready to start.
-  - **Bracket execution & fairness:** Randomized seeding, automatic round
-    advancement from linked Arena rooms, no-show check-in timeout / admin
-    walkover override, and champion announcement.
+  - **5-minute registration window:** Players join/leave via inline buttons;
+    the starting admin can launch early once 4+ teams are locked, or the bracket
+    auto-starts (adjusting 8-player lobbies with 4–7 ready players to a 4-player
+    bracket) or cancels if fewer than 4 lock in.
+  - **Private team declaration & lock:** Participants lock their active party,
+    a saved Phase 9 preset, or a custom DM selection (`tny:dm:pick`); teams stay
+    frozen across all rounds and cannot be changed in the Mini App lobby.
+  - **Dual notifications (group + DM):** Players receive both group and DM
+    notifications when their match is ready or when advancing and waiting up
+    next.
+  - **Bracket execution, rewards & visibility:** Randomized seeding, automatic
+    `in_battle` tracking & round advancement from linked Arena rooms, 3-minute
+    check-in walkover / admin override, configurable champion rewards
+    (`src/features/tournament/tournament.rewards.ts`), tournament-aware Mini App
+    UI, and active tournament visibility in the Admin Web Panel.
 
 ## 12. Real PostgreSQL Integration Tests (Completed)
 

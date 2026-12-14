@@ -42,10 +42,11 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Battle and social
 
-| English   | Spanish         | Description                                                          |
-| :-------- | :-------------- | :------------------------------------------------------------------- |
-| `/battle` | `/batalla`      | Create a Battle Arena room and open the Mini App.                    |
-| `/trade`  | `/intercambiar` | Propose a trade in a group chat (supports `/trade <name>` shortcut). |
+| English       | Spanish         | Description                                                                                |
+| :------------ | :-------------- | :----------------------------------------------------------------------------------------- |
+| `/battle`     | `/batalla`      | Create a Battle Arena room and open the Mini App.                                          |
+| `/tournament` | `/torneo`       | Host or view a 4/8-player group bracket tournament (`status`, `start`, `cancel` in group). |
+| `/trade`      | `/intercambiar` | Propose a trade in a group chat (supports `/trade <name>` shortcut).                       |
 
 ### `/battle` behavior
 
