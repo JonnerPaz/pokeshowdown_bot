@@ -3,6 +3,7 @@ import type { UserEntity } from "../../domain/entities/users.entity.js";
 
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import { MAX_PKMN_PARTY } from "../../domain/data/constants.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import {
   type BatchReleasePlan,
   type BoxFilter,
@@ -10,7 +11,7 @@ import {
   hasActiveBoxFilter,
 } from "./pokemon.service.js";
 
-export function createCatchKeyboard(user?: UserEntity): InlineKeyboard {
+export function createCatchKeyboard(user?: UserEntity, locale: BotLocale = "en"): InlineKeyboard {
   const pokeCount = user ? ` (${user.pokeballs})` : "";
   const greatCount = user ? ` (${user.greatballs})` : "";
   const ultraCount = user ? ` (${user.ultraballs})` : "";
@@ -23,7 +24,7 @@ export function createCatchKeyboard(user?: UserEntity): InlineKeyboard {
     .text(`🟡 Ultra Ball${ultraCount}`, "catch:ultraball")
     .text(`🟣 Master Ball${masterCount}`, "catch:masterball")
     .row()
-    .text("🏃 Run", "catch:run");
+    .text(t(locale, "pokemon.btnRun"), "catch:run");
 }
 
 export function createGroupCatchKeyboard(encounterId: string): InlineKeyboard {
@@ -35,14 +36,21 @@ export function createGroupCatchKeyboard(encounterId: string): InlineKeyboard {
     .text("🟣 Master Ball", `gcatch:${encounterId}:masterball`);
 }
 
-export function createTradeInviteKeyboard(tradeId: string): InlineKeyboard {
-  return new InlineKeyboard().text("Accept", `trade-accept:${tradeId}`);
+export function createTradeInviteKeyboard(
+  tradeId: string,
+  locale: BotLocale = "en",
+): InlineKeyboard {
+  return new InlineKeyboard().text(t(locale, "pokemon.btnAccept"), `trade-accept:${tradeId}`);
 }
 
-export function createTradeConfirmKeyboard(tradeId: string, trainerId: number): InlineKeyboard {
+export function createTradeConfirmKeyboard(
+  tradeId: string,
+  trainerId: number,
+  locale: BotLocale = "en",
+): InlineKeyboard {
   return new InlineKeyboard()
-    .text("Accept", `trade-confirm:${tradeId}:${trainerId}`)
-    .text("Reject", `trade-reject:${tradeId}:${trainerId}`);
+    .text(t(locale, "pokemon.btnAccept"), `trade-confirm:${tradeId}:${trainerId}`)
+    .text(t(locale, "pokemon.btnReject"), `trade-reject:${tradeId}:${trainerId}`);
 }
 
 export function createPokemonCarouselKeyboard(
@@ -51,6 +59,7 @@ export function createPokemonCarouselKeyboard(
   viewMode: "party" | "box" = "party",
   filter?: BoxFilter,
   filteredList?: PokemonEntity[],
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const activeFilter = filter ?? {};
@@ -77,9 +86,9 @@ export function createPokemonCarouselKeyboard(
       ? `pkmn:b:nav:${nextIndex}:${filterToken}:${userId}`
       : `pkmn:nav:${viewMode}:${nextIndex}:${userId}`;
     keyboard
-      .text("◀ Prev", prevCallback)
+      .text(t(locale, "pokemon.btnPrev"), prevCallback)
       .text(`${currentIndex + 1} / ${total}`, "pkmn:noop")
-      .text("Next ▶", nextCallback)
+      .text(t(locale, "pokemon.btnNext"), nextCallback)
       .row();
   }
 
@@ -87,10 +96,10 @@ export function createPokemonCarouselKeyboard(
   if (currentPokemon && currentPokemon.id !== null) {
     const isBuddy = user.buddyPokemonId === currentPokemon.id;
     if (isBuddy) {
-      keyboard.text("⭐ Active Buddy", "pkmn:noop");
+      keyboard.text(t(locale, "pokemon.btnActiveBuddy"), "pkmn:noop");
     } else {
       keyboard.text(
-        "⭐ Set as Buddy",
+        t(locale, "pokemon.btnSetBuddy"),
         `pkmn:buddy:${currentPokemon.id}:${currentIndex}:${viewMode}:${userId}`,
       );
     }
@@ -98,20 +107,29 @@ export function createPokemonCarouselKeyboard(
     if (viewMode === "party") {
       // Can deposit if party has > 1 member
       if (user.party.length > 1) {
-        keyboard.text("⬇️ Send to Box", `pkmn:deposit:${currentPokemon.id}:${userId}`);
+        keyboard.text(
+          t(locale, "pokemon.btnSendToBox"),
+          `pkmn:deposit:${currentPokemon.id}:${userId}`,
+        );
       }
     } else {
       // In box: withdraw or swap
       if (user.party.length < MAX_PKMN_PARTY) {
-        keyboard.text("⬆️ Move to Party", `pkmn:withdraw:${currentPokemon.id}:${userId}`);
+        keyboard.text(
+          t(locale, "pokemon.btnMoveToParty"),
+          `pkmn:withdraw:${currentPokemon.id}:${userId}`,
+        );
       } else {
-        keyboard.text("🔄 Swap with Party", `pkmn:swap:pick:${currentPokemon.id}:${userId}`);
+        keyboard.text(
+          t(locale, "pokemon.btnSwapParty"),
+          `pkmn:swap:pick:${currentPokemon.id}:${userId}`,
+        );
       }
     }
 
     if (user.pokemons.length > 1) {
       keyboard.text(
-        "👋 Release",
+        t(locale, "pokemon.btnRelease"),
         `pkmn:rel:ask:${currentPokemon.id}:${currentIndex}:${viewMode}:${userId}`,
       );
     }
@@ -123,38 +141,54 @@ export function createPokemonCarouselKeyboard(
   if (viewMode === "party") {
     if (user.box.length > 0) {
       keyboard
-        .text(`📦 View Storage Box (${user.box.length})`, `pkmn:switch:box:0:${userId}`)
+        .text(
+          t(locale, "pokemon.btnViewBox", { count: user.box.length }),
+          `pkmn:switch:box:0:${userId}`,
+        )
         .row();
     }
-    keyboard.text("📋 View Party Roster", `pkmn:roster:${currentIndex}:${userId}`);
+    keyboard.text(t(locale, "pokemon.btnViewRoster"), `pkmn:roster:${currentIndex}:${userId}`);
   } else {
     keyboard.text(
-      `🎒 View Battle Party (${user.party.length}/${MAX_PKMN_PARTY})`,
+      t(locale, "pokemon.btnViewParty", { count: user.party.length, max: MAX_PKMN_PARTY }),
       `pkmn:switch:party:0:${userId}`,
     );
 
     keyboard.row();
     keyboard
       .text(
-        activeFilter.shiny === true ? "✨ Shiny: ON" : "✨ Shiny Only",
+        activeFilter.shiny === true
+          ? t(locale, "pokemon.btnShinyOn")
+          : t(locale, "pokemon.btnShinyOnly"),
         `pkmn:b:sh:${filterToken}:${userId}`,
       )
       .text(
-        activeFilter.type ? `🏷️ ${activeFilter.type.toUpperCase()}` : "🏷️ Filter Type",
+        activeFilter.type
+          ? `🏷️ ${activeFilter.type.toUpperCase()}`
+          : t(locale, "pokemon.btnFilterType"),
         `pkmn:b:types:${filterToken}:${userId}`,
       );
     if (isFiltered) {
-      keyboard.text("🔄 Reset", `pkmn:b:clr:${userId}`);
+      keyboard.text(t(locale, "pokemon.btnReset"), `pkmn:b:clr:${userId}`);
     }
     if (total > 0 && user.pokemons.length > 1) {
-      keyboard.row().text(`🧹 Batch Release (${total})`, `pkmn:b:rel:${filterToken}:${userId}`);
+      keyboard
+        .row()
+        .text(
+          t(locale, "pokemon.btnBatchRelease", { count: total }),
+          `pkmn:b:rel:${filterToken}:${userId}`,
+        );
     }
   }
 
   return keyboard;
 }
 
-export function createPartyRosterKeyboard(user: UserEntity, currentIndex: number): InlineKeyboard {
+export function createPartyRosterKeyboard(
+  user: UserEntity,
+  currentIndex: number,
+  locale: BotLocale = "en",
+): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const userId = String(user.telegramId);
   const partyList = user.party.length > 0 ? user.party : user.pokemons;
@@ -173,7 +207,7 @@ export function createPartyRosterKeyboard(user: UserEntity, currentIndex: number
     keyboard.row();
   }
 
-  keyboard.text("🖼️ Back to Carousel", `pkmn:nav:party:${currentIndex}:${userId}`);
+  keyboard.text(t(locale, "pokemon.btnBackCarousel"), `pkmn:nav:party:${currentIndex}:${userId}`);
   return keyboard;
 }
 
@@ -181,6 +215,7 @@ export function createSwapPartyKeyboard(
   boxPokemonId: number,
   partyPokemons: PokemonEntity[],
   userId: string,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   partyPokemons.forEach((p, idx) => {
@@ -195,13 +230,16 @@ export function createSwapPartyKeyboard(
     keyboard.row();
   }
 
-  keyboard.text("❌ Cancel", `pkmn:switch:box:0:${userId}`);
+  keyboard.text(t(locale, "pokemon.btnCancelEmoji"), `pkmn:switch:box:0:${userId}`);
   return keyboard;
 }
 
 export type ReleaseOrigin = "party" | "box" | "list";
 
-export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
+export function createReleasePickKeyboard(
+  user: UserEntity,
+  locale: BotLocale = "en",
+): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const userId = String(user.telegramId);
 
@@ -210,7 +248,7 @@ export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
     const star = isBuddy ? " ⭐" : "";
     const shiny = p.isShiny ? " ✨" : "";
     const pName = p.nickname ?? p.name.charAt(0).toUpperCase() + p.name.slice(1);
-    const boxTag = !p.isInParty ? " [Box]" : "";
+    const boxTag = !p.isInParty ? t(locale, "pokemon.boxTag") : "";
     keyboard.text(
       `${idx + 1}. ${pName}${shiny}${star}${boxTag}`,
       `pkmn:rel:ask:${p.id}:0:list:${userId}`,
@@ -224,7 +262,7 @@ export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
     keyboard.row();
   }
 
-  keyboard.text("❌ Cancel", `pkmn:rel:cancel:${userId}`);
+  keyboard.text(t(locale, "pokemon.btnCancelEmoji"), `pkmn:rel:cancel:${userId}`);
   return keyboard;
 }
 
@@ -233,26 +271,31 @@ export function createReleaseConfirmKeyboard(
   currentIndex: number,
   viewMode: ReleaseOrigin,
   userId: string,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const cancelCallback =
     viewMode === "list"
       ? `pkmn:rel:cancel:${userId}`
       : `pkmn:nav:${viewMode}:${currentIndex}:${userId}`;
   return new InlineKeyboard()
-    .text("✅ Confirm Release", `pkmn:rel:do:${pokemonId}:${currentIndex}:${viewMode}:${userId}`)
-    .text("❌ Cancel", cancelCallback);
+    .text(
+      t(locale, "pokemon.btnConfirmRelease"),
+      `pkmn:rel:do:${pokemonId}:${currentIndex}:${viewMode}:${userId}`,
+    )
+    .text(t(locale, "pokemon.btnCancelEmoji"), cancelCallback);
 }
 
 export function createBoxTypePickerKeyboard(
   user: UserEntity,
   currentFilter: BoxFilter,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const userId = String(user.telegramId);
   const filterToken = encodeBoxFilter(currentFilter);
 
   const uniqueTypes = Array.from(
-    new Set(user.box.flatMap((p) => p.types.map((t) => t.toLowerCase()))),
+    new Set(user.box.flatMap((p) => p.types.map((tName) => tName.toLowerCase()))),
   ).sort();
 
   uniqueTypes.forEach((typeName, idx) => {
@@ -269,9 +312,9 @@ export function createBoxTypePickerKeyboard(
   }
 
   if (currentFilter.type) {
-    keyboard.text("🌐 All Types", `pkmn:b:type::${filterToken}:${userId}`);
+    keyboard.text(t(locale, "pokemon.btnAllTypes"), `pkmn:b:type::${filterToken}:${userId}`);
   }
-  keyboard.text("⬅️ Back to Box", `pkmn:b:nav:0:${filterToken}:${userId}`);
+  keyboard.text(t(locale, "pokemon.btnBackBox"), `pkmn:b:nav:0:${filterToken}:${userId}`);
   return keyboard;
 }
 
@@ -280,6 +323,7 @@ export function createBatchReleaseKeyboard(
   filter: BoxFilter,
   includeShinies: boolean,
   userId: string,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const filterToken = encodeBoxFilter(filter);
@@ -287,7 +331,7 @@ export function createBatchReleaseKeyboard(
   if (plan.releasable.length > 0) {
     const mode = includeShinies ? "all" : "safe";
     keyboard.text(
-      `✅ Confirm Release (${plan.releasable.length})`,
+      t(locale, "pokemon.btnConfirmBatchRelease", { count: plan.releasable.length }),
       `pkmn:b:reldo:${mode}:${filterToken}:${userId}`,
     );
   }
@@ -296,11 +340,11 @@ export function createBatchReleaseKeyboard(
     keyboard
       .row()
       .text(
-        `✨⚠️ Include Shinies (+${plan.skippedShinies.length})`,
+        t(locale, "pokemon.btnIncludeShinies", { count: plan.skippedShinies.length }),
         `pkmn:b:relall:${filterToken}:${userId}`,
       );
   }
 
-  keyboard.row().text("❌ Cancel", `pkmn:b:nav:0:${filterToken}:${userId}`);
+  keyboard.row().text(t(locale, "pokemon.btnCancelEmoji"), `pkmn:b:nav:0:${filterToken}:${userId}`);
   return keyboard;
 }

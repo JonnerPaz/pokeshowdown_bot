@@ -8,6 +8,7 @@ import {
   type TeamPresetEntity,
 } from "../../domain/entities/teamPreset.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
 export type ParsedTeamCommand =
@@ -18,7 +19,7 @@ export type ParsedTeamCommand =
   | { action: "delete"; target: string }
   | { action: "error"; message: string };
 
-export function parseTeamCommand(rawText: string): ParsedTeamCommand {
+export function parseTeamCommand(rawText: string, locale: BotLocale = "en"): ParsedTeamCommand {
   const parts = rawText.trim().split(/\s+/).slice(1);
   if (parts.length === 0) {
     return { action: "list" };
@@ -31,7 +32,7 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
     if (rest.length === 0) {
       return {
         action: "error",
-        message: "Please provide a preset name: `/team save <name> [3v3|6v6]`",
+        message: t(locale, "team.saveNeedName"),
       };
     }
 
@@ -47,13 +48,13 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
     if (!name) {
       return {
         action: "error",
-        message: "Please provide a preset name: `/team save <name> [3v3|6v6]`",
+        message: t(locale, "team.saveNeedName"),
       };
     }
     if (name.length > MAX_PRESET_NAME_LENGTH) {
       return {
         action: "error",
-        message: `Preset name must be ${MAX_PRESET_NAME_LENGTH} characters or fewer.`,
+        message: t(locale, "team.nameTooLong", { max: MAX_PRESET_NAME_LENGTH }),
       };
     }
     return { action: "save", name, format };
@@ -62,7 +63,7 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
   if (sub === "load" || sub === "cargar") {
     const target = rest.join(" ").trim();
     if (!target) {
-      return { action: "error", message: "Usage: `/team load <name|#>`" };
+      return { action: "error", message: t(locale, "team.loadUsage") };
     }
     return { action: "load", target };
   }
@@ -70,7 +71,7 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
   if (sub === "delete" || sub === "del" || sub === "eliminar" || sub === "borrar") {
     const target = rest.join(" ").trim();
     if (!target) {
-      return { action: "error", message: "Usage: `/team delete <name|#>`" };
+      return { action: "error", message: t(locale, "team.deleteUsage") };
     }
     return { action: "delete", target };
   }
@@ -82,26 +83,26 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
       const target = left.trim();
       const newName = right.trim();
       if (!target || !newName) {
-        return { action: "error", message: "Usage: `/team rename <old_name|#> -> <new_name>`" };
+        return { action: "error", message: t(locale, "team.renameArrowUsage") };
       }
       if (newName.length > MAX_PRESET_NAME_LENGTH) {
         return {
           action: "error",
-          message: `Preset name must be ${MAX_PRESET_NAME_LENGTH} characters or fewer.`,
+          message: t(locale, "team.nameTooLong", { max: MAX_PRESET_NAME_LENGTH }),
         };
       }
       return { action: "rename", target, newName };
     }
 
     if (rest.length < 2) {
-      return { action: "error", message: "Usage: `/team rename <old_name|#> <new_name>`" };
+      return { action: "error", message: t(locale, "team.renameUsage") };
     }
     const target = rest[0]!;
     const newName = rest.slice(1).join(" ").trim();
     if (newName.length > MAX_PRESET_NAME_LENGTH) {
       return {
         action: "error",
-        message: `Preset name must be ${MAX_PRESET_NAME_LENGTH} characters or fewer.`,
+        message: t(locale, "team.nameTooLong", { max: MAX_PRESET_NAME_LENGTH }),
       };
     }
     return { action: "rename", target, newName };
@@ -109,8 +110,7 @@ export function parseTeamCommand(rawText: string): ParsedTeamCommand {
 
   return {
     action: "error",
-    message:
-      "Unknown `/team` subcommand. Use `/team`, `/team save <name>`, `/team load <name|#>`, `/team rename <old|#> <new>`, or `/team delete <name|#>`. ",
+    message: t(locale, "team.unknownSub"),
   };
 }
 
@@ -133,6 +133,7 @@ export function formatTeamPresetsMessage(
   user: UserEntity,
   presets: TeamPresetEntity[],
   statusLine?: string,
+  locale: BotLocale = "en",
 ): string {
   const party = user.party.length > 0 ? user.party : user.pokemons.slice(0, MAX_PKMN_PARTY);
   const partyNames = party.map((p) => {
@@ -146,38 +147,42 @@ export function formatTeamPresetsMessage(
       .map((id) => pokemonById.get(id))
       .filter((p): p is NonNullable<typeof p> => Boolean(p))
       .map((p) => escapeMarkdown(p.nickname ?? p.name.charAt(0).toUpperCase() + p.name.slice(1)));
-    const memberStr = members.length > 0 ? members.join(", ") : "_No available Pokémon_";
+    const memberStr =
+      members.length > 0 ? members.join(", ") : t(locale, "team.noAvailablePokemon");
     return `${idx + 1}. *${escapeMarkdown(preset.name)}* [${preset.format}] — ${memberStr}`;
   });
 
   const presetsSection =
     presetLines.length > 0
       ? presetLines.join("\n")
-      : `_No saved presets yet (0/${MAX_TEAM_PRESETS})._`;
+      : t(locale, "team.noSavedPresets", { max: MAX_TEAM_PRESETS });
 
   const footer = statusLine ? `\n\n${statusLine}` : "";
 
-  return (
-    `⚔️ *Battle Team Presets (${presets.length}/${MAX_TEAM_PRESETS})*\n\n` +
-    `🎒 *Active Party (${party.length}/${MAX_PKMN_PARTY}):*\n${partyNames.join(", ") || "Empty"}\n\n` +
-    `📋 *Saved Presets:*\n${presetsSection}\n\n` +
-    `*Commands:*\n` +
-    `• \`/team save <name> [3v3|6v6]\`\n` +
-    `• \`/team load <name|#>\`\n` +
-    `• \`/team rename <name|#> <new_name>\`\n` +
-    `• \`/team delete <name|#>\`${footer}`
-  );
+  return t(locale, "team.listMessage", {
+    count: presets.length,
+    maxPresets: MAX_TEAM_PRESETS,
+    partyCount: party.length,
+    maxParty: MAX_PKMN_PARTY,
+    partyNames: partyNames.join(", ") || t(locale, "team.empty"),
+    presetsSection,
+    footer,
+  });
 }
 
 export function createTeamPresetsKeyboard(
   presets: TeamPresetEntity[],
   userId: string,
+  locale: BotLocale = "en",
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   for (const preset of presets) {
     if (preset.id === null) continue;
     keyboard
-      .text(`📥 Load ${preset.name}`, `pkmn:team:load:${preset.id}:${userId}`)
+      .text(
+        t(locale, "team.btnLoad", { name: preset.name }),
+        `pkmn:team:load:${preset.id}:${userId}`,
+      )
       .text("🗑️", `pkmn:team:del:${preset.id}:${userId}`)
       .row();
   }

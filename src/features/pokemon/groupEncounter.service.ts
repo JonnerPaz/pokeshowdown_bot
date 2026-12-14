@@ -18,6 +18,7 @@ import {
   MEMORY_PRUNE_INTERVAL,
 } from "../../domain/data/constants.js";
 import type { MetricsService } from "../../presentation/services/metrics.service.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import { executeCatchAttempt, getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
@@ -324,10 +325,11 @@ export class GroupEncounterService {
   ): Promise<void> {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     if (deps.rateLimiter && !deps.rateLimiter.isAllowed(userId, "catch")) {
       await ctx.answerCallbackQuery({
-        text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
+        text: t(locale, "pokemon.catchRateLimitedAlert"),
         show_alert: true,
       });
       return;
@@ -336,7 +338,7 @@ export class GroupEncounterService {
     const encounter = this.activeEncounters.get(encounterId);
     if (!encounter || encounter.isResolved) {
       await ctx.answerCallbackQuery({
-        text: "This Pokémon was already caught or fled!",
+        text: t(locale, "pokemon.groupAlreadyCaughtAlert"),
         show_alert: true,
       });
       return;
@@ -346,7 +348,7 @@ export class GroupEncounterService {
     // concurrent taps can never both enter the critical section.
     if (encounter.isBusy) {
       await ctx.answerCallbackQuery({
-        text: "Someone is already throwing a Pokéball — try again in a moment!",
+        text: t(locale, "pokemon.groupBusyAlert"),
         show_alert: true,
       });
       return;
@@ -357,7 +359,7 @@ export class GroupEncounterService {
       const user = await deps.userDataSource.findUserByTelegramId(userId);
       if (!user) {
         await ctx.answerCallbackQuery({
-          text: "You must register first with /register to catch Pokémon!",
+          text: t(locale, "pokemon.groupRegisterFirstAlert"),
           show_alert: true,
         });
         return;
@@ -404,7 +406,7 @@ export class GroupEncounterService {
 
       if (result.status === "rate_limited") {
         await ctx.answerCallbackQuery({
-          text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
+          text: t(locale, "pokemon.catchRateLimitedAlert"),
           show_alert: true,
         });
         return;
@@ -412,7 +414,7 @@ export class GroupEncounterService {
 
       if (result.status === "resolved") {
         await ctx.answerCallbackQuery({
-          text: "Too late! Someone else just caught or scared it away!",
+          text: t(locale, "pokemon.groupTooLateAlert"),
           show_alert: true,
         });
         return;
@@ -420,7 +422,7 @@ export class GroupEncounterService {
 
       if (result.status === "no_balls") {
         await ctx.answerCallbackQuery({
-          text: `You don't have any ${ballConfig.name}s left! Check /bag or /daily.`,
+          text: t(locale, "pokemon.groupNoBallsAlert", { ballName: ballConfig.name }),
           show_alert: true,
         });
         return;
@@ -432,9 +434,20 @@ export class GroupEncounterService {
           : result.isInParty
             ? ` (Added to party: ${result.partySize}/${MAX_PKMN_PARTY})`
             : " (Sent to PC Storage Box 📦)";
+        const localizedDestination = result.stacked
+          ? ""
+          : result.isInParty
+            ? t(locale, "pokemon.groupDestParty", {
+                partySize: result.partySize ?? 1,
+                maxParty: MAX_PKMN_PARTY,
+              })
+            : t(locale, "pokemon.groupDestBox");
 
         await ctx.answerCallbackQuery({
-          text: `🎉 Gotcha! You caught ${encounter.pokemon.name}!${destinationNotice}`,
+          text: t(locale, "pokemon.groupCaughtAlert", {
+            name: encounter.pokemon.name,
+            destination: localizedDestination,
+          }),
         });
 
         const username = escapeMarkdown(user.username);
@@ -459,7 +472,7 @@ export class GroupEncounterService {
 
       if (result.status === "fled") {
         await ctx.answerCallbackQuery({
-          text: "💥 It broke free and fled into the wild! 💨",
+          text: t(locale, "pokemon.groupFledAlert"),
           show_alert: true,
         });
 
@@ -483,7 +496,10 @@ export class GroupEncounterService {
       }
 
       await ctx.answerCallbackQuery({
-        text: `💥 Oh no! ${encounter.pokemon.name} broke free from the ${ballConfig.name}! Throw again!`,
+        text: t(locale, "pokemon.groupMissedAlert", {
+          name: encounter.pokemon.name,
+          ballName: ballConfig.name,
+        }),
       });
     } finally {
       if (!encounter.isResolved) {
