@@ -106,6 +106,8 @@ export interface ArenaServiceOptions {
   /** Set to 0 to disable the background sweeper (tests). */
   sweepIntervalMs?: number | undefined;
   logger?: Pick<Console, "error" | "warn"> | undefined;
+  /** Invoked once after a room transitions from lobby to active battle. */
+  onBattleStarted?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   /** Invoked once after a running battle transitions to finished. */
   onFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
 }
@@ -123,6 +125,7 @@ export class ArenaService {
   private readonly now: () => number;
   private readonly turnTimeoutMs: number;
   private readonly logger: Pick<Console, "error" | "warn">;
+  private readonly onBattleStarted?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   private readonly onFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   private sweepTimer: NodeJS.Timeout | null = null;
 
@@ -145,6 +148,9 @@ export class ArenaService {
     if (!room) return null;
 
     this.clearTurnTimer(room);
+    for (const participant of room.participants) {
+      this.store.release(participant.telegramId, room.code);
+    }
     if (room.status !== "finished") {
       room.status = "finished";
       room.finishReason = "abandoned";
@@ -162,6 +168,7 @@ export class ArenaService {
     this.now = options.now ?? Date.now;
     this.turnTimeoutMs = options.turnTimeoutMs ?? ARENA_DEFAULT_TURN_TIMEOUT_MS;
     this.logger = options.logger ?? console;
+    this.onBattleStarted = options.onBattleStarted;
     this.onFinished = options.onFinished;
 
     const sweepIntervalMs = options.sweepIntervalMs ?? ARENA_SWEEP_INTERVAL_MS;
@@ -621,6 +628,11 @@ export class ArenaService {
       },
     );
     this.armTurnTimer(room);
+    if (this.onBattleStarted) {
+      Promise.resolve(this.onBattleStarted(room)).catch((error: unknown) => {
+        this.logger.error("arena onBattleStarted callback failed", { error, code: room.code });
+      });
+    }
   }
 
   public async submitAction(
