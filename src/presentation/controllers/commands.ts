@@ -232,6 +232,16 @@ export const userCommands = {
       description: "Ver o activar/desactivar apariciones periodicas en este grupo",
     },
   },
+  GROUP_SETTINGS: {
+    [LanguageCodes.English]: {
+      command: "settings",
+      description: "Configure bot settings for this group (admins only)",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "configuracion",
+      description: "Configura las opciones del bot en este grupo (solo admins)",
+    },
+  },
   DONATE: {
     [LanguageCodes.English]: {
       command: "donate",

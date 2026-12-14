@@ -255,7 +255,7 @@ export const ES_BATTLE_MESSAGES: Record<BattleMessageKey, string> = {
     "Avanzaste a *{title}* en *{groupName}* (`#{id}`).\n\n" +
     "Prepárate: recibirás aquí el enlace de la Arena en cuanto tu rival termine su combate.",
   "tournament.walkoverSuffix": " por walkover",
-  "tournament.matchFinishedGroup": "✅ {title}: *¡{winner}* avanza{suffix}!",
+  "tournament.matchFinishedGroup": "✅ {title}: ¡*{winner}* avanza{suffix}!",
   "tournament.championPrizeLine": "\n🎁 *Premio de campeón:* {items}\n",
   "tournament.championAnnouncement":
     "👑 *¡CAMPEÓN DEL TORNEO!* 👑\n\n" +

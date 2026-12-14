@@ -338,10 +338,10 @@ export function createAdminFeature(deps: AdminFeatureDeps): Composer<AppContext>
       }
 
       const enList = getAdminCommands("en")
-        .map((c) => `/${c.command} — ${c.description}`)
+        .map((c) => `\`/${c.command}\` — ${c.description}`)
         .join("\n");
       const esList = getAdminCommands("es")
-        .map((c) => `/${c.command} — ${c.description}`)
+        .map((c) => `\`/${c.command}\` — ${c.description}`)
         .join("\n");
 
       const msg = t(locale, "admin.helpCard", { enList, esList });

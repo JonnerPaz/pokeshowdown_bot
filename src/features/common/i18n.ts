@@ -5,6 +5,7 @@ import { EN_BATTLE_MESSAGES, ES_BATTLE_MESSAGES } from "./i18n/battle.js";
 import { EN_CORE_MESSAGES, ES_CORE_MESSAGES } from "./i18n/core.js";
 import { EN_ECONOMY_MESSAGES, ES_ECONOMY_MESSAGES } from "./i18n/economy.js";
 import { EN_POKEMON_MESSAGES, ES_POKEMON_MESSAGES } from "./i18n/pokemon.js";
+import { EN_SETTINGS_MESSAGES, ES_SETTINGS_MESSAGES } from "./i18n/settings.js";
 
 export type BotLocale = "en" | "es";
 
@@ -14,6 +15,7 @@ export const EN_MESSAGES = {
   ...EN_BATTLE_MESSAGES,
   ...EN_POKEMON_MESSAGES,
   ...EN_ADMIN_MESSAGES,
+  ...EN_SETTINGS_MESSAGES,
 } as const;
 
 export type MessageKey = keyof typeof EN_MESSAGES;
@@ -24,6 +26,7 @@ export const ES_MESSAGES: Record<MessageKey, string> = {
   ...ES_BATTLE_MESSAGES,
   ...ES_POKEMON_MESSAGES,
   ...ES_ADMIN_MESSAGES,
+  ...ES_SETTINGS_MESSAGES,
 };
 
 const ENGLISH_COMMANDS = new Set(
@@ -37,13 +40,19 @@ export const SPANISH_ONLY_COMMANDS = new Set(
 );
 
 export type LocaleSource =
-  BotLocale | string | Pick<AppContext, "from" | "message"> | null | undefined;
+  BotLocale | string | Pick<AppContext, "from" | "message" | "groupLocale"> | null | undefined;
 
 export function resolveLocale(source?: LocaleSource): BotLocale {
   if (!source) return "en";
   if (source === "en" || source === "es") return source;
   if (typeof source === "string") {
     return source.toLowerCase().startsWith("es") ? "es" : "en";
+  }
+
+  // Group-level language override (Option A): when an admin pins a group's
+  // language to "en" or "es", all bot messages in that group use it.
+  if (source.groupLocale === "en" || source.groupLocale === "es") {
+    return source.groupLocale;
   }
 
   const text = source.message?.text?.trim().toLowerCase() ?? "";
