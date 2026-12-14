@@ -3,13 +3,7 @@ import { InlineKeyboard } from "grammy";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { BALL_CONFIGS, getUserBallCount } from "../../domain/items/ballTypes.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
-import {
-  MAX_SHOP_QUANTITY,
-  resolveShopItem,
-  SHOP_ITEMS,
-  SHOP_MENU_TIMEOUT_MS,
-  type ShopItem,
-} from "./shop.config.js";
+import { MAX_SHOP_QUANTITY, resolveShopItem, SHOP_ITEMS, type ShopItem } from "./shop.config.js";
 
 export interface DailyRewards {
   pokeballs: number;
@@ -171,19 +165,7 @@ export function parseShopPurchaseArgs(rawText: string): ParsedShopArgs {
   return { kind: "purchase", item, quantity };
 }
 
-function formatShopTimeout(timeoutMs: number): string {
-  if (timeoutMs < 60_000) {
-    return `${Math.max(1, Math.round(timeoutMs / 1000))}s`;
-  }
-  const minutes = Math.round(timeoutMs / 60_000);
-  return `${minutes} min`;
-}
-
-export function formatShopMessage(
-  user: UserEntity,
-  statusLine?: string,
-  timeoutMs: number = SHOP_MENU_TIMEOUT_MS,
-): string {
+export function formatShopMessage(user: UserEntity, statusLine?: string): string {
   const username = escapeMarkdown(user.username);
   const catalogLines = SHOP_ITEMS.map((item) => {
     const costConfig = BALL_CONFIGS[item.cost.ballType];
@@ -210,8 +192,25 @@ export function formatShopMessage(
     `${catalogLines.join("\n")}\n` +
     `━━━━━━━━━━━━━━━━━━` +
     `${statusBlock}\n` +
-    `💡 Quick buy: \`/shop <great|ultra|master> [qty]\`\n` +
-    `⏳ _Auto-closes after ${formatShopTimeout(timeoutMs)} of inactivity._`
+    `💡 Quick buy: \`/shop <great|ultra|master> [qty]\``
+  );
+}
+
+export function formatShopPurchaseReceipt(
+  user: UserEntity,
+  item: ShopItem,
+  quantity: number,
+): string {
+  const username = escapeMarkdown(user.username);
+  const costAmount = item.cost.amount * quantity;
+  const rewardAmount = item.reward.amount * quantity;
+  const costConfig = BALL_CONFIGS[item.cost.ballType];
+  const itemLabel = rewardAmount === 1 ? item.name : `${item.name}s`;
+
+  return (
+    `✅ *Purchase Complete!* — @${username}\n` +
+    `Exchanged *${costAmount} ${costConfig.emoji} → ${rewardAmount} ${item.emoji} ${itemLabel}*\n\n` +
+    `🎒 *Balance:* 🔴 *${user.pokeballs}*  |  🔵 *${user.greatballs}*  |  🟡 *${user.ultraballs}*  |  🟣 *${user.masterballs}*`
   );
 }
 

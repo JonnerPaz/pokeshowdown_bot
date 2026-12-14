@@ -9,6 +9,7 @@ import {
   DAILY_COOLDOWN_MS,
   formatBagMessage,
   formatShopMessage,
+  formatShopPurchaseReceipt,
   parseShopPurchaseArgs,
   processDailyClaim,
 } from "./inventory.service.js";
@@ -141,7 +142,7 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
 
     const parsed = parseShopPurchaseArgs(ctx.message?.text ?? "");
     if (parsed.kind === "menu") {
-      const sent = await ctx.reply(formatShopMessage(user, undefined, shopMenuTimeoutMs), {
+      const sent = await ctx.reply(formatShopMessage(user), {
         parse_mode: "Markdown",
         reply_markup: buildShopKeyboard(ctx.from.id, user),
       });
@@ -174,18 +175,9 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
       return;
     }
 
-    const sent = await ctx.reply(
-      formatShopMessage(
-        updated,
-        `✅ Exchanged *${costAmount} ${costConfig.emoji} → ${rewardAmount} ${item.emoji} ${item.name}(s)*!`,
-        shopMenuTimeoutMs,
-      ),
-      {
-        parse_mode: "Markdown",
-        reply_markup: buildShopKeyboard(ctx.from.id, updated),
-      },
-    );
-    scheduleShopAutoDelete(ctx.api, sent.chat.id, sent.message_id);
+    await ctx.reply(formatShopPurchaseReceipt(updated, item, quantity), {
+      parse_mode: "Markdown",
+    });
   });
 
   feature.callbackQuery(/^shop:buy:([^:]+):(?:(\d+):)?(\d+)$/, async (ctx) => {
@@ -246,7 +238,6 @@ export function createInventoryFeature(deps: InventoryFeatureDeps): Composer<App
         formatShopMessage(
           updated,
           `✅ Exchanged *${costAmount} ${costConfig.emoji} → ${rewardAmount} ${item.emoji} ${item.name}${rewardAmount > 1 ? "s" : ""}*!`,
-          shopMenuTimeoutMs,
         ),
         {
           parse_mode: "Markdown",

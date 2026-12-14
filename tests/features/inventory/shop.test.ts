@@ -3,6 +3,7 @@ import { createTestBot, type TestBotContext } from "../../harness/testHarness.js
 import { UserEntity } from "../../../src/domain/entities/users.entity.js";
 import {
   formatShopMessage,
+  formatShopPurchaseReceipt,
   parseShopPurchaseArgs,
 } from "../../../src/features/inventory/inventory.service.js";
 import {
@@ -85,7 +86,34 @@ describe("Shop Config & Service Unit Tests", () => {
     expect(message).toContain("Master: *1*");
     expect(message).toContain("(can buy 3)");
     expect(message).toContain("✅ Exchanged *5 🔴 → 1 🔵 Great Ball*!");
-    expect(message).toContain("Auto-closes after 2 min");
+    expect(message).not.toContain("Auto-closes");
+  });
+
+  it("formats compact purchase receipt with singular/plural labels and updated balance", () => {
+    const user = new UserEntity({
+      id: 1,
+      telegramId: 100,
+      username: "red_trainer",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      pokemons: [],
+      pokeballs: 5,
+      greatballs: 7,
+      ultraballs: 0,
+      masterballs: 1,
+    });
+
+    const greatItem = SHOP_ITEMS[0]!;
+    const singleReceipt = formatShopPurchaseReceipt(user, greatItem, 1);
+    expect(singleReceipt).toContain("Purchase Complete!");
+    expect(singleReceipt).toContain("@red\\_trainer");
+    expect(singleReceipt).toContain("Exchanged *5 🔴 → 1 🔵 Great Ball*");
+    expect(singleReceipt).toContain("🔴 *5*");
+    expect(singleReceipt).toContain("🔵 *7*");
+    expect(singleReceipt).not.toContain("Poké Mart");
+
+    const pluralReceipt = formatShopPurchaseReceipt(user, greatItem, 2);
+    expect(pluralReceipt).toContain("Exchanged *10 🔴 → 2 🔵 Great Balls*");
   });
 });
 
@@ -137,7 +165,8 @@ describe("Shop Bot Commands & Callbacks Integration", () => {
     expect(buttons.some((b) => b.callback_data === "shop:close:101")).toBe(true);
   });
 
-  it("/shop supports direct text purchases across all ball tiers", async () => {
+  it("/shop supports direct text purchases with a compact receipt (no menu buttons or auto-delete)", async () => {
+    vi.useFakeTimers();
     botCtx.userDataSource.seedUser(
       new UserEntity({
         id: 1,
@@ -156,6 +185,22 @@ describe("Shop Bot Commands & Callbacks Integration", () => {
     await botCtx.dispatchCommand("/shop great 2", { fromId: 101, username: "ash" });
     await botCtx.dispatchCommand("/shop ultra", { fromId: 101, username: "ash" });
     await botCtx.dispatchCommand("/shop master", { fromId: 101, username: "ash" });
+
+    const msgs = botCtx.client.getSentMessages();
+    expect(msgs).toHaveLength(3);
+    expect(msgs[0]?.text).toContain("Purchase Complete!");
+    expect(msgs[0]?.text).toContain("Exchanged *10 🔴 → 2 🔵 Great Balls*");
+    expect(msgs[0]?.text).not.toContain("Poké Mart");
+    expect(msgs[0]?.reply_markup).toBeUndefined();
+
+    expect(msgs[1]?.text).toContain("Exchanged *5 🔵 → 1 🟡 Ultra Ball*");
+    expect(msgs[1]?.reply_markup).toBeUndefined();
+
+    expect(msgs[2]?.text).toContain("Exchanged *20 🟡 → 1 🟣 Master Ball*");
+    expect(msgs[2]?.reply_markup).toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(SHOP_MENU_TIMEOUT_MS + 10_000);
+    expect(botCtx.client.getCalls("deleteMessage")).toHaveLength(0);
 
     const updated = await botCtx.userDataSource.findUserByTelegramId(101);
     expect(updated?.pokeballs).toBe(0);
