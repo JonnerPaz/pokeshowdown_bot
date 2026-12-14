@@ -187,6 +187,7 @@ export class ArenaService {
     chatId: number | null = null,
     format: BattleFormat = "3v3",
     mode: ArenaRoomMode = "pvp",
+    options?: { rewardsEnabled?: boolean | undefined; locale?: "en" | "es" | undefined },
   ): ArenaRoom {
     const telegramId = this.requireTelegramId(user);
     if (!isBattleFormat(format)) {
@@ -214,6 +215,8 @@ export class ArenaService {
       participants: [this.toParticipant(user, now)],
       spectatorIds: new Set(),
       chatId,
+      ...(options?.rewardsEnabled !== undefined ? { rewardsEnabled: options.rewardsEnabled } : {}),
+      ...(options?.locale !== undefined ? { locale: options.locale } : {}),
       state: null,
       pendingActions: new Map(),
       turnDeadline: null,
@@ -1156,6 +1159,11 @@ export class ArenaService {
       mvpCatchBoost: number;
     },
   ): Promise<void> {
+    if (room.rewardsEnabled === false) {
+      room.reward = null;
+      return;
+    }
+
     const now = this.now();
     const isDraw = winnerTelegramId === null;
     const isCpuWinner = winnerTelegramId === CPU_TRAINER_TELEGRAM_ID;

@@ -23,6 +23,7 @@ import { createPokedexFeature } from "../features/pokedex/pokedex.feature.js";
 import type { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
 import { createPokemonFeature } from "../features/pokemon/pokemon.feature.js";
 import { createProfileFeature } from "../features/profile/profile.feature.js";
+import { createSettingsFeature } from "../features/settings/settings.feature.js";
 import { createSystemFeature } from "../features/system/system.feature.js";
 import { createTournamentFeature } from "../features/tournament/tournament.feature.js";
 import {
@@ -80,10 +81,6 @@ export class MainBot {
     );
     this.setupErrorHandler();
 
-    // Setup core services
-    this.bot.use(commands());
-    this.bot.use(conversations());
-
     const deps = createAppDeps({
       userDataSource: options.userDatasource,
       pokemonDataSource: options.pokemonDatasource,
@@ -113,12 +110,45 @@ export class MainBot {
           return;
         }
         if (room.chatId === null) return;
-        const text = formatArenaBattleResult(room);
+        const groupSettings = await deps.groupSettingsService
+          .getSettings(BigInt(room.chatId))
+          .catch(() => null);
+        if (groupSettings && !groupSettings.announceBattleResults) {
+          return;
+        }
+        const resultLocale =
+          groupSettings?.language === "es" || groupSettings?.language === "en"
+            ? groupSettings.language
+            : (room.locale ?? "en");
+        const text = formatArenaBattleResult(room, resultLocale);
         if (!text) return;
         await this.bot.api.sendMessage(room.chatId, text, { parse_mode: "Markdown" });
       },
     });
     this.deps = deps;
+
+    // Hydrate cached per-group settings & group locale override for both normal
+    // updates and grammY conversation replays.
+    const hydrateGroupSettings = async (ctx: AppContext, next: () => Promise<void>) => {
+      if (ctx.chat && (ctx.chat.type === "group" || ctx.chat.type === "supergroup")) {
+        try {
+          const settings = await deps.groupSettingsService.getSettings(BigInt(ctx.chat.id));
+          ctx.groupSettings = settings;
+          if (settings.language === "en" || settings.language === "es") {
+            ctx.groupLocale = settings.language;
+          }
+        } catch (err) {
+          logError("bot.group_settings.hydrate_failed", { chatId: ctx.chat.id, error: err });
+        }
+      }
+      await next();
+    };
+
+    this.bot.use(hydrateGroupSettings);
+
+    // Setup core services
+    this.bot.use(commands());
+    this.bot.use(conversations({ plugins: [hydrateGroupSettings] }));
 
     if (deps.tournamentService) {
       deps.tournamentService.setCallbacks({
@@ -218,6 +248,7 @@ export class MainBot {
 
     // Setup features
     this.bot.use(createSystemFeature({ generateAllowedUsername: deps.generateAllowedUsername }));
+    this.bot.use(createSettingsFeature({ groupSettingsService: deps.groupSettingsService }));
     this.bot.use(
       createTournamentFeature({
         userDataSource: deps.userDataSource,
@@ -259,6 +290,7 @@ export class MainBot {
         rateLimiter: deps.rateLimiter,
         metrics: deps.metrics,
         groupEncounterService: deps.groupEncounterService,
+        groupSettingsService: deps.groupSettingsService,
         generateAllowedUsername: deps.generateAllowedUsername,
       }),
     );
@@ -334,11 +366,9 @@ export class MainBot {
         const username = ctx.from?.username ?? ctx.chat?.id?.toString() ?? "unknown";
         logError("bot.middleware.error", { username, chatType: ctx.chat?.type, error: err });
         if (ctx.chat) {
-          await ctx
-            .reply("There was an error during request. Please report it")
-            .catch((replyError) => {
-              console.error("failed to notify user of error", { username, error: replyError });
-            });
+          await ctx.reply(t(ctx, "common.genericError")).catch((replyError) => {
+            console.error("failed to notify user of error", { username, error: replyError });
+          });
         }
       }
     });
@@ -349,7 +379,7 @@ export class MainBot {
       logError("bot.catch.error", { username, chatType: ctx.chat?.type, error });
 
       if (ctx.chat) {
-        ctx.reply("There was an error during request. Please report it").catch((replyError) => {
+        ctx.reply(t(ctx, "common.genericError")).catch((replyError) => {
           console.error("bot.catch: failed to notify user", { username, error: replyError });
         });
       }

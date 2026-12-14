@@ -29,6 +29,7 @@ import {
   getPokemonFrontSprite,
 } from "./pokemon.service.js";
 import type { GroupEncounterService } from "./groupEncounter.service.js";
+import type { GroupSettingsService } from "../settings/groupSettings.service.js";
 import {
   createCatchKeyboard,
   createTradeConfirmKeyboard,
@@ -53,6 +54,7 @@ export interface PokemonConversationDeps {
   rateLimiter: RateLimiterService;
   metrics?: MetricsService | undefined;
   groupEncounterService?: GroupEncounterService;
+  groupSettingsService?: GroupSettingsService | undefined;
   generateAllowedUsername?: string | null | undefined;
 }
 
@@ -592,6 +594,11 @@ export async function tradeConversation(
 
   if (!isGroupChat(ctx)) {
     await ctx.reply(t(locale, "pokemon.tradeGroupOnly"));
+    return;
+  }
+
+  if (ctx.groupSettings?.tradesEnabled === false) {
+    await ctx.reply(t(locale, "settings.disabled.trades"), { parse_mode: "Markdown" });
     return;
   }
 

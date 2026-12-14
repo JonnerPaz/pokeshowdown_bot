@@ -7,6 +7,11 @@ import {
   GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
   GROUP_SCHEDULED_SWEEP_INTERVAL_MS,
 } from "../../domain/data/constants.js";
+import {
+  DEFAULT_ENCOUNTER_TIMEOUT_MINUTES,
+  DEFAULT_GROUP_SPAWN_INTERVAL_HOURS,
+  MIN_GROUP_SPAWN_INTERVAL_HOURS,
+} from "../../domain/entities/groupSettings.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import type { GroupEncounterService } from "./groupEncounter.service.js";
 
@@ -65,6 +70,7 @@ export class ScheduledGroupSpawnService {
   private readonly groupEncounterService: GroupEncounterService;
   private readonly pokeApi: PokeApiService;
   private readonly intervalMs: number;
+  private readonly customGlobalInterval: boolean;
   private readonly encounterTimeoutMs: number;
   private readonly sweepIntervalMs: number;
   private readonly maxConsecutiveMissed: number;
@@ -80,6 +86,7 @@ export class ScheduledGroupSpawnService {
     this.groupEncounterService = options.groupEncounterService;
     this.pokeApi = options.pokeApi;
     this.intervalMs = options.intervalMs ?? GROUP_SCHEDULED_SPAWN_INTERVAL_MS;
+    this.customGlobalInterval = options.intervalMs !== undefined;
     this.encounterTimeoutMs = options.encounterTimeoutMs ?? GROUP_SCHEDULED_ENCOUNTER_TIMEOUT_MS;
     this.sweepIntervalMs = options.sweepIntervalMs ?? GROUP_SCHEDULED_SWEEP_INTERVAL_MS;
     this.maxConsecutiveMissed = options.maxConsecutiveMissed ?? GROUP_SCHEDULED_MAX_MISSED;
@@ -120,15 +127,32 @@ export class ScheduledGroupSpawnService {
 
     try {
       const currentNow = this.now();
-      const cutoff = new Date(currentNow - this.intervalMs);
-      const eligibleGroups = await this.groupChatDataSource.listEligibleForScheduledSpawn(
+      const minIntervalMs = MIN_GROUP_SPAWN_INTERVAL_HOURS * 60 * 60 * 1000;
+      const queryWindowMs = this.customGlobalInterval
+        ? Math.min(this.intervalMs, minIntervalMs)
+        : minIntervalMs;
+      const cutoff = new Date(currentNow - queryWindowMs);
+      const candidates = await this.groupChatDataSource.listEligibleForScheduledSpawn(
         cutoff,
         this.maxConsecutiveMissed,
       );
 
-      for (let i = 0; i < eligibleGroups.length; i += 1) {
-        const group = eligibleGroups[i];
+      for (let i = 0; i < candidates.length; i += 1) {
+        const group = candidates[i];
         if (!group) continue;
+
+        const groupIntervalMs =
+          this.customGlobalInterval &&
+          group.scheduledSpawnIntervalHours === DEFAULT_GROUP_SPAWN_INTERVAL_HOURS
+            ? this.intervalMs
+            : Math.max(MIN_GROUP_SPAWN_INTERVAL_HOURS, group.scheduledSpawnIntervalHours) *
+              60 *
+              60 *
+              1000;
+        const lastRefMs = (group.lastSpawnAt ?? group.createdAt).getTime();
+        if (currentNow - lastRefMs < groupIntervalMs) {
+          continue;
+        }
 
         if (this.groupEncounterService.hasActiveEncounter(group.chatId)) {
           continue;
@@ -139,6 +163,11 @@ export class ScheduledGroupSpawnService {
         }
 
         const chatId = group.chatId;
+        const groupLocale = group.language === "es" ? "es" : "en";
+        const timeoutMs =
+          group.encounterTimeoutMinutes !== DEFAULT_ENCOUNTER_TIMEOUT_MINUTES
+            ? group.encounterTimeoutMinutes * 60 * 1000
+            : this.encounterTimeoutMs;
         try {
           await this.groupEncounterService.spawnGroupPokemon(
             this.api,
@@ -146,7 +175,8 @@ export class ScheduledGroupSpawnService {
             { pokeApi: this.pokeApi },
             {
               source: "scheduled",
-              timeoutMs: this.encounterTimeoutMs,
+              locale: groupLocale,
+              timeoutMs,
               onUnattendedFlee: async () => {
                 await this.groupChatDataSource.incrementMissedSpawns(chatId);
               },

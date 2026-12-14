@@ -42,6 +42,7 @@ import {
   type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
+import { GROUP_MESSAGE_SPAWN_RANGES } from "../../domain/entities/groupSettings.js";
 import { MAX_TEAM_PRESETS } from "../../domain/entities/teamPreset.entity.js";
 import {
   createTeamPresetsKeyboard,
@@ -49,11 +50,7 @@ import {
   parseTeamCommand,
   resolvePresetTarget,
 } from "./teamPreset.service.js";
-import {
-  GROUP_SCHEDULED_MAX_MISSED,
-  GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
-  MAX_PKMN_PARTY,
-} from "../../domain/data/constants.js";
+import { GROUP_SCHEDULED_MAX_MISSED, MAX_PKMN_PARTY } from "../../domain/data/constants.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
   exitActiveConversations,
@@ -116,10 +113,29 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         }
       }
 
-      const shouldSpawn = groupEncounterService.trackMessage(chatIdNum, ctx.from?.id);
+      const groupSettings = ctx.groupSettings;
+      if (groupSettings?.messageSpawnsEnabled === false) {
+        await next();
+        return;
+      }
+
+      const range =
+        groupSettings && groupSettings.messageSpawnRate !== "normal"
+          ? GROUP_MESSAGE_SPAWN_RANGES[groupSettings.messageSpawnRate]
+          : undefined;
+      const shouldSpawn = groupEncounterService.trackMessage(chatIdNum, ctx.from?.id, range);
       if (shouldSpawn) {
+        const spawnLocale = groupSettings?.language === "es" ? "es" : "en";
+        const timeoutMs = groupSettings
+          ? groupSettings.encounterTimeoutMinutes * 60 * 1000
+          : undefined;
         await groupEncounterService
-          .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi })
+          .spawnGroupPokemon(
+            ctx.api,
+            chatIdNum,
+            { pokeApi: deps.pokeApi },
+            { locale: spawnLocale, timeoutMs },
+          )
           .then(async () => {
             effectiveDeps.metrics?.recordEvent("group_spawn");
             if (effectiveDeps.groupChatDataSource) {
@@ -1460,7 +1476,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (!rawArg || rawArg === "status" || rawArg === "estado") {
       const group = await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
-      const intervalHours = Math.round(GROUP_SCHEDULED_SPAWN_INTERVAL_MS / (60 * 60 * 1000));
+      const intervalHours = group.scheduledSpawnIntervalHours;
       const isPaused =
         group.scheduledSpawnsEnabled && group.consecutiveMissed >= GROUP_SCHEDULED_MAX_MISSED;
       const statusLabel = !group.scheduledSpawnsEnabled
@@ -1502,6 +1518,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
     await effectiveDeps.groupChatDataSource.setScheduledSpawnsEnabled(chatId, enable);
+    effectiveDeps.groupSettingsService?.invalidate(chatId);
     lastGroupSyncAt.set(ctx.chat.id, Date.now());
 
     if (enable) {

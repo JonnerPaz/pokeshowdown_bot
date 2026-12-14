@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import type { BattleFormat, BattlePokemonStats } from "../../domain/battle/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
+import type { GroupTournamentRewardTier } from "../../domain/entities/groupSettings.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import {
@@ -13,8 +14,10 @@ import {
 import type { ArenaRoom } from "../arena/arena.types.js";
 import type { BotLocale } from "../common/i18n.js";
 import {
+  GENEROUS_REWARD_COOLDOWN_MS,
   hasTournamentReward,
   TOURNAMENT_REWARDS,
+  TOURNAMENT_REWARD_TIERS,
   type TournamentRewardConfig,
 } from "./tournament.rewards.js";
 import {
@@ -66,10 +69,12 @@ export interface TournamentServiceOptions {
 export class TournamentService {
   private readonly tournaments = new Map<string, Tournament>();
   private readonly activeByChat = new Map<number, string>();
+  private readonly generousWinnerCooldowns = new Map<number, number>();
   private readonly arena: ArenaService;
   private readonly battleService: Pick<ArenaBattlePort, "resolveBattlePokemon">;
   private readonly userDataSource?: Pick<UserDataSource, "addBalls"> | undefined;
   private readonly rewards: Record<TournamentSize, TournamentRewardConfig>;
+  private readonly customRewardsConfigured: boolean;
   private readonly now: () => number;
   private readonly rng: () => number;
   private readonly registrationMs: number;
@@ -81,6 +86,7 @@ export class TournamentService {
     this.arena = options.arena;
     this.battleService = options.battleService;
     this.userDataSource = options.userDataSource;
+    this.customRewardsConfigured = Boolean(options.rewards);
     this.rewards = {
       4: options.rewards?.[4] ?? TOURNAMENT_REWARDS[4],
       8: options.rewards?.[8] ?? TOURNAMENT_REWARDS[8],
@@ -132,6 +138,7 @@ export class TournamentService {
     maxPlayers?: number | undefined;
     format?: BattleFormat | undefined;
     locale?: BotLocale | undefined;
+    rewardTier?: GroupTournamentRewardTier | undefined;
   }): Tournament {
     const existing = this.getActiveForChat(options.chatId);
     if (existing) {
@@ -159,6 +166,7 @@ export class TournamentService {
       chatTitle: options.chatTitle ?? null,
       creatorTelegramId: options.creatorTelegramId,
       locale: options.locale ?? "en",
+      rewardTier: options.rewardTier ?? "standard",
       format,
       maxPlayers: maxPlayers as TournamentSize,
       status: "registration",
@@ -581,7 +589,7 @@ export class TournamentService {
     tournament.championId = winnerId;
     this.activeByChat.delete(tournament.chatId);
 
-    const configuredReward = this.rewards[tournament.maxPlayers];
+    const configuredReward = this.resolveChampionReward(tournament, winnerId);
     if (hasTournamentReward(configuredReward)) {
       tournament.championReward = { ...configuredReward };
       if (this.userDataSource) {
@@ -598,6 +606,24 @@ export class TournamentService {
     }
 
     await this.safeCallback(() => this.callbacks.onChampion?.(tournament));
+  }
+
+  private resolveChampionReward(tournament: Tournament, winnerId: number): TournamentRewardConfig {
+    if (this.customRewardsConfigured && tournament.rewardTier === "standard") {
+      return this.rewards[tournament.maxPlayers];
+    }
+
+    if (tournament.rewardTier === "generous") {
+      const now = this.now();
+      const lastGenerousAt = this.generousWinnerCooldowns.get(winnerId);
+      if (lastGenerousAt !== undefined && now - lastGenerousAt < GENEROUS_REWARD_COOLDOWN_MS) {
+        return TOURNAMENT_REWARD_TIERS.standard[tournament.maxPlayers];
+      }
+      this.generousWinnerCooldowns.set(winnerId, now);
+      return TOURNAMENT_REWARD_TIERS.generous[tournament.maxPlayers];
+    }
+
+    return TOURNAMENT_REWARD_TIERS[tournament.rewardTier][tournament.maxPlayers];
   }
 
   private resolveDrawWinner(room: ArenaRoom, match: TournamentMatch): number {

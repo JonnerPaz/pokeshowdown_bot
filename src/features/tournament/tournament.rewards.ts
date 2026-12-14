@@ -1,3 +1,4 @@
+import type { GroupTournamentRewardTier } from "../../domain/entities/groupSettings.js";
 import type { TournamentSize } from "./tournament.types.js";
 
 export interface TournamentRewardConfig {
@@ -7,8 +8,10 @@ export interface TournamentRewardConfig {
   masterballs: number;
 }
 
+export const GENEROUS_REWARD_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Editable champion rewards per tournament bracket size.
+ * Editable champion rewards per tournament bracket size (Standard tier).
  * Set all counts to 0 to disable item rewards for a bracket size.
  */
 export const TOURNAMENT_REWARDS: Record<TournamentSize, TournamentRewardConfig> = {
@@ -23,6 +26,25 @@ export const TOURNAMENT_REWARDS: Record<TournamentSize, TournamentRewardConfig> 
     greatballs: 4,
     ultraballs: 2,
     masterballs: 0,
+  },
+};
+
+/**
+ * Server-capped per-group tournament reward presets.
+ * Keeps group customization fun while protecting global Pokéball balance.
+ */
+export const TOURNAMENT_REWARD_TIERS: Record<
+  GroupTournamentRewardTier,
+  Record<TournamentSize, TournamentRewardConfig>
+> = {
+  off: {
+    4: { pokeballs: 0, greatballs: 0, ultraballs: 0, masterballs: 0 },
+    8: { pokeballs: 0, greatballs: 0, ultraballs: 0, masterballs: 0 },
+  },
+  standard: TOURNAMENT_REWARDS,
+  generous: {
+    4: { pokeballs: 8, greatballs: 3, ultraballs: 2, masterballs: 0 },
+    8: { pokeballs: 15, greatballs: 6, ultraballs: 3, masterballs: 0 },
   },
 };
 

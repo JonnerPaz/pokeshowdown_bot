@@ -177,6 +177,11 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
       return;
     }
 
+    if (ctx.groupSettings?.tournamentsEnabled === false) {
+      await ctx.reply(t(locale, "settings.disabled.tournaments"), { parse_mode: "Markdown" });
+      return;
+    }
+
     const chatId = ctx.chat!.id;
     const args = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1);
     const sub = args[0]?.toLowerCase() ?? "";
@@ -271,13 +276,16 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
 
     try {
       const chatTitle = "title" in ctx.chat! ? ctx.chat.title : null;
+      const defaultFormat = ctx.groupSettings?.defaultTournamentFormat ?? "3v3";
+      const rewardTier = ctx.groupSettings?.tournamentRewardTier ?? "standard";
       const tournament = deps.tournamentService.createTournament({
         chatId,
         chatTitle,
         creatorTelegramId: userId,
         maxPlayers: parsedArgs.maxPlayers ?? 4,
-        format: parsedArgs.format ?? "3v3",
+        format: parsedArgs.format ?? defaultFormat,
         locale,
+        rewardTier,
       });
       const sent = await ctx.reply(formatTournamentLobby(tournament), {
         parse_mode: "Markdown",
@@ -303,8 +311,17 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
       return;
     }
 
+    if (ctx.groupSettings?.tournamentsEnabled === false) {
+      await ctx.answerCallbackQuery({
+        text: t(locale, "settings.disabled.tournaments"),
+        show_alert: true,
+      });
+      return;
+    }
+
     try {
       const chatTitle = ctx.chat && "title" in ctx.chat ? ctx.chat.title : null;
+      const rewardTier = ctx.groupSettings?.tournamentRewardTier ?? "standard";
       const tournament = deps.tournamentService.createTournament({
         chatId,
         chatTitle,
@@ -312,6 +329,7 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
         maxPlayers: size,
         format,
         locale,
+        rewardTier,
       });
       await ctx.answerCallbackQuery({ text: t(locale, "tournament.createdAlert") });
       const msg = await ctx.editMessageText(formatTournamentLobby(tournament), {

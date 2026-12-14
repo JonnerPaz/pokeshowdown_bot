@@ -115,6 +115,11 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
     const fromId = ctx.from?.id;
     if (!fromId) return;
 
+    if (isGroupChat(ctx) && ctx.groupSettings?.battlesEnabled === false) {
+      await ctx.reply(t(locale, "settings.disabled.battles"), { parse_mode: "Markdown" });
+      return;
+    }
+
     const user = await deps.userDataSource.findUserByTelegramId(fromId);
     if (!user) {
       await ctx.reply(t(locale, "battle.notRegistered"));
@@ -123,7 +128,10 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
 
     try {
       const chatId = isGroupChat(ctx) ? ctx.chat!.id : null;
-      const room = deps.arena.createRoom(user, chatId);
+      const room = deps.arena.createRoom(user, chatId, "3v3", "pvp", {
+        rewardsEnabled: isGroupChat(ctx) ? (ctx.groupSettings?.battleRewardsEnabled ?? true) : true,
+        locale,
+      });
       const trainerName = escapeMarkdown(user.username);
       const keyboard = buildArenaKeyboard(ctx, deps.webAppUrl, room.code, locale);
 

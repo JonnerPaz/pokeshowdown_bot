@@ -59,6 +59,8 @@ export interface ArenaRoom {
   participants: ArenaParticipant[];
   spectatorIds: Set<number>;
   chatId: number | null;
+  rewardsEnabled?: boolean | undefined;
+  locale?: "en" | "es" | undefined;
   tournamentId?: string | undefined;
   allowedParticipantIds?: Set<number> | undefined;
   lockedTeams?: Map<number, ArenaLockedTeam> | undefined;

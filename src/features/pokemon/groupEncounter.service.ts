@@ -18,7 +18,7 @@ import {
   MEMORY_PRUNE_INTERVAL,
 } from "../../domain/data/constants.js";
 import type { MetricsService } from "../../presentation/services/metrics.service.js";
-import { resolveLocale, t } from "../common/i18n.js";
+import { resolveLocale, t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import { executeCatchAttempt, getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
@@ -28,6 +28,7 @@ export type GroupEncounterSource = "message" | "scheduled";
 export interface SpawnGroupPokemonOptions {
   timeoutMs?: number | undefined;
   source?: GroupEncounterSource | undefined;
+  locale?: BotLocale | undefined;
   onUnattendedFlee?: (() => Promise<void> | void) | undefined;
   onInteraction?: (() => Promise<void> | void) | undefined;
 }
@@ -44,6 +45,7 @@ export interface GroupEncounter {
   expiresAt: number;
   hadInteraction: boolean;
   source: GroupEncounterSource;
+  locale: BotLocale;
   onInteraction?: (() => Promise<void> | void) | undefined;
 }
 
@@ -95,10 +97,8 @@ export class GroupEncounterService {
     this.fleeChance = options.fleeChance ?? GROUP_CATCH_FLEE_CHANCE;
   }
 
-  private randomThreshold(): number {
-    return Math.floor(
-      Math.random() * (this.spawnMessageMax - this.spawnMessageMin + 1) + this.spawnMessageMin,
-    );
+  private randomThreshold(min = this.spawnMessageMin, max = this.spawnMessageMax): number {
+    return Math.floor(Math.random() * (max - min + 1) + min);
   }
 
   /**
@@ -113,19 +113,27 @@ export class GroupEncounterService {
     }
   }
 
-  public trackMessage(chatId: number | bigint, senderId?: number | bigint): boolean {
+  public trackMessage(
+    chatId: number | bigint,
+    senderId?: number | bigint,
+    range?: { min: number; max: number },
+  ): boolean {
     const key = String(chatId);
     let activity = this.chatActivity.get(key);
     const now = Date.now();
+    const min = range?.min ?? this.spawnMessageMin;
+    const max = range?.max ?? this.spawnMessageMax;
 
     if (!activity) {
       activity = {
         count: 0,
-        threshold: this.randomThreshold(),
+        threshold: this.randomThreshold(min, max),
         lastSpawnTime: 0,
         lastSeenAt: now,
       };
       this.chatActivity.set(key, activity);
+    } else if (activity.threshold < min || activity.threshold > max) {
+      activity.threshold = this.randomThreshold(min, max);
     }
 
     activity.lastSeenAt = now;
@@ -151,7 +159,7 @@ export class GroupEncounterService {
       now - activity.lastSpawnTime >= this.spawnCooldownMs
     ) {
       activity.count = 0;
-      activity.threshold = this.randomThreshold();
+      activity.threshold = this.randomThreshold(min, max);
       activity.lastSpawnTime = now;
       return true;
     }
@@ -211,6 +219,7 @@ export class GroupEncounterService {
 
     const source: GroupEncounterSource = options.source ?? "message";
     const timeoutMs = options.timeoutMs ?? this.encounterTimeoutMs;
+    const encounterLocale: BotLocale = options.locale ?? "en";
 
     const pokemon = await deps.pokeApi.createPokemon();
     const captureRate = await deps.pokeApi.getPokemonCaptureRate(pokemon.name);
@@ -220,12 +229,13 @@ export class GroupEncounterService {
     const shinyMark = pokemon.isShiny ? " ✨" : "";
     const headline =
       source === "scheduled"
-        ? `🌿 *A wild Pokémon wandered into the group!*`
-        : `🌿 *A wild Pokémon appeared!*`;
-    const caption =
-      `${headline}\n\n` +
-      `A wild *${escapedName}*${shinyMark} jumped out of the tall grass!\n` +
-      `Any trainer in this group can throw a Pokéball to catch it!`;
+        ? t(encounterLocale, "settings.spawn.scheduledHeadline")
+        : t(encounterLocale, "settings.spawn.messageHeadline");
+    const caption = t(encounterLocale, "settings.spawn.body", {
+      headline,
+      name: escapedName,
+      shinyMark,
+    });
 
     const keyboard = createGroupCatchKeyboard(encounterId);
     const spriteUrl = getPokemonFrontSprite(pokemon);
@@ -255,6 +265,7 @@ export class GroupEncounterService {
       expiresAt: Date.now() + timeoutMs,
       hadInteraction: false,
       source,
+      locale: encounterLocale,
       onInteraction: options.onInteraction,
     };
 
@@ -272,7 +283,10 @@ export class GroupEncounterService {
             });
           });
         }
-        const fleeText = `💨 The wild *${escapedName}*${shinyMark} got tired of waiting and fled into the wild!`;
+        const fleeText = t(encounterLocale, "settings.spawn.unattendedFlee", {
+          name: escapedName,
+          shinyMark,
+        });
         await api
           .editMessageCaption(numericChatId, sentMsg.message_id, {
             caption: fleeText,
@@ -429,11 +443,14 @@ export class GroupEncounterService {
       }
 
       if (result.status === "caught") {
-        const destinationNotice = result.stacked
+        const encDestination = result.stacked
           ? ""
           : result.isInParty
-            ? ` (Added to party: ${result.partySize}/${MAX_PKMN_PARTY})`
-            : " (Sent to PC Storage Box 📦)";
+            ? t(encounter.locale, "pokemon.groupDestParty", {
+                partySize: result.partySize ?? 1,
+                maxParty: MAX_PKMN_PARTY,
+              })
+            : t(encounter.locale, "pokemon.groupDestBox");
         const localizedDestination = result.stacked
           ? ""
           : result.isInParty
@@ -453,7 +470,13 @@ export class GroupEncounterService {
         const username = escapeMarkdown(user.username);
         const pokemonName = escapeMarkdown(encounter.pokemon.name);
         const shinyStr = encounter.pokemon.isShiny ? " ✨" : "";
-        const victoryText = `🎉 *Gotcha!* @${username} caught the wild *${pokemonName}*${shinyStr} using a ${ballConfig.name}!${destinationNotice ? `\n_${destinationNotice.trim()}_` : ""}`;
+        const victoryText = t(encounter.locale, "settings.spawn.victory", {
+          username,
+          name: pokemonName,
+          shinyMark: shinyStr,
+          ballName: ballConfig.name,
+          destination: encDestination ? `\n_${encDestination.trim()}_` : "",
+        });
 
         await ctx.api
           .editMessageCaption(encounter.chatId, encounter.messageId, {
@@ -478,7 +501,10 @@ export class GroupEncounterService {
 
         const username = escapeMarkdown(user.username);
         const pokemonName = escapeMarkdown(encounter.pokemon.name);
-        const fledText = `💨 *Oh no!* The wild *${pokemonName}* broke free from @${username}'s throw and fled into the wild!`;
+        const fledText = t(encounter.locale, "settings.spawn.fled", {
+          name: pokemonName,
+          username,
+        });
 
         await ctx.api
           .editMessageCaption(encounter.chatId, encounter.messageId, {
