@@ -48,7 +48,13 @@ export interface TestBotContext {
   dispatchUpdate: (update: Update) => Promise<void>;
   dispatchCommand: (
     command: string,
-    opts?: { fromId?: number; username?: string; chatId?: number; isGroup?: boolean },
+    opts?: {
+      fromId?: number;
+      username?: string;
+      chatId?: number;
+      isGroup?: boolean;
+      languageCode?: string;
+    },
   ) => Promise<void>;
   dispatchCallback: (
     data: string,
@@ -58,15 +64,22 @@ export interface TestBotContext {
       chatId?: number;
       messageId?: number;
       isGroup?: boolean;
+      languageCode?: string;
     },
   ) => Promise<void>;
   dispatchText: (
     text: string,
-    opts?: { fromId?: number; username?: string; chatId?: number; isGroup?: boolean },
+    opts?: {
+      fromId?: number;
+      username?: string;
+      chatId?: number;
+      isGroup?: boolean;
+      languageCode?: string;
+    },
   ) => Promise<void>;
   dispatchInlineQuery: (
     query: string,
-    opts?: { fromId?: number; username?: string },
+    opts?: { fromId?: number; username?: string; languageCode?: string },
   ) => Promise<void>;
   dispatchPreCheckoutQuery: (opts: {
     id?: string;
@@ -218,7 +231,13 @@ export async function createTestBot(options?: {
 
   const dispatchCommand = async (
     commandWithSlash: string,
-    opts: { fromId?: number; username?: string; chatId?: number; isGroup?: boolean } = {},
+    opts: {
+      fromId?: number;
+      username?: string;
+      chatId?: number;
+      isGroup?: boolean;
+      languageCode?: string;
+    } = {},
   ) => {
     const fromId = opts.fromId ?? 99901;
     const username = opts.username ?? `user_${fromId}`;
@@ -230,6 +249,7 @@ export async function createTestBot(options?: {
       is_bot: false,
       first_name: `Trainer_${fromId}`,
       username,
+      ...(opts.languageCode ? { language_code: opts.languageCode } : {}),
     };
 
     const chat: Chat = (
@@ -274,6 +294,7 @@ export async function createTestBot(options?: {
       chatId?: number;
       messageId?: number;
       isGroup?: boolean;
+      languageCode?: string;
     } = {},
   ) => {
     const fromId = opts.fromId ?? 99901;
@@ -287,6 +308,7 @@ export async function createTestBot(options?: {
       is_bot: false,
       first_name: `Trainer_${fromId}`,
       username,
+      ...(opts.languageCode ? { language_code: opts.languageCode } : {}),
     };
 
     const chat: Chat = (
@@ -321,7 +343,13 @@ export async function createTestBot(options?: {
 
   const dispatchText = async (
     text: string,
-    opts: { fromId?: number; username?: string; chatId?: number; isGroup?: boolean } = {},
+    opts: {
+      fromId?: number;
+      username?: string;
+      chatId?: number;
+      isGroup?: boolean;
+      languageCode?: string;
+    } = {},
   ) => {
     const fromId = opts.fromId ?? 99901;
     const username = opts.username ?? `user_${fromId}`;
@@ -333,6 +361,7 @@ export async function createTestBot(options?: {
       is_bot: false,
       first_name: `Trainer_${fromId}`,
       username,
+      ...(opts.languageCode ? { language_code: opts.languageCode } : {}),
     };
 
     const chat: Chat = (
@@ -364,7 +393,7 @@ export async function createTestBot(options?: {
 
   const dispatchInlineQuery = async (
     query: string,
-    opts: { fromId?: number; username?: string } = {},
+    opts: { fromId?: number; username?: string; languageCode?: string } = {},
   ) => {
     const fromId = opts.fromId ?? 99901;
     const username = opts.username ?? `user_${fromId}`;
@@ -374,6 +403,7 @@ export async function createTestBot(options?: {
       is_bot: false,
       first_name: `Trainer_${fromId}`,
       username,
+      ...(opts.languageCode ? { language_code: opts.languageCode } : {}),
     };
 
     const update = {
