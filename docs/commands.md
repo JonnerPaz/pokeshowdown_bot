@@ -18,14 +18,13 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Encounters, bag, and daily rewards
 
-| English           | Spanish            | Description                                                            |
-| :---------------- | :----------------- | :--------------------------------------------------------------------- |
-| English           | Spanish            | Description                                                            |
-| :---------------- | :----------------- | :--------------------------------------------------------------------- |
-| `/spawns`         | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
-| `/bag`            | `/mochila`         | View Pokéballs and the item inventory.                                 |
-| `/daily`          | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
-| `/shop`           | `/tienda`          | Exchange Pokéballs for Great, Ultra, or Master Balls.                  |
+| English     | Spanish          | Description                                                                                  |
+| :---------- | :--------------- | :------------------------------------------------------------------------------------------- |
+| `/settings` | `/configuracion` | Open the admin-only tabbed settings panel for this group (language, spawns, rewards, rules). |
+| `/spawns`   | `/apariciones`   | Check or toggle periodic wild spawns in a group (`on` / `off`, synced with `/settings`).     |
+| `/bag`      | `/mochila`       | View Pokéballs and the item inventory.                                                       |
+| `/daily`    | `/diario`        | Claim daily Pokéballs and the streak bonus.                                                  |
+| `/shop`     | `/tienda`        | Exchange Pokéballs for Great, Ultra, or Master Balls.                                        |
 
 ## Collection and progression
 
