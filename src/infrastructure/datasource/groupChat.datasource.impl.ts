@@ -6,6 +6,11 @@ import {
   type UpsertGroupChatData,
 } from "../../domain/datasource/groupChat.datasource.js";
 import { GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
+import {
+  DEFAULT_GROUP_SETTINGS,
+  sanitizeGroupSettingsPatch,
+  type GroupSettingsPatch,
+} from "../../domain/entities/groupSettings.js";
 
 export class GroupChatDataSourceImpl implements GroupChatDataSource {
   public async upsertGroup(
@@ -89,19 +94,39 @@ export class GroupChatDataSourceImpl implements GroupChatDataSource {
     chatId: bigint,
     enabled: boolean,
   ): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { scheduledSpawnsEnabled: enabled });
+  }
+
+  public async updateGroupSettings(
+    chatId: bigint,
+    patch: GroupSettingsPatch,
+    title?: string | null,
+  ): Promise<GroupChatEntity> {
+    const clean = sanitizeGroupSettingsPatch(patch);
+    const now = new Date();
     const record = await prisma.groupChat.upsert({
       where: { chatId },
       create: {
         chatId,
-        scheduledSpawnsEnabled: enabled,
+        title: title ?? null,
+        ...DEFAULT_GROUP_SETTINGS,
+        ...clean,
         consecutiveMissed: 0,
+        createdAt: now,
+        updatedAt: now,
       },
       update: {
-        scheduledSpawnsEnabled: enabled,
-        ...(enabled ? { consecutiveMissed: 0 } : {}),
+        ...(title !== undefined ? { title } : {}),
+        ...clean,
+        ...(clean.scheduledSpawnsEnabled === true ? { consecutiveMissed: 0 } : {}),
+        updatedAt: now,
       },
     });
     return GroupChatEntity.fromObject(record);
+  }
+
+  public async resetGroupSettings(chatId: bigint, title?: string | null): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS }, title);
   }
 
   public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {

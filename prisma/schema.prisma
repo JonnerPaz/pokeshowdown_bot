@@ -47,15 +47,27 @@ model Pokemon {
 }
 
 model GroupChat {
-  id                     Int       @id @default(autoincrement())
-  chatId                 BigInt    @unique @map("chat_id")
-  title                  String?
-  scheduledSpawnsEnabled Boolean   @default(true) @map("scheduled_spawns_enabled")
-  lastSpawnAt            DateTime? @map("last_spawn_at") @db.Timestamp(6)
-  lastMessageAt          DateTime? @map("last_message_at") @db.Timestamp(6)
-  consecutiveMissed      Int       @default(0) @map("consecutive_missed")
-  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
-  updatedAt              DateTime  @updatedAt @default(now()) @map("updated_at") @db.Timestamp(6)
+  id                          Int       @id @default(autoincrement())
+  chatId                      BigInt    @unique @map("chat_id")
+  title                       String?
+  scheduledSpawnsEnabled      Boolean   @default(true) @map("scheduled_spawns_enabled")
+  lastSpawnAt                 DateTime? @map("last_spawn_at") @db.Timestamp(6)
+  lastMessageAt               DateTime? @map("last_message_at") @db.Timestamp(6)
+  consecutiveMissed           Int       @default(0) @map("consecutive_missed")
+  language                    String    @default("auto")
+  scheduledSpawnIntervalHours Int       @default(6) @map("scheduled_spawn_interval_hours")
+  messageSpawnsEnabled        Boolean   @default(true) @map("message_spawns_enabled")
+  messageSpawnRate            String    @default("normal") @map("message_spawn_rate")
+  encounterTimeoutMinutes     Int       @default(2) @map("encounter_timeout_minutes")
+  tournamentRewardTier        String    @default("standard") @map("tournament_reward_tier")
+  battleRewardsEnabled        Boolean   @default(true) @map("battle_rewards_enabled")
+  tournamentsEnabled          Boolean   @default(true) @map("tournaments_enabled")
+  defaultTournamentFormat     String    @default("3v3") @map("default_tournament_format")
+  battlesEnabled              Boolean   @default(true) @map("battles_enabled")
+  tradesEnabled               Boolean   @default(true) @map("trades_enabled")
+  announceBattleResults       Boolean   @default(true) @map("announce_battle_results")
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamp(6)
+  updatedAt                   DateTime  @updatedAt @default(now()) @map("updated_at") @db.Timestamp(6)
 }
 
 model BattleMatch {
