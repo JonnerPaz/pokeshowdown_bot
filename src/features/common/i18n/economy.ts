@@ -9,6 +9,9 @@ export const EN_ECONOMY_MESSAGES = {
     "🔵 Great Ball: {greatballs}\n" +
     "🟡 Ultra Ball: {ultraballs}\n" +
     "🟣 Master Ball: {masterballs}\n\n" +
+    "*Items:*\n" +
+    "🍬 Rare Candy: {rareCandies}\n" +
+    "🌿 Incense: {incenses}\n\n" +
     "*Daily Reward:*\n" +
     "🎁 Status: {dailyStatus}\n" +
     "🔥 Streak: {streak} day(s)",
@@ -28,7 +31,7 @@ export const EN_ECONOMY_MESSAGES = {
     "+{greatballs} 🔵 Great Balls{bonusText}\n\n" +
     "Come back tomorrow to keep your streak going!",
   "inventory.shopUnknownItemArg":
-    "Unknown shop item. Available items: great, ultra, master. Use /shop to view prices.",
+    "Unknown shop item. Available items: great, ultra, master, candy, incense. Use /shop to view prices.",
   "inventory.shopQtyNotNumber": "Quantity must be a positive whole number (1–{max}).",
   "inventory.shopQtyOutOfRange": "Quantity must be between 1 and {max}.",
   "inventory.shopCanBuy": "_(can buy {count})_",
@@ -38,17 +41,41 @@ export const EN_ECONOMY_MESSAGES = {
     "━━━━━━━━━━━━━━━━━━\n" +
     "🎒 *Your Balance*\n" +
     "🔴 Pokéball: *{pokeballs}*  |  🔵 Great: *{greatballs}*\n" +
-    "🟡 Ultra: *{ultraballs}*  |  🟣 Master: *{masterballs}*\n\n" +
-    "💱 *Ball Exchange*\n" +
+    "🟡 Ultra: *{ultraballs}*  |  🟣 Master: *{masterballs}*\n" +
+    "🍬 Rare Candy: *{rareCandies}*  |  🌿 Incense: *{incenses}*\n\n" +
+    "💱 *Exchange & Items*\n" +
     "{catalogLines}\n" +
     "━━━━━━━━━━━━━━━━━━" +
     "{statusBlock}\n" +
-    "💡 Quick buy: `/shop <great|ultra|master> [qty]`",
+    "💡 Quick buy: `/shop <great|ultra|master|candy|incense> [qty]`",
   "inventory.shopReceipt":
     "✅ *Purchase Complete!* — @{username}\n" +
     "Exchanged *{costAmount} {costEmoji} → {rewardAmount} {rewardEmoji} {itemLabel}*\n\n" +
-    "🎒 *Balance:* 🔴 *{pokeballs}*  |  🔵 *{greatballs}*  |  🟡 *{ultraballs}*  |  🟣 *{masterballs}*",
+    "🎒 *Balance:* 🔴 *{pokeballs}*  |  🔵 *{greatballs}*  |  🟡 *{ultraballs}*  |  🟣 *{masterballs}*  |  🍬 *{rareCandies}*  |  🌿 *{incenses}*",
   "inventory.shopCloseBtn": "❌ Cancel / Close",
+  "inventory.bagBtnUseCandy": "🍬 Use Rare Candy ({count})",
+  "inventory.bagBtnUseIncense": "🌿 Use Incense ({count})",
+  "inventory.useUsage":
+    "🎒 *Use Items*\n• `/use candy <pokemon>` — Give +1 catch & level boost to a Pokémon\n• `/use incense` — Attract a wild Pokémon in this group",
+  "inventory.useNotYoursAlert": "This item menu belongs to another trainer!",
+  "inventory.useNoCandy": "❌ You don't have any 🍬 Rare Candies! Buy some in /shop.",
+  "inventory.useNoIncense": "❌ You don't have any 🌿 Incenses! Buy some in /shop.",
+  "inventory.useIncenseGroupOnly": "🌿 Incenses can only be used inside a Telegram group chat!",
+  "inventory.useIncenseActiveEncounter":
+    "⚠️ There is already a wild Pokémon active in this group! Catch or wait for it first.",
+  "inventory.useIncenseCooldown":
+    "⏳ Incense is on cooldown in this group! Try again in *{remaining}*.",
+  "inventory.useIncenseSuccess": "🌿 You lit an Incense! A wild Pokémon is approaching...",
+  "inventory.useCandyNoPokemon": "You don't own any Pokémon yet!",
+  "inventory.useCandyPickPrompt":
+    "🍬 *Use Rare Candy* ({count} left)\nSelect a Pokémon to grant +1 catch (`timesCaught`) and boost its level:",
+  "inventory.useCandyNotFound":
+    '❌ You don\'t own any Pokémon named "{query}". Check /pokemons or /box.',
+  "inventory.useCandySuccess":
+    "🍬 *{name}* ate a Rare Candy!\n📈 Level: *Lv. {level}* · Catches: *{timesCaught}x*{evolveNote}",
+  "inventory.useCandyEvolveNote": "\n🧬 Ready to evolve with /evolve or turn shiny with /shiny!",
+  "inventory.useCandyCancelBtn": "❌ Cancel",
+  "inventory.useCandyCancelled": "🍬 Rare Candy use cancelled.",
   "inventory.shopNotEnoughCmd":
     "❌ Not enough {emoji} {name}s! You need {costAmount}, but you have {current}.",
   "inventory.shopNotYoursAlert":
@@ -82,15 +109,17 @@ export const EN_ECONOMY_MESSAGES = {
     "• Owned: {owned} ({unique} unique)\n" +
     "• Shinies: {shinies} ✨\n\n" +
     "{buddySection}",
+  "profile.leaderboardGroupOnly":
+    "🏆 The battle leaderboard is *per group*! Run `/leaderboard` inside a Telegram group chat to see that group's Top 10.",
   "profile.leaderboardEmpty":
-    "🏆 *ShowdownBot Battle Leaderboard* 🏆\n\n" +
-    "No battles recorded yet! Challenge a friend with /battle to claim the #1 spot!",
+    "🏆 *Battle Leaderboard — {groupTitle}* 🏆\n\n" +
+    "No battles recorded in this group yet! Challenge a friend with /battle to claim the #1 spot!",
   "profile.leaderboardLine":
     "{rankLabel} *@{username}* — {wins}W / {losses}L ({winRate}% WR){buddyStr}",
   "profile.leaderboardFooter": "\n\n📍 *Your Position:* #{rank} (@{username})",
   "profile.leaderboard":
-    "🏆 *ShowdownBot Battle Leaderboard* 🏆\n" +
-    "Top trainers ranked by battle victories:\n\n" +
+    "🏆 *Battle Leaderboard — {groupTitle}* 🏆\n" +
+    "Top trainers in this group ranked by battle victories:\n\n" +
     "{lines}{footer}",
   "profile.buddyPromptEmpty":
     "Please provide the name or nickname of the Pokémon you want as buddy!",
@@ -197,6 +226,9 @@ export const ES_ECONOMY_MESSAGES: Record<EconomyMessageKey, string> = {
     "🔵 Great Ball: {greatballs}\n" +
     "🟡 Ultra Ball: {ultraballs}\n" +
     "🟣 Master Ball: {masterballs}\n\n" +
+    "*Objetos:*\n" +
+    "🍬 Caramelo Raro: {rareCandies}\n" +
+    "🌿 Incienso: {incenses}\n\n" +
     "*Recompensa diaria:*\n" +
     "🎁 Estado: {dailyStatus}\n" +
     "🔥 Racha: {streak} día(s)",
@@ -216,7 +248,7 @@ export const ES_ECONOMY_MESSAGES: Record<EconomyMessageKey, string> = {
     "+{greatballs} 🔵 Great Balls{bonusText}\n\n" +
     "¡Vuelve mañana para mantener tu racha!",
   "inventory.shopUnknownItemArg":
-    "Artículo desconocido. Disponibles: great, ultra, master. Usa /tienda para ver precios.",
+    "Artículo desconocido. Disponibles: great, ultra, master, candy, incense. Usa /tienda para ver precios.",
   "inventory.shopQtyNotNumber": "La cantidad debe ser un número entero positivo (1–{max}).",
   "inventory.shopQtyOutOfRange": "La cantidad debe estar entre 1 y {max}.",
   "inventory.shopCanBuy": "_(puedes comprar {count})_",
@@ -226,17 +258,43 @@ export const ES_ECONOMY_MESSAGES: Record<EconomyMessageKey, string> = {
     "━━━━━━━━━━━━━━━━━━\n" +
     "🎒 *Tu saldo*\n" +
     "🔴 Pokéball: *{pokeballs}*  |  🔵 Great: *{greatballs}*\n" +
-    "🟡 Ultra: *{ultraballs}*  |  🟣 Master: *{masterballs}*\n\n" +
-    "💱 *Canje de Pokéballs*\n" +
+    "🟡 Ultra: *{ultraballs}*  |  🟣 Master: *{masterballs}*\n" +
+    "🍬 Caramelo Raro: *{rareCandies}*  |  🌿 Incienso: *{incenses}*\n\n" +
+    "💱 *Canje de Pokéballs y Objetos*\n" +
     "{catalogLines}\n" +
     "━━━━━━━━━━━━━━━━━━" +
     "{statusBlock}\n" +
-    "💡 Compra rápida: `/tienda <great|ultra|master> [cant]`",
+    "💡 Compra rápida: `/tienda <great|ultra|master|candy|incense> [cant]`",
   "inventory.shopReceipt":
     "✅ *¡Compra completada!* — @{username}\n" +
     "Canjeaste *{costAmount} {costEmoji} → {rewardAmount} {rewardEmoji} {itemLabel}*\n\n" +
-    "🎒 *Saldo:* 🔴 *{pokeballs}*  |  🔵 *{greatballs}*  |  🟡 *{ultraballs}*  |  🟣 *{masterballs}*",
+    "🎒 *Saldo:* 🔴 *{pokeballs}*  |  🔵 *{greatballs}*  |  🟡 *{ultraballs}*  |  🟣 *{masterballs}*  |  🍬 *{rareCandies}*  |  🌿 *{incenses}*",
   "inventory.shopCloseBtn": "❌ Cancelar / Cerrar",
+  "inventory.bagBtnUseCandy": "🍬 Usar Caramelo Raro ({count})",
+  "inventory.bagBtnUseIncense": "🌿 Usar Incienso ({count})",
+  "inventory.useUsage":
+    "🎒 *Usar Objetos*\n• `/usar caramelo <pokemon>` — Da +1 captura y sube nivel a un Pokémon\n• `/usar incienso` — Atrae un Pokémon salvaje en este grupo",
+  "inventory.useNotYoursAlert": "¡Este menú de objetos pertenece a otro entrenador!",
+  "inventory.useNoCandy": "❌ ¡No tienes 🍬 Caramelos Raros! Cómpralos en /tienda.",
+  "inventory.useNoIncense": "❌ ¡No tienes 🌿 Inciensos! Cómpralos en /tienda.",
+  "inventory.useIncenseGroupOnly":
+    "🌿 ¡El Incienso solo se puede usar dentro de un chat grupal de Telegram!",
+  "inventory.useIncenseActiveEncounter":
+    "⚠️ ¡Ya hay un Pokémon salvaje activo en este grupo! Atrápalo o espera primero.",
+  "inventory.useIncenseCooldown":
+    "⏳ ¡El Incienso está en enfriamiento en este grupo! Inténtalo de nuevo en *{remaining}*.",
+  "inventory.useIncenseSuccess": "🌿 ¡Encendiste un Incienso! Un Pokémon salvaje se acerca...",
+  "inventory.useCandyNoPokemon": "¡Todavía no tienes ningún Pokémon!",
+  "inventory.useCandyPickPrompt":
+    "🍬 *Usar Caramelo Raro* ({count} disponibles)\nElige un Pokémon para darle +1 captura (`timesCaught`) y subir su nivel:",
+  "inventory.useCandyNotFound":
+    '❌ No tienes ningún Pokémon llamado "{query}". Revisa /pokemons o /caja.',
+  "inventory.useCandySuccess":
+    "🍬 ¡*{name}* comió un Caramelo Raro!\n📈 Nivel: *Nv. {level}* · Capturas: *{timesCaught}x*{evolveNote}",
+  "inventory.useCandyEvolveNote":
+    "\n🧬 ¡Listo para evolucionar con /evolucionar o hacerlo shiny con /brillante!",
+  "inventory.useCandyCancelBtn": "❌ Cancelar",
+  "inventory.useCandyCancelled": "🍬 Uso de Caramelo Raro cancelado.",
   "inventory.shopNotEnoughCmd":
     "❌ ¡No tienes suficientes {emoji} {name}s! Necesitas {costAmount}, pero tienes {current}.",
   "inventory.shopNotYoursAlert":
@@ -271,15 +329,17 @@ export const ES_ECONOMY_MESSAGES: Record<EconomyMessageKey, string> = {
     "• Obtenidos: {owned} ({unique} únicos)\n" +
     "• Shinies: {shinies} ✨\n\n" +
     "{buddySection}",
+  "profile.leaderboardGroupOnly":
+    "🏆 ¡La tabla de clasificación es *por grupo*! Ejecuta `/ranking` dentro de un grupo de Telegram para ver el Top 10 de ese grupo.",
   "profile.leaderboardEmpty":
-    "🏆 *Clasificación de ShowdownBot* 🏆\n\n" +
-    "¡Aún no hay combates registrados! Reta a un amigo con /batalla para tomar el puesto #1.",
+    "🏆 *Clasificación — {groupTitle}* 🏆\n\n" +
+    "¡Aún no hay combates registrados en este grupo! Reta a un amigo con /batalla para tomar el puesto #1.",
   "profile.leaderboardLine":
     "{rankLabel} *@{username}* — {wins}V / {losses}D ({winRate}% WR){buddyStr}",
   "profile.leaderboardFooter": "\n\n📍 *Tu posición:* #{rank} (@{username})",
   "profile.leaderboard":
-    "🏆 *Clasificación de ShowdownBot* 🏆\n" +
-    "Mejores entrenadores ordenados por victorias:\n\n" +
+    "🏆 *Clasificación — {groupTitle}* 🏆\n" +
+    "Mejores entrenadores del grupo ordenados por victorias:\n\n" +
     "{lines}{footer}",
   "profile.buddyPromptEmpty":
     "¡Por favor indica el nombre o apodo del Pokémon que quieres como compañero!",

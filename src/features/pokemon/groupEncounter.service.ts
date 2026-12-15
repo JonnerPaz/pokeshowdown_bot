@@ -23,12 +23,15 @@ import { escapeMarkdown } from "../common/stringHelper.js";
 import { executeCatchAttempt, getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
 
-export type GroupEncounterSource = "message" | "scheduled";
+export type GroupEncounterSource = "message" | "scheduled" | "incense";
+
+export const INCENSE_COOLDOWN_MS = 15 * 60 * 1000;
 
 export interface SpawnGroupPokemonOptions {
   timeoutMs?: number | undefined;
   source?: GroupEncounterSource | undefined;
   locale?: BotLocale | undefined;
+  triggeredByUsername?: string | undefined;
   onUnattendedFlee?: (() => Promise<void> | void) | undefined;
   onInteraction?: (() => Promise<void> | void) | undefined;
 }
@@ -77,6 +80,7 @@ export class GroupEncounterService {
   private readonly activeEncounters = new Map<string, GroupEncounter>();
   private readonly encounterTimers = new Map<string, NodeJS.Timeout>();
   private readonly pendingSpawns = new Map<number, Promise<GroupEncounter>>();
+  private readonly incenseCooldowns = new Map<number, number>();
   private messageCount = 0;
 
   /** Number of chats currently tracked. Exposed for diagnostics/tests. */
@@ -230,7 +234,11 @@ export class GroupEncounterService {
     const headline =
       source === "scheduled"
         ? t(encounterLocale, "settings.spawn.scheduledHeadline")
-        : t(encounterLocale, "settings.spawn.messageHeadline");
+        : source === "incense"
+          ? t(encounterLocale, "settings.spawn.incenseHeadline", {
+              username: escapeMarkdown(options.triggeredByUsername ?? "Trainer"),
+            })
+          : t(encounterLocale, "settings.spawn.messageHeadline");
     const caption = t(encounterLocale, "settings.spawn.body", {
       headline,
       name: escapedName,
@@ -546,11 +554,22 @@ export class GroupEncounterService {
     return this.activeEncounters.get(encounterId);
   }
 
+  public getIncenseCooldownRemainingMs(chatId: number | bigint, now: number = Date.now()): number {
+    const lastUsed = this.incenseCooldowns.get(Number(chatId));
+    if (lastUsed === undefined) return 0;
+    return Math.max(0, INCENSE_COOLDOWN_MS - (now - lastUsed));
+  }
+
+  public recordIncenseUse(chatId: number | bigint, now: number = Date.now()): void {
+    this.incenseCooldowns.set(Number(chatId), now);
+  }
+
   public clearActiveEncounters(): void {
     for (const timer of this.encounterTimers.values()) {
       clearTimeout(timer);
     }
     this.encounterTimers.clear();
     this.activeEncounters.clear();
+    this.incenseCooldowns.clear();
   }
 }

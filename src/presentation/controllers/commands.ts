@@ -165,11 +165,21 @@ export const userCommands = {
   SHOP: {
     [LanguageCodes.English]: {
       command: "shop",
-      description: "Exchange Pokeballs for Great, Ultra, or Master Balls",
+      description: "Exchange Pokeballs for Great, Ultra, Master Balls, or items",
     },
     [LanguageCodes.Spanish]: {
       command: "tienda",
-      description: "Intercambia Pokeballs por Great, Ultra o Master Balls",
+      description: "Intercambia Pokeballs por Great, Ultra, Master Balls o items",
+    },
+  },
+  USE_ITEM: {
+    [LanguageCodes.English]: {
+      command: "use",
+      description: "Use a Rare Candy or Incense from your bag",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "usar",
+      description: "Usa un Caramelo Raro o Incienso de tu mochila",
     },
   },
   PROFILE: {

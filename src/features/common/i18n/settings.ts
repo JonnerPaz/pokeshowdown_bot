@@ -19,6 +19,7 @@ export const EN_SETTINGS_MESSAGES = {
   // Localized group spawn captions (used when group language is set)
   "settings.spawn.scheduledHeadline": "🌿 *A wild Pokémon wandered into the group!*",
   "settings.spawn.messageHeadline": "🌿 *A wild Pokémon appeared!*",
+  "settings.spawn.incenseHeadline": "🌿 *@{username} lit an Incense and attracted a wild Pokémon!*",
   "settings.spawn.body":
     "{headline}\n\nA wild *{name}*{shinyMark} jumped out of the tall grass!\nAny trainer in this group can throw a Pokéball to catch it!",
   "settings.spawn.unattendedFlee":
@@ -151,6 +152,8 @@ export const ES_SETTINGS_MESSAGES: Record<SettingsMessageKey, string> = {
   // Localized group spawn captions
   "settings.spawn.scheduledHeadline": "🌿 *¡Un Pokémon salvaje entró al grupo!*",
   "settings.spawn.messageHeadline": "🌿 *¡Apareció un Pokémon salvaje!*",
+  "settings.spawn.incenseHeadline":
+    "🌿 *¡@{username} encendió un Incienso y atrajo a un Pokémon salvaje!*",
   "settings.spawn.body":
     "{headline}\n\n¡Un *{name}*{shinyMark} salvaje saltó de la hierba alta!\n¡Cualquier entrenador de este grupo puede lanzar una Pokéball para atraparlo!",
   "settings.spawn.unattendedFlee":
