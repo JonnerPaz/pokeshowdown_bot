@@ -24,7 +24,8 @@ Commands are lowercase and start with `/`. All commands live in
 | `/spawns`   | `/apariciones`   | Check or toggle periodic wild spawns in a group (`on` / `off`, synced with `/settings`).     |
 | `/bag`      | `/mochila`       | View Pokéballs and the item inventory.                                                       |
 | `/daily`    | `/diario`        | Claim daily Pokéballs and the streak bonus.                                                  |
-| `/shop`     | `/tienda`        | Exchange Pokéballs for Great, Ultra, or Master Balls.                                        |
+| `/shop`     | `/tienda`        | Exchange Pokéballs for Great, Ultra, Master Balls, Rare Candies, or Incense.                 |
+| `/use`      | `/usar`          | Use a Rare Candy (`/use candy`) or Incense (`/use incense` in groups) from your bag.         |
 
 ## Collection and progression
 
@@ -62,12 +63,12 @@ See [Mini App Arena](mini-app-arena.md) for the full flow.
 
 ## Pokédex, profile, and information
 
-| English        | Spanish      | Description                                             |
-| :------------- | :----------- | :------------------------------------------------------ |
-| `/pokedex`     | `/pokedex`   | Look up a Pokémon by name or national Dex number.       |
-| `/profile`     | `/perfil`    | View your Trainer Card, battle record, rank, and buddy. |
-| `/leaderboard` | `/ranking`   | View the global top 10 and your position.               |
-| `/buddy`       | `/companero` | Choose the Pokémon that accompanies your profile.       |
+| English        | Spanish      | Description                                                 |
+| :------------- | :----------- | :---------------------------------------------------------- |
+| `/pokedex`     | `/pokedex`   | Look up a Pokémon by name or national Dex number.           |
+| `/profile`     | `/perfil`    | View your Trainer Card, battle record, rank, and buddy.     |
+| `/leaderboard` | `/ranking`   | View the battle leaderboard for the current group (Top 10). |
+| `/buddy`       | `/companero` | Choose the Pokémon that accompanies your profile.           |
 
 ## Inline mode
 
