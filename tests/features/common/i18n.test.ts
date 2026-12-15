@@ -161,8 +161,14 @@ describe("Multi-Feature Spanish Localization Integration", () => {
     expect(client.getSentMessages().at(-1)?.text).toContain("Entrenador Guay");
 
     client.clear();
-    await dispatchCommand("/ranking", { fromId: userId, username: "admin_es", languageCode: "es" });
-    expect(client.getSentMessages().at(-1)?.text).toContain("Clasificación de ShowdownBot");
+    await dispatchCommand("/ranking", {
+      fromId: userId,
+      username: "admin_es",
+      chatId: -100777,
+      isGroup: true,
+      languageCode: "es",
+    });
+    expect(client.getSentMessages().at(-1)?.text).toContain("Clasificación —");
 
     // 6. /pokedex in Spanish
     client.clear();

@@ -28,7 +28,13 @@ describe("Shop Config & Service Unit Tests", () => {
     expect(SHOP_BALL_RATES.GREAT_BALL_COST_POKEBALLS).toBe(5);
     expect(SHOP_BALL_RATES.ULTRA_BALL_COST_GREATBALLS).toBe(5);
     expect(SHOP_BALL_RATES.MASTER_BALL_COST_ULTRABALLS).toBe(20);
-    expect(SHOP_ITEMS.map((item) => item.id)).toEqual(["great_ball", "ultra_ball", "master_ball"]);
+    expect(SHOP_ITEMS.map((item) => item.id)).toEqual([
+      "great_ball",
+      "ultra_ball",
+      "master_ball",
+      "rare_candy",
+      "incense",
+    ]);
   });
 
   it("resolves shop items by id and aliases", () => {
@@ -36,6 +42,8 @@ describe("Shop Config & Service Unit Tests", () => {
     expect(resolveShopItem("super")?.id).toBe("great_ball");
     expect(resolveShopItem("ULTRA")?.id).toBe("ultra_ball");
     expect(resolveShopItem("masterball")?.id).toBe("master_ball");
+    expect(resolveShopItem("candy")?.id).toBe("rare_candy");
+    expect(resolveShopItem("incienso")?.id).toBe("incense");
     expect(resolveShopItem("potion")).toBeUndefined();
   });
 
