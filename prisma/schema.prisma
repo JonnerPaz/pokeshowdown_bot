@@ -19,6 +19,8 @@ model User {
   greatballs  Int       @default(2)
   ultraballs  Int       @default(0)
   masterballs Int       @default(0)
+  rareCandies Int       @default(0) @map("rare_candies")
+  incenses    Int       @default(0) @map("incenses")
   lastDailyAt DateTime? @db.Timestamp(6)
   dailyStreak Int       @default(0)
 
@@ -104,4 +106,14 @@ model TeamPreset {
 
   @@unique([userId, name])
   @@index([userId, updatedAt(sort: Desc)])
+}
+
+model GroupMember {
+  id         Int      @id @default(autoincrement())
+  chatId     BigInt   @map("chat_id")
+  telegramId BigInt   @map("telegram_id")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at") @db.Timestamp(6)
+
+  @@unique([chatId, telegramId])
+  @@index([chatId, lastSeenAt])
 }

@@ -3,6 +3,7 @@ import {
   type DailyClaimParams,
   type ExchangeBallsParams,
   UserDataSource,
+  type UserItemField,
 } from "../../domain/datasource/user.datasource.js";
 import { UserEntity } from "../../domain/entities/users.entity.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
@@ -20,6 +21,8 @@ export class UserDataSourceImpl implements UserDataSource {
     greatballs: number;
     ultraballs: number;
     masterballs: number;
+    rareCandies: number;
+    incenses: number;
     lastDailyAt: Date | null;
     dailyStreak: number;
     wins: number;
@@ -116,6 +119,8 @@ export class UserDataSourceImpl implements UserDataSource {
         greatballs,
         ultraballs,
         masterballs,
+        rareCandies: user.rareCandies,
+        incenses: user.incenses,
         lastDailyAt,
         dailyStreak,
         wins: user.wins,
@@ -141,6 +146,8 @@ export class UserDataSourceImpl implements UserDataSource {
       greatballs?: number;
       ultraballs?: number;
       masterballs?: number;
+      rareCandies?: number;
+      incenses?: number;
       lastDailyAt?: Date | null;
       dailyStreak?: number;
       wins?: number;
@@ -154,6 +161,8 @@ export class UserDataSourceImpl implements UserDataSource {
     if (data.greatballs !== undefined) updateData.greatballs = data.greatballs;
     if (data.ultraballs !== undefined) updateData.ultraballs = data.ultraballs;
     if (data.masterballs !== undefined) updateData.masterballs = data.masterballs;
+    if (data.rareCandies !== undefined) updateData.rareCandies = data.rareCandies;
+    if (data.incenses !== undefined) updateData.incenses = data.incenses;
     if (data.lastDailyAt !== undefined) updateData.lastDailyAt = data.lastDailyAt;
     if (data.dailyStreak !== undefined) updateData.dailyStreak = data.dailyStreak;
     if (data.wins !== undefined) updateData.wins = data.wins;
@@ -271,6 +280,63 @@ export class UserDataSourceImpl implements UserDataSource {
     }
 
     return this.findUserByTelegramId(telegramId);
+  }
+
+  public async consumeItem(
+    telegramId: number | bigint,
+    itemField: UserItemField,
+  ): Promise<UserEntity | null> {
+    const result = await prisma.user.updateMany({
+      where: {
+        telegramId: BigInt(telegramId),
+        [itemField]: { gt: 0 },
+      },
+      data: {
+        [itemField]: { decrement: 1 },
+        updatedAt: new Date(),
+      },
+    });
+
+    if (result.count === 0) {
+      return null;
+    }
+
+    return this.findUserByTelegramId(telegramId);
+  }
+
+  public async touchGroupMember(
+    chatId: bigint,
+    telegramId: bigint,
+    now: Date = new Date(),
+  ): Promise<void> {
+    await prisma.groupMember.upsert({
+      where: { chatId_telegramId: { chatId, telegramId } },
+      create: { chatId, telegramId, lastSeenAt: now },
+      update: { lastSeenAt: now },
+    });
+  }
+
+  public async getGroupLeaderboard(chatId: bigint, limit: number = 10): Promise<UserEntity[]> {
+    const members = await prisma.groupMember.findMany({
+      where: { chatId },
+      select: { telegramId: true },
+    });
+    if (members.length === 0) {
+      return [];
+    }
+
+    const memberIds = members.map((m) => m.telegramId);
+    const users = await prisma.user.findMany({
+      where: {
+        telegramId: { in: memberIds },
+        OR: [{ wins: { gt: 0 } }, { losses: { gt: 0 } }],
+      },
+      orderBy: [{ wins: "desc" }, { losses: "asc" }],
+      take: limit,
+      include: { pokemons: { orderBy: { id: "asc" } } },
+    });
+
+    return users.map((user) => this.hydrateUser(user));
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {

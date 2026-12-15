@@ -8,6 +8,7 @@ import type {
   DailyClaimParams,
   ExchangeBallsParams,
   UserDataSource,
+  UserItemField,
 } from "../../src/domain/datasource/user.datasource.js";
 import type {
   SaveTeamPresetParams,
@@ -30,6 +31,7 @@ import { normalizeTelegramUsername } from "../../src/features/common/stringHelpe
 
 export class InMemoryUserDataSource implements UserDataSource {
   public users = new Map<number, UserEntity>();
+  public groupMembers = new Map<bigint, Set<bigint>>();
   private nextUserId = 1;
 
   public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
@@ -231,6 +233,8 @@ export class InMemoryUserDataSource implements UserDataSource {
       greatballs: existing.greatballs,
       ultraballs: existing.ultraballs,
       masterballs: existing.masterballs,
+      rareCandies: existing.rareCandies,
+      incenses: existing.incenses,
     };
     nextCounts[params.costField] -= params.costAmount;
     nextCounts[params.rewardField] += params.rewardAmount;
@@ -246,6 +250,8 @@ export class InMemoryUserDataSource implements UserDataSource {
       greatballs: nextCounts.greatballs,
       ultraballs: nextCounts.ultraballs,
       masterballs: nextCounts.masterballs,
+      rareCandies: nextCounts.rareCandies,
+      incenses: nextCounts.incenses,
       lastDailyAt: existing.lastDailyAt,
       dailyStreak: existing.dailyStreak,
       wins: existing.wins,
@@ -254,6 +260,49 @@ export class InMemoryUserDataSource implements UserDataSource {
     });
     this.users.set(existing.id, updated);
     return updated;
+  }
+
+  public async consumeItem(
+    telegramId: number | bigint,
+    itemField: UserItemField,
+  ): Promise<UserEntity | null> {
+    const existing = await this.findUserByTelegramId(telegramId);
+    if (!existing || existing.id === null) return null;
+    if (existing[itemField] <= 0) return null;
+
+    const updated = new UserEntity({
+      ...existing,
+      [itemField]: existing[itemField] - 1,
+      updatedAt: new Date(),
+    });
+    this.users.set(existing.id, updated);
+    return updated;
+  }
+
+  public async touchGroupMember(chatId: bigint, telegramId: bigint): Promise<void> {
+    let members = this.groupMembers.get(chatId);
+    if (!members) {
+      members = new Set();
+      this.groupMembers.set(chatId, members);
+    }
+    members.add(telegramId);
+  }
+
+  public async getGroupLeaderboard(chatId: bigint, limit: number = 10): Promise<UserEntity[]> {
+    const members = this.groupMembers.get(chatId);
+    if (!members || members.size === 0) return [];
+    return Array.from(this.users.values())
+      .filter(
+        (u) =>
+          u.telegramId !== null &&
+          members.has(BigInt(u.telegramId)) &&
+          (u.wins > 0 || u.losses > 0),
+      )
+      .sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return a.losses - b.losses;
+      })
+      .slice(0, limit);
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
@@ -284,6 +333,7 @@ export class InMemoryUserDataSource implements UserDataSource {
 
   public clear(): void {
     this.users.clear();
+    this.groupMembers.clear();
     this.nextUserId = 1;
   }
 }
