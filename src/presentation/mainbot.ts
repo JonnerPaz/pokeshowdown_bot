@@ -128,7 +128,9 @@ export class MainBot {
     this.deps = deps;
 
     // Hydrate cached per-group settings & group locale override for both normal
-    // updates and grammY conversation replays.
+    // updates and grammY conversation replays, and record active group members.
+    const memberSeenAt = new Map<string, number>();
+    const MEMBER_TOUCH_THROTTLE_MS = 5 * 60 * 1000;
     const hydrateGroupSettings = async (ctx: AppContext, next: () => Promise<void>) => {
       if (ctx.chat && (ctx.chat.type === "group" || ctx.chat.type === "supergroup")) {
         try {
@@ -139,6 +141,21 @@ export class MainBot {
           }
         } catch (err) {
           logError("bot.group_settings.hydrate_failed", { chatId: ctx.chat.id, error: err });
+        }
+
+        if (ctx.from?.id) {
+          const key = `${ctx.chat.id}:${ctx.from.id}`;
+          const now = Date.now();
+          const last = memberSeenAt.get(key) ?? 0;
+          if (now - last >= MEMBER_TOUCH_THROTTLE_MS) {
+            memberSeenAt.set(key, now);
+            if (memberSeenAt.size > 5000) {
+              memberSeenAt.clear();
+            }
+            void deps.userDataSource
+              .touchGroupMember(BigInt(ctx.chat.id), BigInt(ctx.from.id), new Date(now))
+              .catch(() => {});
+          }
         }
       }
       await next();
@@ -297,7 +314,14 @@ export class MainBot {
     this.bot.use(
       createPokedexFeature({ pokeApi: deps.pokeApi, userDataSource: deps.userDataSource }),
     );
-    this.bot.use(createInventoryFeature({ userDataSource: deps.userDataSource }));
+    this.bot.use(
+      createInventoryFeature({
+        userDataSource: deps.userDataSource,
+        pokemonDataSource: deps.pokemonDataSource,
+        pokeApi: deps.pokeApi,
+        groupEncounterService: deps.groupEncounterService,
+      }),
+    );
     this.bot.use(createProfileFeature({ userDataSource: deps.userDataSource }));
     this.bot.use(
       createInlineFeature({ pokeApi: deps.pokeApi, userDataSource: deps.userDataSource }),

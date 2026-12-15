@@ -78,9 +78,14 @@ export function formatLeaderboard(
   topUsers: UserEntity[],
   callerTelegramId?: number | bigint,
   locale: BotLocale = "en",
+  groupTitle?: string | null,
 ): string {
+  const resolvedTitle = groupTitle
+    ? escapeMarkdown(groupTitle)
+    : t(locale, "settings.groupTitleFallback");
+
   if (topUsers.length === 0) {
-    return t(locale, "profile.leaderboardEmpty");
+    return t(locale, "profile.leaderboardEmpty", { groupTitle: resolvedTitle });
   }
 
   const medals = ["🥇", "🥈", "🥉"];
@@ -120,6 +125,7 @@ export function formatLeaderboard(
   }
 
   return t(locale, "profile.leaderboard", {
+    groupTitle: resolvedTitle,
     lines: lines.join("\n"),
     footer,
   });

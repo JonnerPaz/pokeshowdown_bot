@@ -2,6 +2,7 @@ import { Composer } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
+import { isGroupChat } from "../common/chatHelper.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
 import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
@@ -50,8 +51,19 @@ export function createProfileFeature(deps: ProfileFeatureDeps): Composer<AppCont
 
   registerFeatureCommand(commandGroup, "LEADERBOARD", async (ctx) => {
     const locale = resolveLocale(ctx);
-    const topUsers = await deps.userDataSource.getLeaderboard(10);
-    const text = formatLeaderboard(topUsers, ctx.from?.id, locale);
+    if (!isGroupChat(ctx) || !ctx.chat) {
+      await ctx.reply(t(locale, "profile.leaderboardGroupOnly"), { parse_mode: "Markdown" });
+      return;
+    }
+
+    const chatId = BigInt(ctx.chat.id);
+    if (ctx.from?.id) {
+      await deps.userDataSource.touchGroupMember(chatId, BigInt(ctx.from.id)).catch(() => {});
+    }
+
+    const groupTitle = "title" in ctx.chat ? ctx.chat.title : null;
+    const topUsers = await deps.userDataSource.getGroupLeaderboard(chatId, 10);
+    const text = formatLeaderboard(topUsers, ctx.from?.id, locale, groupTitle);
     await ctx.reply(text, { parse_mode: "Markdown" });
   });
 
