@@ -3,9 +3,10 @@ import { GROUP_SCHEDULED_MAX_MISSED } from "../../domain/data/constants.js";
 import {
   GroupChatDataSource,
   type GroupChatStats,
+  type GroupSettingsPatch,
   type UpsertGroupChatData,
 } from "../../domain/datasource/groupChat.datasource.js";
-import { GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
+import { DEFAULT_GROUP_SETTINGS, GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
 
 export class GroupChatDataSourceImpl implements GroupChatDataSource {
   public async upsertGroup(
@@ -102,6 +103,64 @@ export class GroupChatDataSourceImpl implements GroupChatDataSource {
       },
     });
     return GroupChatEntity.fromObject(record);
+  }
+
+  public async updateGroupSettings(
+    chatId: bigint,
+    patch: GroupSettingsPatch,
+  ): Promise<GroupChatEntity> {
+    const updateData = {
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.scheduledSpawnsEnabled !== undefined
+        ? {
+            scheduledSpawnsEnabled: patch.scheduledSpawnsEnabled,
+            ...(patch.scheduledSpawnsEnabled ? { consecutiveMissed: 0 } : {}),
+          }
+        : {}),
+      ...(patch.messageSpawnsEnabled !== undefined
+        ? { messageSpawnsEnabled: patch.messageSpawnsEnabled }
+        : {}),
+      ...(patch.spawnFrequency !== undefined ? { spawnFrequency: patch.spawnFrequency } : {}),
+      ...(patch.encounterTimeoutSec !== undefined
+        ? { encounterTimeoutSec: patch.encounterTimeoutSec }
+        : {}),
+      ...(patch.shinyCap !== undefined ? { shinyCap: patch.shinyCap } : {}),
+      ...(patch.evolveCap !== undefined ? { evolveCap: patch.evolveCap } : {}),
+      ...(patch.tradesEnabled !== undefined ? { tradesEnabled: patch.tradesEnabled } : {}),
+      ...(patch.battlesEnabled !== undefined ? { battlesEnabled: patch.battlesEnabled } : {}),
+      ...(patch.tournamentsEnabled !== undefined
+        ? { tournamentsEnabled: patch.tournamentsEnabled }
+        : {}),
+      ...(patch.language !== undefined ? { language: patch.language } : {}),
+    };
+
+    const record = await prisma.groupChat.upsert({
+      where: { chatId },
+      create: {
+        chatId,
+        title: patch.title ?? null,
+        scheduledSpawnsEnabled:
+          patch.scheduledSpawnsEnabled ?? DEFAULT_GROUP_SETTINGS.scheduledSpawnsEnabled,
+        messageSpawnsEnabled:
+          patch.messageSpawnsEnabled ?? DEFAULT_GROUP_SETTINGS.messageSpawnsEnabled,
+        spawnFrequency: patch.spawnFrequency ?? DEFAULT_GROUP_SETTINGS.spawnFrequency,
+        encounterTimeoutSec:
+          patch.encounterTimeoutSec ?? DEFAULT_GROUP_SETTINGS.encounterTimeoutSec,
+        shinyCap: patch.shinyCap ?? DEFAULT_GROUP_SETTINGS.shinyCap,
+        evolveCap: patch.evolveCap ?? DEFAULT_GROUP_SETTINGS.evolveCap,
+        tradesEnabled: patch.tradesEnabled ?? DEFAULT_GROUP_SETTINGS.tradesEnabled,
+        battlesEnabled: patch.battlesEnabled ?? DEFAULT_GROUP_SETTINGS.battlesEnabled,
+        tournamentsEnabled: patch.tournamentsEnabled ?? DEFAULT_GROUP_SETTINGS.tournamentsEnabled,
+        language: patch.language ?? DEFAULT_GROUP_SETTINGS.language,
+        consecutiveMissed: 0,
+      },
+      update: updateData,
+    });
+    return GroupChatEntity.fromObject(record);
+  }
+
+  public async resetGroupSettings(chatId: bigint): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS });
   }
 
   public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {
