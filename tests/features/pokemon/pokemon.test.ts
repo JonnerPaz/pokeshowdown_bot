@@ -703,11 +703,11 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    await dispatchCommand("/evolve", { fromId: userId });
+    await dispatchCommand("/evolve", { fromId: userId, isGroup: true });
     expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
     expect(client.getCalls("sendPhoto")).toHaveLength(0);
 
-    await dispatchCallback(`pkmn:evolve:go:301:0:${userId}`, { fromId: userId });
+    await dispatchCallback(`pkmn:evolve:go:301:0:${userId}`, { fromId: userId, isGroup: true });
 
     const user = await userDataSource.findUserByTelegramId(userId);
     expect(user?.pokemons.length).toBe(1);
@@ -732,7 +732,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    await dispatchCommand("/evolve charmander", { fromId: userId });
+    await dispatchCommand("/evolve charmander", { fromId: userId, isGroup: true });
     expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
     expect(client.getCalls("sendPhoto")).toHaveLength(0);
 
@@ -760,7 +760,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    await dispatchCommand("/evolve charmander", { fromId: userId });
+    await dispatchCommand("/evolve charmander", { fromId: userId, isGroup: true });
 
     const user = await userDataSource.findUserByTelegramId(userId);
     expect(user?.pokemons.length).toBe(1);
@@ -1117,13 +1117,13 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    // 1. Make eevee shiny (stateless direct command, zero photos)
-    await dispatchCommand("/shiny eevee", { fromId: userId });
+    // 1. Make eevee shiny (stateless direct command in group, default SHINY_CAP = 10)
+    await dispatchCommand("/shiny eevee", { fromId: userId, isGroup: true });
     expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
 
     let updated = await userDataSource.findUserByTelegramId(userId);
     expect(updated?.pokemons[0]?.isShiny).toBe(true);
-    expect(updated?.pokemons[0]?.timesCaught).toBe(9);
+    expect(updated?.pokemons[0]?.timesCaught).toBe(2);
 
     // 2. Give eevee a nickname
     const nickPromise = dispatchCommand("/nickname", { fromId: userId });
@@ -1453,7 +1453,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    await dispatchCommand("/evolve   charmander  ", { fromId: userId });
+    await dispatchCommand("/evolve   charmander  ", { fromId: userId, isGroup: true });
 
     const refreshed = await userDataSource.findUserByTelegramId(userId);
     const mergedCharmeleon = refreshed?.pokemons.find((p) => p.id === 703);

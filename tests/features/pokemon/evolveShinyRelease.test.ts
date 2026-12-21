@@ -131,8 +131,18 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
     );
 
     await Promise.all([
-      dispatchCallback("pkmn:evolve:go:31:0:1010", { fromId: 1010, messageId: 1000 }),
-      dispatchCallback("pkmn:evolve:go:31:0:1010", { fromId: 1010, messageId: 1000 }),
+      dispatchCallback("pkmn:evolve:go:31:0:1010", {
+        fromId: 1010,
+        chatId: -100778,
+        isGroup: true,
+        messageId: 1000,
+      }),
+      dispatchCallback("pkmn:evolve:go:31:0:1010", {
+        fromId: 1010,
+        chatId: -100778,
+        isGroup: true,
+        messageId: 1000,
+      }),
     ]);
 
     expect(evolveCalls).toBe(1);
@@ -150,7 +160,7 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
         createdAt: new Date(),
         updatedAt: new Date(),
         pokemons: [
-          createMockPokemon("staryu", "water", { id: 41, timesCaught: 4, isShiny: false }),
+          createMockPokemon("staryu", "water", { id: 41, timesCaught: 12, isShiny: false }),
           createMockPokemon("goldeen", "water", { id: 42, timesCaught: 1, isShiny: false }),
         ],
       }),
@@ -162,7 +172,7 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
         username: "brock",
         createdAt: new Date(),
         updatedAt: new Date(),
-        pokemons: [createMockPokemon("onix", "rock", { id: 51, timesCaught: 5, isShiny: false })],
+        pokemons: [createMockPokemon("onix", "rock", { id: 51, timesCaught: 10, isShiny: false })],
       }),
     );
 
@@ -197,7 +207,7 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
 
     const refreshedMisty = await userDataSource.findUserByTelegramId(2001);
     expect(refreshedMisty?.pokemons.find((p) => p.id === 41)?.isShiny).toBe(true);
-    expect(refreshedMisty?.pokemons.find((p) => p.id === 41)?.timesCaught).toBe(1);
+    expect(refreshedMisty?.pokemons.find((p) => p.id === 41)?.timesCaught).toBe(2);
   });
 
   it("supports direct /release <name> without re-opening the full list and paginates /release", async () => {
@@ -258,10 +268,38 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
     expect((await userDataSource.findUserByTelegramId(userId))?.pokemons).toHaveLength(9);
   });
 
+  it("rejects /evolve and /shiny in private chats", async () => {
+    const { dispatchCommand, client, userDataSource } = await createTestBot();
+    const userId = 4000;
+
+    userDataSource.seedUser(
+      new UserEntity({
+        id: 1,
+        telegramId: BigInt(userId),
+        username: "solo_user",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [createMockPokemon("charmander", "fire", { id: 499, timesCaught: 15 })],
+      }),
+    );
+
+    await dispatchCommand("/evolve charmander", { fromId: userId, username: "solo_user" });
+    expect(client.getSentMessages()[0]?.text).toContain("only available in group chats");
+    expect((await userDataSource.findUserByTelegramId(userId))?.pokemons[0]?.name).toBe(
+      "charmander",
+    );
+
+    client.clear();
+    await dispatchCommand("/shiny charmander", { fromId: userId, username: "solo_user" });
+    expect(client.getSentMessages()[0]?.text).toContain("only available in group chats");
+    expect((await userDataSource.findUserByTelegramId(userId))?.pokemons[0]?.isShiny).toBe(false);
+  });
+
   it("closes menus on button tap and silently auto-deletes inactive /evolve menus after timeout", async () => {
     vi.useFakeTimers();
     const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
     const userId = 4001;
+    const groupId = -100999;
 
     userDataSource.seedUser(
       new UserEntity({
@@ -271,21 +309,36 @@ describe("Minimalist Concurrent /evolve, /shiny, and /release", () => {
         createdAt: new Date(),
         updatedAt: new Date(),
         pokemons: [
-          createMockPokemon("charmander", "fire", { id: 501, timesCaught: 3 }),
-          createMockPokemon("bulbasaur", "grass", { id: 502, timesCaught: 3 }),
+          createMockPokemon("charmander", "fire", { id: 501, timesCaught: 12 }),
+          createMockPokemon("bulbasaur", "grass", { id: 502, timesCaught: 12 }),
         ],
       }),
     );
 
     // Open /evolve and close explicitly -> immediate delete
-    await dispatchCommand("/evolve", { fromId: userId, username: "idle_user" });
+    await dispatchCommand("/evolve", {
+      fromId: userId,
+      username: "idle_user",
+      chatId: groupId,
+      isGroup: true,
+    });
     expect(client.getSentMessages()[0]?.text).not.toContain("Auto-closes");
-    await dispatchCallback(`pkmn:evolve:close:${userId}`, { fromId: userId, messageId: 1000 });
+    await dispatchCallback(`pkmn:evolve:close:${userId}`, {
+      fromId: userId,
+      chatId: groupId,
+      isGroup: true,
+      messageId: 1000,
+    });
     expect(client.getCalls("deleteMessage")).toHaveLength(1);
 
     // Open /shiny and leave idle -> auto-deletes after POKEMON_MENU_TIMEOUT_MS
     client.clear();
-    await dispatchCommand("/shiny", { fromId: userId, username: "idle_user" });
+    await dispatchCommand("/shiny", {
+      fromId: userId,
+      username: "idle_user",
+      chatId: groupId,
+      isGroup: true,
+    });
     await vi.advanceTimersByTimeAsync(POKEMON_MENU_TIMEOUT_MS - 5_000);
     expect(client.getCalls("deleteMessage")).toHaveLength(0);
 

@@ -2,6 +2,7 @@ import type { BattleMatchDataSource } from "../../src/domain/datasource/battleMa
 import type {
   GroupChatDataSource,
   GroupChatStats,
+  GroupSettingsPatch,
   UpsertGroupChatData,
 } from "../../src/domain/datasource/groupChat.datasource.js";
 import type {
@@ -16,7 +17,10 @@ import type {
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
 import { BattleMatchEntity } from "../../src/domain/entities/battleMatch.entity.js";
 import { MAX_TEAM_PRESETS, TeamPresetEntity } from "../../src/domain/entities/teamPreset.entity.js";
-import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
+import {
+  DEFAULT_GROUP_SETTINGS,
+  GroupChatEntity,
+} from "../../src/domain/entities/groupChat.entity.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../src/domain/items/ballTypes.js";
@@ -610,14 +614,10 @@ export class InMemoryGroupChatDataSource implements GroupChatDataSource {
     const existing = this.groups.get(chatId);
     if (existing) {
       const updated = new GroupChatEntity({
-        id: existing.id,
-        chatId: existing.chatId,
+        ...existing,
         title: options.title !== undefined ? options.title : existing.title,
-        scheduledSpawnsEnabled: existing.scheduledSpawnsEnabled,
-        lastSpawnAt: existing.lastSpawnAt,
         lastMessageAt: options.touchMessage ? now : existing.lastMessageAt,
         consecutiveMissed: options.resetMissed ? 0 : existing.consecutiveMissed,
-        createdAt: existing.createdAt,
         updatedAt: now,
       });
       this.groups.set(chatId, updated);
@@ -725,6 +725,45 @@ export class InMemoryGroupChatDataSource implements GroupChatDataSource {
     });
     this.groups.set(chatId, updated);
     return updated;
+  }
+
+  public async updateGroupSettings(
+    chatId: bigint,
+    patch: GroupSettingsPatch,
+  ): Promise<GroupChatEntity> {
+    const existing = await this.upsertGroup(chatId);
+    const updated = new GroupChatEntity({
+      ...existing,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.scheduledSpawnsEnabled !== undefined
+        ? {
+            scheduledSpawnsEnabled: patch.scheduledSpawnsEnabled,
+            consecutiveMissed: patch.scheduledSpawnsEnabled ? 0 : existing.consecutiveMissed,
+          }
+        : {}),
+      ...(patch.messageSpawnsEnabled !== undefined
+        ? { messageSpawnsEnabled: patch.messageSpawnsEnabled }
+        : {}),
+      ...(patch.spawnFrequency !== undefined ? { spawnFrequency: patch.spawnFrequency } : {}),
+      ...(patch.encounterTimeoutSec !== undefined
+        ? { encounterTimeoutSec: patch.encounterTimeoutSec }
+        : {}),
+      ...(patch.shinyCap !== undefined ? { shinyCap: patch.shinyCap } : {}),
+      ...(patch.evolveCap !== undefined ? { evolveCap: patch.evolveCap } : {}),
+      ...(patch.tradesEnabled !== undefined ? { tradesEnabled: patch.tradesEnabled } : {}),
+      ...(patch.battlesEnabled !== undefined ? { battlesEnabled: patch.battlesEnabled } : {}),
+      ...(patch.tournamentsEnabled !== undefined
+        ? { tournamentsEnabled: patch.tournamentsEnabled }
+        : {}),
+      ...(patch.language !== undefined ? { language: patch.language } : {}),
+      updatedAt: new Date(),
+    });
+    this.groups.set(chatId, updated);
+    return updated;
+  }
+
+  public async resetGroupSettings(chatId: bigint): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS });
   }
 
   public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {
