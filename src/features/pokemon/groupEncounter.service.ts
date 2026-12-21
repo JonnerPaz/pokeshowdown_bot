@@ -94,10 +94,8 @@ export class GroupEncounterService {
     this.fleeChance = options.fleeChance ?? GROUP_CATCH_FLEE_CHANCE;
   }
 
-  private randomThreshold(): number {
-    return Math.floor(
-      Math.random() * (this.spawnMessageMax - this.spawnMessageMin + 1) + this.spawnMessageMin,
-    );
+  private randomThreshold(min = this.spawnMessageMin, max = this.spawnMessageMax): number {
+    return Math.floor(Math.random() * (max - min + 1) + min);
   }
 
   /**
@@ -112,19 +110,27 @@ export class GroupEncounterService {
     }
   }
 
-  public trackMessage(chatId: number | bigint, senderId?: number | bigint): boolean {
+  public trackMessage(
+    chatId: number | bigint,
+    senderId?: number | bigint,
+    rangeOverride?: { min: number; max: number },
+  ): boolean {
     const key = String(chatId);
     let activity = this.chatActivity.get(key);
     const now = Date.now();
+    const min = rangeOverride?.min ?? this.spawnMessageMin;
+    const max = rangeOverride?.max ?? this.spawnMessageMax;
 
     if (!activity) {
       activity = {
         count: 0,
-        threshold: this.randomThreshold(),
+        threshold: this.randomThreshold(min, max),
         lastSpawnTime: 0,
         lastSeenAt: now,
       };
       this.chatActivity.set(key, activity);
+    } else if (rangeOverride && activity.threshold > max) {
+      activity.threshold = this.randomThreshold(min, max);
     }
 
     activity.lastSeenAt = now;
@@ -150,7 +156,7 @@ export class GroupEncounterService {
       now - activity.lastSpawnTime >= this.spawnCooldownMs
     ) {
       activity.count = 0;
-      activity.threshold = this.randomThreshold();
+      activity.threshold = this.randomThreshold(min, max);
       activity.lastSpawnTime = now;
       return true;
     }

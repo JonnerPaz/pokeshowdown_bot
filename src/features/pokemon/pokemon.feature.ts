@@ -73,6 +73,7 @@ import {
   GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
   MAX_PKMN_PARTY,
   SHINY_CAP,
+  SPAWN_FREQUENCY_RANGES,
 } from "../../domain/data/constants.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
@@ -122,9 +123,17 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     menuTimers.set(key, timer);
   };
 
+  async function resolveGroup(ctx: AppContext) {
+    if (!isGroupChat(ctx) || !ctx.chat || !effectiveDeps.groupChatDataSource) return null;
+    return effectiveDeps.groupChatDataSource
+      .findGroupByChatId(BigInt(ctx.chat.id))
+      .catch(() => null);
+  }
+
   async function executeEvolution(
     user: UserEntity,
     pokemon: PokemonEntity,
+    evolveCap: number = EVOLVE_CAP,
   ): Promise<{ evolved: true; result: PokemonEntity } | { evolved: false }> {
     const wasBuddy = user.buddyPokemonId === pokemon.id;
     const evolvedPokemon = await evolvePokemonOperation(
@@ -132,6 +141,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       effectiveDeps.pokeApi,
       effectiveDeps.pokemonDataSource,
       user.id ?? undefined,
+      evolveCap,
     );
 
     if (evolvedPokemon.name === pokemon.name) {
@@ -145,8 +155,11 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     return { evolved: true, result: evolvedPokemon };
   }
 
-  async function executeShinyUnlock(pokemon: PokemonEntity): Promise<PokemonEntity> {
-    const shinyPokemon = PokemonEntity.fromObject(pokemon).spendForShiny(SHINY_CAP);
+  async function executeShinyUnlock(
+    pokemon: PokemonEntity,
+    shinyCap: number = SHINY_CAP,
+  ): Promise<PokemonEntity> {
+    const shinyPokemon = PokemonEntity.fromObject(pokemon).spendForShiny(shinyCap);
     await effectiveDeps.pokemonDataSource.updatePokemon(pokemon, {
       isShiny: shinyPokemon.isShiny,
       timesCaught: shinyPokemon.timesCaught,
@@ -194,21 +207,39 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         }
       }
 
-      const shouldSpawn = groupEncounterService.trackMessage(chatIdNum, ctx.from?.id);
-      if (shouldSpawn) {
-        await groupEncounterService
-          .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi })
-          .then(async () => {
-            effectiveDeps.metrics?.recordEvent("group_spawn");
-            if (effectiveDeps.groupChatDataSource) {
-              await effectiveDeps.groupChatDataSource
-                .recordSpawn(chatId, new Date())
-                .catch((err) => console.error("groupChat.recordSpawn failed", { err }));
-            }
-          })
-          .catch((err) => {
-            console.error("Spontaneous group spawn failed:", err);
-          });
+      const groupSettings = effectiveDeps.groupChatDataSource
+        ? await effectiveDeps.groupChatDataSource.findGroupByChatId(chatId).catch(() => null)
+        : null;
+
+      if (groupSettings?.messageSpawnsEnabled !== false) {
+        const rangeOverride =
+          groupSettings && groupSettings.spawnFrequency !== "normal"
+            ? SPAWN_FREQUENCY_RANGES[groupSettings.spawnFrequency]
+            : undefined;
+        const shouldSpawn = groupEncounterService.trackMessage(
+          chatIdNum,
+          ctx.from?.id,
+          rangeOverride,
+        );
+        if (shouldSpawn) {
+          const spawnOptions =
+            groupSettings && groupSettings.encounterTimeoutSec !== 120
+              ? { timeoutMs: groupSettings.encounterTimeoutSec * 1000 }
+              : undefined;
+          await groupEncounterService
+            .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi }, spawnOptions)
+            .then(async () => {
+              effectiveDeps.metrics?.recordEvent("group_spawn");
+              if (effectiveDeps.groupChatDataSource) {
+                await effectiveDeps.groupChatDataSource
+                  .recordSpawn(chatId, new Date())
+                  .catch((err) => console.error("groupChat.recordSpawn failed", { err }));
+              }
+            })
+            .catch((err) => {
+              console.error("Spontaneous group spawn failed:", err);
+            });
+        }
       }
     }
     await next();
@@ -1449,16 +1480,27 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
   });
 
-  // Mount stateless /evolve (/evolucionar) command
+  // Mount stateless /evolve (/evolucionar) command (group chats only)
   registerFeatureCommand(commandGroup, "EVOLVE", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+
+    if (!isGroupChat(ctx)) {
+      await ctx.reply(
+        "🧬 *Evolution is only available in group chats!*\nUse /evolve inside a group to evolve your Pokémon.",
+        { parse_mode: "Markdown" },
+      );
+      return;
+    }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
       await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
       return;
     }
+
+    const group = await resolveGroup(ctx);
+    const evolveCap = group?.evolveCap ?? EVOLVE_CAP;
 
     const query = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1).join(" ").trim();
     if (query) {
@@ -1467,7 +1509,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         return;
       }
 
-      const pokemon = findEvolveCandidate(user.pokemons, query);
+      const pokemon = findEvolveCandidate(user.pokemons, query, evolveCap);
       if (!pokemon) {
         await ctx.reply(
           `❌ You don't have *${escapeMarkdown(query)}* in your collection. Use /evolve to see eligible Pokémon.`,
@@ -1475,9 +1517,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         );
         return;
       }
-      if (pokemon.timesCaught < EVOLVE_CAP) {
+      if (pokemon.timesCaught < evolveCap) {
         await ctx.reply(
-          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${EVOLVE_CAP} catches — you need ${EVOLVE_CAP - pokemon.timesCaught} more to evolve it.`,
+          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${evolveCap} catches — you need ${evolveCap - pokemon.timesCaught} more to evolve it.`,
           { parse_mode: "Markdown" },
         );
         return;
@@ -1485,7 +1527,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
       evolveInFlight.add(userId);
       try {
-        const outcome = await executeEvolution(user, pokemon);
+        const outcome = await executeEvolution(user, pokemon, evolveCap);
         if (!outcome.evolved) {
           await ctx.reply(`ℹ️ *${escapeMarkdown(pokemon.name)}* can't evolve any further.`, {
             parse_mode: "Markdown",
@@ -1501,13 +1543,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    const eligible = getEvolvablePokemons(user);
+    const eligible = getEvolvablePokemons(user, evolveCap);
     if (eligible.length === 0) {
-      await ctx.reply(formatNoEvolvableMessage(user), { parse_mode: "Markdown" });
+      await ctx.reply(formatNoEvolvableMessage(user, evolveCap), { parse_mode: "Markdown" });
       return;
     }
 
-    const sent = await ctx.reply(formatEvolveMenuMessage(user, eligible, 0), {
+    const sent = await ctx.reply(formatEvolveMenuMessage(user, eligible, 0, undefined, evolveCap), {
       parse_mode: "Markdown",
       reply_markup: createEvolvePickKeyboard(eligible, 0, userId),
     });
@@ -1520,6 +1562,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const callerId = Number(ctx.match[2]);
     if (!ctx.from) return;
 
+    if (!isGroupChat(ctx)) {
+      await ctx.answerCallbackQuery({
+        text: "🧬 Evolution is only available in group chats!",
+        show_alert: true,
+      });
+      return;
+    }
+
     if (ctx.from.id !== callerId) {
       await ctx.answerCallbackQuery({
         text: "🚫 This evolution menu belongs to another trainer! Use /evolve to open your own.",
@@ -1530,7 +1580,8 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
     if (!user) return;
-    const eligible = getEvolvablePokemons(user);
+    const evolveCap = (await resolveGroup(ctx))?.evolveCap ?? EVOLVE_CAP;
+    const eligible = getEvolvablePokemons(user, evolveCap);
     const msgChatId = ctx.callbackQuery.message?.chat.id;
     const msgId = ctx.callbackQuery.message?.message_id;
 
@@ -1540,7 +1591,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       }
       await ctx.answerCallbackQuery();
       await ctx
-        .editMessageText(formatNoEvolvableMessage(user), {
+        .editMessageText(formatNoEvolvableMessage(user, evolveCap), {
           parse_mode: "Markdown",
           reply_markup: new InlineKeyboard(),
         })
@@ -1556,7 +1607,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     await ctx.answerCallbackQuery();
     await ctx
-      .editMessageText(formatEvolveMenuMessage(user, eligible, safePage), {
+      .editMessageText(formatEvolveMenuMessage(user, eligible, safePage, undefined, evolveCap), {
         parse_mode: "Markdown",
         reply_markup: createEvolvePickKeyboard(eligible, safePage, callerId),
       })
@@ -1568,6 +1619,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const page = Number(ctx.match[2]);
     const callerId = Number(ctx.match[3]);
     if (!ctx.from) return;
+
+    if (!isGroupChat(ctx)) {
+      await ctx.answerCallbackQuery({
+        text: "🧬 Evolution is only available in group chats!",
+        show_alert: true,
+      });
+      return;
+    }
 
     if (ctx.from.id !== callerId) {
       await ctx.answerCallbackQuery({
@@ -1589,9 +1648,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     try {
       const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
       if (!user) return;
+      const evolveCap = (await resolveGroup(ctx))?.evolveCap ?? EVOLVE_CAP;
 
       const pokemon = user.pokemons.find((p) => p.id === pokemonId);
-      if (!pokemon || pokemon.timesCaught < EVOLVE_CAP) {
+      if (!pokemon || pokemon.timesCaught < evolveCap) {
         await ctx.answerCallbackQuery({
           text: "This Pokémon is no longer eligible to evolve.",
           show_alert: true,
@@ -1599,7 +1659,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         return;
       }
 
-      const outcome = await executeEvolution(user, pokemon);
+      const outcome = await executeEvolution(user, pokemon, evolveCap);
       if (!outcome.evolved) {
         await ctx.answerCallbackQuery({
           text: `${pokemon.name} can't evolve anymore!`,
@@ -1612,7 +1672,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       await ctx.answerCallbackQuery({ text: `🧬 Evolved into ${evolvedCap}!` });
 
       const refreshed = (await effectiveDeps.userDataSource.findUserByTelegramId(callerId)) ?? user;
-      const remaining = getEvolvablePokemons(refreshed);
+      const remaining = getEvolvablePokemons(refreshed, evolveCap);
       const msgChatId = ctx.callbackQuery.message?.chat.id;
       const msgId = ctx.callbackQuery.message?.message_id;
 
@@ -1643,6 +1703,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
             remaining,
             safePage,
             `✅ *${escapeMarkdown(fromCap)}* evolved into *${escapeMarkdown(evolvedCap)}*!`,
+            evolveCap,
           ),
           {
             parse_mode: "Markdown",
@@ -1683,16 +1744,26 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
   });
 
-  // Mount stateless /shiny (/brillante) command
+  // Mount stateless /shiny (/brillante) command (group chats only)
   registerFeatureCommand(commandGroup, "SHINY", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+
+    if (!isGroupChat(ctx)) {
+      await ctx.reply(
+        "✨ *Shiny unlocking is only available in group chats!*\nUse /shiny inside a group to make a Pokémon Shiny.",
+        { parse_mode: "Markdown" },
+      );
+      return;
+    }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
       await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
       return;
     }
+
+    const shinyCap = (await resolveGroup(ctx))?.shinyCap ?? SHINY_CAP;
 
     const query = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1).join(" ").trim();
     if (query) {
@@ -1701,7 +1772,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         return;
       }
 
-      const pokemon = findShinyCandidate(user.pokemons, query);
+      const pokemon = findShinyCandidate(user.pokemons, query, shinyCap);
       if (!pokemon) {
         await ctx.reply(
           `❌ You don't have *${escapeMarkdown(query)}* in your collection. Use /shiny to see eligible Pokémon.`,
@@ -1715,9 +1786,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         });
         return;
       }
-      if (pokemon.timesCaught < SHINY_CAP) {
+      if (pokemon.timesCaught < shinyCap) {
         await ctx.reply(
-          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${SHINY_CAP} catches — you need ${SHINY_CAP - pokemon.timesCaught} more to unlock Shiny.`,
+          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${shinyCap} catches — you need ${shinyCap - pokemon.timesCaught} more to unlock Shiny.`,
           { parse_mode: "Markdown" },
         );
         return;
@@ -1725,7 +1796,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
       shinyInFlight.add(userId);
       try {
-        await executeShinyUnlock(pokemon);
+        await executeShinyUnlock(pokemon, shinyCap);
         await ctx.reply(formatShinySuccessMessage(user, pokemon), { parse_mode: "Markdown" });
       } finally {
         shinyInFlight.delete(userId);
@@ -1733,13 +1804,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    const eligible = getShinyEligiblePokemons(user);
+    const eligible = getShinyEligiblePokemons(user, shinyCap);
     if (eligible.length === 0) {
-      await ctx.reply(formatNoShinyEligibleMessage(user), { parse_mode: "Markdown" });
+      await ctx.reply(formatNoShinyEligibleMessage(user, shinyCap), { parse_mode: "Markdown" });
       return;
     }
 
-    const sent = await ctx.reply(formatShinyMenuMessage(user, eligible, 0), {
+    const sent = await ctx.reply(formatShinyMenuMessage(user, eligible, 0, undefined, shinyCap), {
       parse_mode: "Markdown",
       reply_markup: createShinyPickKeyboard(eligible, 0, userId),
     });
@@ -1752,6 +1823,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const callerId = Number(ctx.match[2]);
     if (!ctx.from) return;
 
+    if (!isGroupChat(ctx)) {
+      await ctx.answerCallbackQuery({
+        text: "✨ Shiny unlocking is only available in group chats!",
+        show_alert: true,
+      });
+      return;
+    }
+
     if (ctx.from.id !== callerId) {
       await ctx.answerCallbackQuery({
         text: "🚫 This shiny menu belongs to another trainer! Use /shiny to open your own.",
@@ -1762,7 +1841,8 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
     if (!user) return;
-    const eligible = getShinyEligiblePokemons(user);
+    const shinyCap = (await resolveGroup(ctx))?.shinyCap ?? SHINY_CAP;
+    const eligible = getShinyEligiblePokemons(user, shinyCap);
     const msgChatId = ctx.callbackQuery.message?.chat.id;
     const msgId = ctx.callbackQuery.message?.message_id;
 
@@ -1772,7 +1852,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       }
       await ctx.answerCallbackQuery();
       await ctx
-        .editMessageText(formatNoShinyEligibleMessage(user), {
+        .editMessageText(formatNoShinyEligibleMessage(user, shinyCap), {
           parse_mode: "Markdown",
           reply_markup: new InlineKeyboard(),
         })
@@ -1788,7 +1868,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     await ctx.answerCallbackQuery();
     await ctx
-      .editMessageText(formatShinyMenuMessage(user, eligible, safePage), {
+      .editMessageText(formatShinyMenuMessage(user, eligible, safePage, undefined, shinyCap), {
         parse_mode: "Markdown",
         reply_markup: createShinyPickKeyboard(eligible, safePage, callerId),
       })
@@ -1800,6 +1880,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const page = Number(ctx.match[2]);
     const callerId = Number(ctx.match[3]);
     if (!ctx.from) return;
+
+    if (!isGroupChat(ctx)) {
+      await ctx.answerCallbackQuery({
+        text: "✨ Shiny unlocking is only available in group chats!",
+        show_alert: true,
+      });
+      return;
+    }
 
     if (ctx.from.id !== callerId) {
       await ctx.answerCallbackQuery({
@@ -1821,9 +1909,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     try {
       const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
       if (!user) return;
+      const shinyCap = (await resolveGroup(ctx))?.shinyCap ?? SHINY_CAP;
 
       const pokemon = user.pokemons.find((p) => p.id === pokemonId);
-      if (!pokemon || pokemon.isShiny || pokemon.timesCaught < SHINY_CAP) {
+      if (!pokemon || pokemon.isShiny || pokemon.timesCaught < shinyCap) {
         await ctx.answerCallbackQuery({
           text: "This Pokémon is no longer eligible to turn Shiny.",
           show_alert: true,
@@ -1831,12 +1920,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         return;
       }
 
-      await executeShinyUnlock(pokemon);
+      await executeShinyUnlock(pokemon, shinyCap);
       const capName = pokemon.name.charAt(0).toUpperCase() + pokemon.name.slice(1);
       await ctx.answerCallbackQuery({ text: `✨ ${capName} is now Shiny!` });
 
       const refreshed = (await effectiveDeps.userDataSource.findUserByTelegramId(callerId)) ?? user;
-      const remaining = getShinyEligiblePokemons(refreshed);
+      const remaining = getShinyEligiblePokemons(refreshed, shinyCap);
       const msgChatId = ctx.callbackQuery.message?.chat.id;
       const msgId = ctx.callbackQuery.message?.message_id;
 
@@ -1866,6 +1955,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
             remaining,
             safePage,
             `✨ *${escapeMarkdown(capName)}* is now Shiny!`,
+            shinyCap,
           ),
           {
             parse_mode: "Markdown",
@@ -1920,7 +2010,19 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       await displayCommandError(error as Error, ctx);
     }
   });
-  registerFeatureConversationCommand(commandGroup, "TRADE", "trade");
+  registerFeatureCommand(commandGroup, "TRADE", async (ctx) => {
+    const group = await resolveGroup(ctx);
+    if (group && !group.tradesEnabled) {
+      await ctx.reply("🚫 Trading is disabled in this group by admins (/settings).");
+      return;
+    }
+    try {
+      await exitActiveConversations(ctx, "trade");
+      await ctx.conversation.enter("trade");
+    } catch (error) {
+      await displayCommandError(error as Error, ctx);
+    }
+  });
   registerFeatureConversationCommand(commandGroup, "NICKNAME", "nickname");
 
   // Mount /spawns (/apariciones) group admin command
@@ -1957,7 +2059,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
           `• Status: ${statusLabel}\n` +
           `• Interval: every ~${intervalHours}h\n` +
           `• Unattended streak: ${group.consecutiveMissed}/${GROUP_SCHEDULED_MAX_MISSED}\n\n` +
-          `Admins can toggle with \`/spawns on\` or \`/spawns off\`.`,
+          `Admins can toggle with \`/spawns on\`, \`/spawns off\`, or configure all group options in /settings.`,
         { parse_mode: "Markdown" },
       );
       return;

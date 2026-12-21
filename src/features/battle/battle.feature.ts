@@ -2,6 +2,7 @@ import { CommandGroup } from "@grammyjs/commands";
 import { Composer, InlineKeyboard } from "grammy";
 
 import { BattleEngine } from "../../domain/battle/battleEngine.js";
+import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { ArenaService } from "../arena/arena.service.js";
@@ -12,6 +13,7 @@ import { escapeMarkdown } from "../common/stringHelper.js";
 
 export interface BattleFeatureDeps {
   userDataSource: UserDataSource;
+  groupChatDataSource?: GroupChatDataSource | undefined;
   arena?: ArenaService | null | undefined;
   webAppUrl?: string | undefined;
 }
@@ -89,6 +91,14 @@ export function createBattleFeature(deps: BattleFeatureDeps): Composer<AppContex
 
     const fromId = ctx.from?.id;
     if (!fromId) return;
+
+    if (isGroupChat(ctx) && ctx.chat && deps.groupChatDataSource) {
+      const group = await deps.groupChatDataSource.findGroupByChatId(BigInt(ctx.chat.id));
+      if (group && !group.battlesEnabled) {
+        await ctx.reply("🚫 Arena battles are disabled in this group by admins (/settings).");
+        return;
+      }
+    }
 
     const user = await deps.userDataSource.findUserByTelegramId(fromId);
     if (!user) {

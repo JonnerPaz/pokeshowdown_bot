@@ -2,6 +2,7 @@ import { Composer } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 import { createConversation } from "@grammyjs/conversations";
 import type { AppContext } from "../../presentation/data/types.js";
+import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import { getAllCommands } from "../../presentation/controllers/commands.js";
@@ -32,6 +33,7 @@ import {
 
 export interface AuthFeatureDeps {
   userDataSource: UserDataSource;
+  groupChatDataSource?: GroupChatDataSource | undefined;
   pokeApi: PokeApiService;
   webAppUrl?: string | undefined;
   donationConfig?: DonationConfig | undefined;
@@ -61,9 +63,16 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
     const locale = resolveStartLocale(ctx);
 
     if (isGroupChat(ctx)) {
-      await ctx.reply(formatGroupStartMessage(locale), {
+      let groupLocale = locale;
+      if (ctx.chat && deps.groupChatDataSource) {
+        const group = await deps.groupChatDataSource.findGroupByChatId(BigInt(ctx.chat.id));
+        if (group?.language === "es" || group?.language === "en") {
+          groupLocale = group.language;
+        }
+      }
+      await ctx.reply(formatGroupStartMessage(groupLocale), {
         parse_mode: "Markdown",
-        reply_markup: createGroupStartKeyboard(locale, ctx.me.username),
+        reply_markup: createGroupStartKeyboard(groupLocale, ctx.me.username),
       });
       return;
     }

@@ -2,6 +2,7 @@ import { CommandGroup } from "@grammyjs/commands";
 import { Composer, InlineKeyboard } from "grammy";
 
 import type { BattleFormat } from "../../domain/battle/types.js";
+import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { TeamPresetDataSource } from "../../domain/datasource/teamPreset.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
@@ -25,6 +26,7 @@ import { TournamentError, type Tournament } from "./tournament.types.js";
 
 export interface TournamentFeatureDeps {
   userDataSource: UserDataSource;
+  groupChatDataSource?: GroupChatDataSource | undefined;
   teamPresetDataSource?: TeamPresetDataSource | undefined;
   tournamentService?: TournamentService | null | undefined;
   webAppUrl?: string | undefined;
@@ -162,6 +164,14 @@ export function createTournamentFeature(deps: TournamentFeatureDeps): Composer<A
     }
 
     const chatId = ctx.chat!.id;
+    if (deps.groupChatDataSource) {
+      const group = await deps.groupChatDataSource.findGroupByChatId(BigInt(chatId));
+      if (group && !group.tournamentsEnabled) {
+        await ctx.reply("🚫 Tournaments are disabled in this group by admins (/settings).");
+        return;
+      }
+    }
+
     const args = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1);
     const sub = args[0]?.toLowerCase() ?? "";
     const active = deps.tournamentService.getActiveForChat(chatId);
