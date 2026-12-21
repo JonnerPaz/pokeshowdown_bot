@@ -6,7 +6,6 @@ import type { PokemonConversationDeps } from "./pokemon.conversations.js";
 import type { BallType } from "../../domain/items/ballTypes.js";
 import { GroupEncounterService } from "./groupEncounter.service.js";
 import {
-  GENERATE_RESTRICTED_MESSAGE,
   pokemonSummaryConversation,
   generatePokemonConversation,
   tradeConversation,
@@ -60,6 +59,7 @@ import {
 } from "./pokemon.keyboards.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
+import { GROUP_MESSAGE_SPAWN_RANGES } from "../../domain/entities/groupSettings.js";
 import { MAX_TEAM_PRESETS } from "../../domain/entities/teamPreset.entity.js";
 import {
   createTeamPresetsKeyboard,
@@ -70,10 +70,8 @@ import {
 import {
   EVOLVE_CAP,
   GROUP_SCHEDULED_MAX_MISSED,
-  GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
   MAX_PKMN_PARTY,
   SHINY_CAP,
-  SPAWN_FREQUENCY_RANGES,
 } from "../../domain/data/constants.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
@@ -82,6 +80,7 @@ import {
   registerFeatureConversationCommand,
 } from "../common/commandHelper.js";
 import { displayCommandError } from "../common/errorHandler.js";
+import { resolveLocale, t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 
 export function createPokemonFeature(deps: PokemonConversationDeps): Composer<AppContext> {
@@ -124,7 +123,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   };
 
   async function resolveGroup(ctx: AppContext) {
-    if (!isGroupChat(ctx) || !ctx.chat || !effectiveDeps.groupChatDataSource) return null;
+    if (!isGroupChat(ctx) || !ctx.chat) return null;
+    if (ctx.groupSettings) return ctx.groupSettings;
+    if (effectiveDeps.groupSettingsService) {
+      return effectiveDeps.groupSettingsService.getSettings(BigInt(ctx.chat.id)).catch(() => null);
+    }
+    if (!effectiveDeps.groupChatDataSource) return null;
     return effectiveDeps.groupChatDataSource
       .findGroupByChatId(BigInt(ctx.chat.id))
       .catch(() => null);
@@ -207,39 +211,40 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         }
       }
 
-      const groupSettings = effectiveDeps.groupChatDataSource
-        ? await effectiveDeps.groupChatDataSource.findGroupByChatId(chatId).catch(() => null)
-        : null;
+      const groupSettings = ctx.groupSettings;
+      if (groupSettings?.messageSpawnsEnabled === false) {
+        await next();
+        return;
+      }
 
-      if (groupSettings?.messageSpawnsEnabled !== false) {
-        const rangeOverride =
-          groupSettings && groupSettings.spawnFrequency !== "normal"
-            ? SPAWN_FREQUENCY_RANGES[groupSettings.spawnFrequency]
-            : undefined;
-        const shouldSpawn = groupEncounterService.trackMessage(
-          chatIdNum,
-          ctx.from?.id,
-          rangeOverride,
-        );
-        if (shouldSpawn) {
-          const spawnOptions =
-            groupSettings && groupSettings.encounterTimeoutSec !== 120
-              ? { timeoutMs: groupSettings.encounterTimeoutSec * 1000 }
-              : undefined;
-          await groupEncounterService
-            .spawnGroupPokemon(ctx.api, chatIdNum, { pokeApi: deps.pokeApi }, spawnOptions)
-            .then(async () => {
-              effectiveDeps.metrics?.recordEvent("group_spawn");
-              if (effectiveDeps.groupChatDataSource) {
-                await effectiveDeps.groupChatDataSource
-                  .recordSpawn(chatId, new Date())
-                  .catch((err) => console.error("groupChat.recordSpawn failed", { err }));
-              }
-            })
-            .catch((err) => {
-              console.error("Spontaneous group spawn failed:", err);
-            });
-        }
+      const range =
+        groupSettings && groupSettings.messageSpawnRate !== "normal"
+          ? GROUP_MESSAGE_SPAWN_RANGES[groupSettings.messageSpawnRate]
+          : undefined;
+      const shouldSpawn = groupEncounterService.trackMessage(chatIdNum, ctx.from?.id, range);
+      if (shouldSpawn) {
+        const spawnLocale = groupSettings?.language === "es" ? "es" : "en";
+        const timeoutMs = groupSettings
+          ? groupSettings.encounterTimeoutMinutes * 60 * 1000
+          : undefined;
+        await groupEncounterService
+          .spawnGroupPokemon(
+            ctx.api,
+            chatIdNum,
+            { pokeApi: deps.pokeApi },
+            { locale: spawnLocale, timeoutMs },
+          )
+          .then(async () => {
+            effectiveDeps.metrics?.recordEvent("group_spawn");
+            if (effectiveDeps.groupChatDataSource) {
+              await effectiveDeps.groupChatDataSource
+                .recordSpawn(chatId, new Date())
+                .catch((err) => console.error("groupChat.recordSpawn failed", { err }));
+            }
+          })
+          .catch((err) => {
+            console.error("Spontaneous group spawn failed:", err);
+          });
       }
     }
     await next();
@@ -260,34 +265,50 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     },
   );
 
-  function buildBoxView(user: UserEntity, filter: BoxFilter, targetIndex: number) {
+  function buildBoxView(
+    user: UserEntity,
+    filter: BoxFilter,
+    targetIndex: number,
+    locale: BotLocale = "en",
+  ) {
     const filtered = filterBoxPokemons(user.box, filter);
     if (filtered.length === 0) return null;
 
     const safeIndex = ((targetIndex % filtered.length) + filtered.length) % filtered.length;
     const currentPokemon = filtered[safeIndex]!;
     const spriteUrl = getPokemonFrontSprite(currentPokemon);
-    const filterSummary = formatBoxFilterSummary(filter);
+    const filterSummary = formatBoxFilterSummary(filter, locale);
     const baseCaption = formatPokemonCarouselCard(
       currentPokemon,
       user,
       safeIndex,
       filtered.length,
       "box",
+      locale,
     );
-    const caption = filterSummary ? `🔍 *Filter:* ${filterSummary}\n\n${baseCaption}` : baseCaption;
-    const reply_markup = createPokemonCarouselKeyboard(user, safeIndex, "box", filter, filtered);
+    const caption = filterSummary
+      ? t(locale, "pokemon.filterPrefix", { summary: filterSummary, base: baseCaption })
+      : baseCaption;
+    const reply_markup = createPokemonCarouselKeyboard(
+      user,
+      safeIndex,
+      "box",
+      filter,
+      filtered,
+      locale,
+    );
     return { spriteUrl, caption, reply_markup };
   }
 
   // Filtered Box Carousel Navigation
   feature.callbackQuery(/^pkmn:b:nav:(\d+):([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const targetIndex = Number(ctx.match[1]);
     const filter = decodeBoxFilter(ctx.match[2] ?? "");
     const targetUserId = ctx.match[3]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage! Use /box to view your own.",
+        text: t(locale, "pokemon.notYourStorageBox"),
         show_alert: true,
       });
       return;
@@ -296,10 +317,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user) return;
 
-    const view = buildBoxView(user, filter, targetIndex);
+    const view = buildBoxView(user, filter, targetIndex, locale);
     if (!view) {
       await ctx.answerCallbackQuery({
-        text: "📦 No Pokémon match the active filter.",
+        text: t(locale, "pokemon.noMatchFilterAlert"),
         show_alert: true,
       });
       return;
@@ -316,11 +337,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Toggle Shiny Filter in Box
   feature.callbackQuery(/^pkmn:b:sh:([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const filter = decodeBoxFilter(ctx.match[1] ?? "");
     const targetUserId = ctx.match[2]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -333,10 +355,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       ...filter,
       shiny: filter.shiny === true ? undefined : true,
     };
-    const view = buildBoxView(user, nextFilter, 0);
+    const view = buildBoxView(user, nextFilter, 0, locale);
     if (!view) {
       await ctx.answerCallbackQuery({
-        text: "✨ No Shiny Pokémon in your Box match the current filter!",
+        text: t(locale, "pokemon.noShinyMatchAlert"),
         show_alert: true,
       });
       return;
@@ -353,11 +375,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Open Type Filter Picker in Box
   feature.callbackQuery(/^pkmn:b:types:([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const filter = decodeBoxFilter(ctx.match[1] ?? "");
     const targetUserId = ctx.match[2]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -369,21 +392,22 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     await ctx.answerCallbackQuery();
     await ctx
       .editMessageCaption({
-        caption: "🏷️ *Select a Type to filter your Storage Box:*",
+        caption: t(locale, "pokemon.selectTypeCaption"),
         parse_mode: "Markdown",
-        reply_markup: createBoxTypePickerKeyboard(user, filter),
+        reply_markup: createBoxTypePickerKeyboard(user, filter, locale),
       })
       .catch(() => {});
   });
 
   // Apply Type Filter in Box
   feature.callbackQuery(/^pkmn:b:type:([^:]*):([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const selectedType = ctx.match[1] ?? "";
     const filter = decodeBoxFilter(ctx.match[2] ?? "");
     const targetUserId = ctx.match[3]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -396,10 +420,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       ...filter,
       type: selectedType || undefined,
     };
-    const view = buildBoxView(user, nextFilter, 0);
+    const view = buildBoxView(user, nextFilter, 0, locale);
     if (!view) {
       await ctx.answerCallbackQuery({
-        text: "🏷️ No Pokémon match that type + filter combination!",
+        text: t(locale, "pokemon.noTypeMatchAlert"),
         show_alert: true,
       });
       return;
@@ -416,10 +440,11 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Reset Box Filters
   feature.callbackQuery(/^pkmn:b:clr:(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const targetUserId = ctx.match[1]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -428,16 +453,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user) return;
 
-    const view = buildBoxView(user, {}, 0);
+    const view = buildBoxView(user, {}, 0, locale);
     if (!view) {
       await ctx.answerCallbackQuery({
-        text: "📦 Your Storage Box is empty!",
+        text: t(locale, "pokemon.boxEmptyAlert"),
         show_alert: true,
       });
       return;
     }
 
-    await ctx.answerCallbackQuery({ text: "🔄 Filters cleared!" });
+    await ctx.answerCallbackQuery({ text: t(locale, "pokemon.filtersClearedAlert") });
     if (ctx.callbackQuery.message?.photo) {
       await ctx
         .editMessageMedia(
@@ -459,12 +484,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Batch Release Preview (Safe mode, excluding shinies) & Shiny-Included Prompt
   feature.callbackQuery(/^pkmn:b:(rel|relall):([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const includeShinies = ctx.match[1] === "relall";
     const filter = decodeBoxFilter(ctx.match[2] ?? "");
     const targetUserId = ctx.match[3]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -476,14 +502,20 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const plan = buildBatchReleasePlan(user, filter, includeShinies);
     if (plan.releasable.length === 0 && plan.skippedShinies.length === 0) {
       await ctx.answerCallbackQuery({
-        text: "🛡️ No eligible Pokémon to release (Buddy and last Pokémon are protected).",
+        text: t(locale, "pokemon.batchNoneEligibleAlert"),
         show_alert: true,
       });
       return;
     }
 
-    const previewText = formatBatchReleasePreview(plan, filter, includeShinies);
-    const reply_markup = createBatchReleaseKeyboard(plan, filter, includeShinies, targetUserId);
+    const previewText = formatBatchReleasePreview(plan, filter, includeShinies, locale);
+    const reply_markup = createBatchReleaseKeyboard(
+      plan,
+      filter,
+      includeShinies,
+      targetUserId,
+      locale,
+    );
 
     await ctx.answerCallbackQuery();
     if (ctx.callbackQuery.message?.photo) {
@@ -499,12 +531,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Execute Batch Release
   feature.callbackQuery(/^pkmn:b:reldo:(safe|all):([^:]*):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const includeShinies = ctx.match[1] === "all";
     const filter = decodeBoxFilter(ctx.match[2] ?? "");
     const targetUserId = ctx.match[3]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage!",
+        text: t(locale, "pokemon.notYourStorage"),
         show_alert: true,
       });
       return;
@@ -516,7 +549,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const plan = buildBatchReleasePlan(user, filter, includeShinies);
     if (plan.releasable.length === 0) {
       await ctx.answerCallbackQuery({
-        text: "🛡️ No eligible Pokémon left to release.",
+        text: t(locale, "pokemon.batchNoneLeftAlert"),
         show_alert: true,
       });
       return;
@@ -526,7 +559,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const deletedCount = await effectiveDeps.pokemonDataSource.deletePokemonsBatch(ids, user.id);
     if (deletedCount === 0) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon already released or not found!",
+        text: t(locale, "pokemon.alreadyReleasedAlert"),
         show_alert: true,
       });
       return;
@@ -536,7 +569,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     let pokeballs = 0;
     let greatballs = 0;
     for (const p of rewardedPokemon) {
-      const reward = getReleaseReward(p);
+      const reward = getReleaseReward(p, locale);
       pokeballs += reward.pokeballs;
       greatballs += reward.greatballs;
     }
@@ -548,12 +581,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       rewardParts.push(`+${greatballs} 🔵 Great Balls`);
     }
 
-    const resultText =
-      `👋 *Batch Release Complete!*\n\n` +
-      `Released *${deletedCount}* Pokémon from your Storage Box.\n` +
-      `🎁 *Professor Oak's Grant:* ${rewardParts.join(" & ")}`;
+    const resultText = t(locale, "pokemon.batchCompleteText", {
+      count: deletedCount,
+      rewards: rewardParts.join(locale === "es" ? " y " : " & "),
+    });
 
-    await ctx.answerCallbackQuery({ text: `Released ${deletedCount} Pokémon!` });
+    await ctx.answerCallbackQuery({
+      text: t(locale, "pokemon.batchCompleteAlert", { count: deletedCount }),
+    });
     if (ctx.callbackQuery.message?.photo) {
       await ctx
         .editMessageCaption({
@@ -574,6 +609,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Carousel Navigation callback listener (supports party and box modes)
   feature.callbackQuery(/^pkmn:nav:(?:(party|box):)?(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const viewMode = (ctx.match[1] as "party" | "box") ?? "party";
     const targetIndex = Number(ctx.match[2]);
     const targetUserId = ctx.match[3]!;
@@ -581,7 +617,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party! Use /pokemons or /box to view your own.",
+        text: t(locale, "pokemon.notYourPartyBoth"),
         show_alert: true,
       });
       return;
@@ -589,7 +625,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user) {
-      await ctx.answerCallbackQuery({ text: "User not registered!", show_alert: true });
+      await ctx.answerCallbackQuery({
+        text: t(locale, "pokemon.userNotRegisteredAlert"),
+        show_alert: true,
+      });
       return;
     }
 
@@ -597,7 +636,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       viewMode === "party" ? (user.party.length > 0 ? user.party : user.pokemons) : user.box;
     if (list.length === 0) {
       await ctx.answerCallbackQuery({
-        text: viewMode === "box" ? "📦 Storage Box is empty!" : "🎒 Party is empty!",
+        text:
+          viewMode === "box"
+            ? t(locale, "pokemon.boxEmptyShortAlert")
+            : t(locale, "pokemon.partyEmptyAlert"),
         show_alert: true,
       });
       return;
@@ -612,8 +654,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       safeIndex,
       list.length,
       viewMode,
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(user, safeIndex, viewMode);
+    const reply_markup = createPokemonCarouselKeyboard(
+      user,
+      safeIndex,
+      viewMode,
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx.answerCallbackQuery();
     await ctx
@@ -625,6 +675,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Carousel View Mode Switch callback listener (Party <-> Box)
   feature.callbackQuery(/^pkmn:switch:(party|box):(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const viewMode = ctx.match[1] as "party" | "box";
     const targetIndex = Number(ctx.match[2]);
     const targetUserId = ctx.match[3]!;
@@ -632,7 +683,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon storage! Use /pokemons or /box to view your own.",
+        text: t(locale, "pokemon.notYourStorageBoth"),
         show_alert: true,
       });
       return;
@@ -645,7 +696,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       viewMode === "party" ? (user.party.length > 0 ? user.party : user.pokemons) : user.box;
     if (list.length === 0) {
       await ctx.answerCallbackQuery({
-        text: viewMode === "box" ? "📦 Storage Box is currently empty!" : "🎒 Party is empty!",
+        text:
+          viewMode === "box"
+            ? t(locale, "pokemon.boxEmptyCurrentlyAlert")
+            : t(locale, "pokemon.partyEmptyAlert"),
         show_alert: true,
       });
       return;
@@ -660,8 +714,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       safeIndex,
       list.length,
       viewMode,
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(user, safeIndex, viewMode);
+    const reply_markup = createPokemonCarouselKeyboard(
+      user,
+      safeIndex,
+      viewMode,
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx.answerCallbackQuery();
     await ctx
@@ -673,6 +735,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Carousel Buddy Set callback listener
   feature.callbackQuery(/^pkmn:buddy:(\d+):(\d+)(?::(party|box))?:(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
     const viewMode = (ctx.match[3] as "party" | "box") ?? "party";
@@ -681,7 +744,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party! Use /pokemons to view your own.",
+        text: t(locale, "pokemon.notYourPartyPokemons"),
         show_alert: true,
       });
       return;
@@ -693,7 +756,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const targetPokemon = user.pokemons.find((p) => p.id === pokemonId);
     if (!targetPokemon) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon not found in your collection!",
+        text: t(locale, "pokemon.notInCollectionAlert"),
         show_alert: true,
       });
       return;
@@ -712,15 +775,23 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       safeIndex,
       list.length,
       viewMode,
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(user, safeIndex, viewMode);
+    const reply_markup = createPokemonCarouselKeyboard(
+      user,
+      safeIndex,
+      viewMode,
+      undefined,
+      undefined,
+      locale,
+    );
 
     const pName =
       targetPokemon.nickname ??
       targetPokemon.name.charAt(0).toUpperCase() + targetPokemon.name.slice(1);
 
     await ctx.answerCallbackQuery({
-      text: `⭐ ${pName} is now your active companion buddy!`,
+      text: t(locale, "pokemon.buddyNowAlert", { name: pName }),
       show_alert: false,
     });
 
@@ -729,13 +800,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Deposit party Pokémon into PC Storage Box
   feature.callbackQuery(/^pkmn:deposit:(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const pokemonId = Number(ctx.match[1]);
     const targetUserId = ctx.match[2]!;
     const callerId = String(ctx.from?.id);
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party!",
+        text: t(locale, "pokemon.notYourParty"),
         show_alert: true,
       });
       return;
@@ -746,7 +818,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (!user.party.some((p) => p.id === pokemonId)) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon not found in your battle party!",
+        text: t(locale, "pokemon.notInPartyAlert"),
         show_alert: true,
       });
       return;
@@ -755,7 +827,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const targetPokemon = user.party.find((p) => p.id === pokemonId);
     if (!targetPokemon) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon not found in your battle party!",
+        text: t(locale, "pokemon.notInPartyAlert"),
         show_alert: true,
       });
       return;
@@ -763,7 +835,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (user.party.length <= 1) {
       await ctx.answerCallbackQuery({
-        text: "🚫 You cannot deposit your last party Pokémon! Keep at least 1 in your party.",
+        text: t(locale, "pokemon.cannotDepositLastAlert"),
         show_alert: true,
       });
       return;
@@ -781,11 +853,19 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       0,
       refreshed.party.length,
       "party",
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(refreshed, 0, "party");
+    const reply_markup = createPokemonCarouselKeyboard(
+      refreshed,
+      0,
+      "party",
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx.answerCallbackQuery({
-      text: "⬇️ Pokémon sent to your PC Storage Box! 📦",
+      text: t(locale, "pokemon.depositedAlert"),
       show_alert: false,
     });
 
@@ -798,13 +878,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Withdraw boxed Pokémon into active Battle Party
   feature.callbackQuery(/^pkmn:withdraw:(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const pokemonId = Number(ctx.match[1]);
     const targetUserId = ctx.match[2]!;
     const callerId = String(ctx.from?.id);
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon box!",
+        text: t(locale, "pokemon.notYourBox"),
         show_alert: true,
       });
       return;
@@ -815,7 +896,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (!user.box.some((p) => p.id === pokemonId)) {
       await ctx.answerCallbackQuery({
-        text: "Boxed Pokémon not found!",
+        text: t(locale, "pokemon.boxedNotFoundAlert"),
         show_alert: true,
       });
       return;
@@ -824,7 +905,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const targetPokemon = user.box.find((p) => p.id === pokemonId);
     if (!targetPokemon) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon not found in your Storage Box!",
+        text: t(locale, "pokemon.notInBoxAlert"),
         show_alert: true,
       });
       return;
@@ -832,7 +913,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (user.party.length >= MAX_PKMN_PARTY) {
       await ctx.answerCallbackQuery({
-        text: "🚫 Your battle party is already full (6/6)! Use Swap instead.",
+        text: t(locale, "pokemon.partyFullSwapAlert"),
         show_alert: true,
       });
       return;
@@ -843,7 +924,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (!refreshed) return;
 
     await ctx.answerCallbackQuery({
-      text: "⬆️ Pokémon moved into your active Battle Party! ✨",
+      text: t(locale, "pokemon.withdrawnAlert"),
       show_alert: false,
     });
 
@@ -856,8 +937,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         0,
         refreshed.box.length,
         "box",
+        locale,
       );
-      const reply_markup = createPokemonCarouselKeyboard(refreshed, 0, "box");
+      const reply_markup = createPokemonCarouselKeyboard(
+        refreshed,
+        0,
+        "box",
+        undefined,
+        undefined,
+        locale,
+      );
       await ctx
         .editMessageMedia(InputMediaBuilder.photo(spriteUrl, { caption, parse_mode: "Markdown" }), {
           reply_markup,
@@ -872,8 +961,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         0,
         refreshed.party.length,
         "party",
+        locale,
       );
-      const reply_markup = createPokemonCarouselKeyboard(refreshed, 0, "party");
+      const reply_markup = createPokemonCarouselKeyboard(
+        refreshed,
+        0,
+        "party",
+        undefined,
+        undefined,
+        locale,
+      );
       await ctx
         .editMessageMedia(InputMediaBuilder.photo(spriteUrl, { caption, parse_mode: "Markdown" }), {
           reply_markup,
@@ -884,13 +981,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Pick party member to swap with boxed Pokémon
   feature.callbackQuery(/^pkmn:swap:pick:(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const boxPokemonId = Number(ctx.match[1]);
     const targetUserId = ctx.match[2]!;
     const callerId = String(ctx.from?.id);
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon box!",
+        text: t(locale, "pokemon.notYourBox"),
         show_alert: true,
       });
       return;
@@ -901,12 +999,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const boxPokemon = user.box.find((p) => p.id === boxPokemonId);
     if (!boxPokemon) {
-      await ctx.answerCallbackQuery({ text: "Boxed Pokémon not found!", show_alert: true });
+      await ctx.answerCallbackQuery({
+        text: t(locale, "pokemon.boxedNotFoundAlert"),
+        show_alert: true,
+      });
       return;
     }
 
-    const caption = formatSwapPrompt(boxPokemon);
-    const reply_markup = createSwapPartyKeyboard(boxPokemonId, user.party, targetUserId);
+    const caption = formatSwapPrompt(boxPokemon, locale);
+    const reply_markup = createSwapPartyKeyboard(boxPokemonId, user.party, targetUserId, locale);
 
     await ctx.answerCallbackQuery();
     await ctx.editMessageCaption({ caption, parse_mode: "Markdown", reply_markup }).catch(() => {});
@@ -914,6 +1015,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Execute atomic swap between boxed Pokémon and party Pokémon
   feature.callbackQuery(/^pkmn:swap:do:(\d+):(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const boxPokemonId = Number(ctx.match[1]);
     const partyPokemonId = Number(ctx.match[2]);
     const targetUserId = ctx.match[3]!;
@@ -921,7 +1023,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon box!",
+        text: t(locale, "pokemon.notYourBox"),
         show_alert: true,
       });
       return;
@@ -935,7 +1037,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       !user.party.some((p) => p.id === partyPokemonId)
     ) {
       await ctx.answerCallbackQuery({
-        text: "Selected Pokémon are no longer in the expected party/box slots!",
+        text: t(locale, "pokemon.swapSlotsChangedAlert"),
         show_alert: true,
       });
       return;
@@ -950,7 +1052,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (!refreshed || refreshed.party.length === 0) return;
 
     await ctx.answerCallbackQuery({
-      text: "🔄 Successfully swapped Pokémon! ✨",
+      text: t(locale, "pokemon.swappedAlert"),
       show_alert: false,
     });
 
@@ -964,8 +1066,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       safeIdx,
       refreshed.party.length,
       "party",
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(refreshed, safeIdx, "party");
+    const reply_markup = createPokemonCarouselKeyboard(
+      refreshed,
+      safeIdx,
+      "party",
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx
       .editMessageMedia(InputMediaBuilder.photo(spriteUrl, { caption, parse_mode: "Markdown" }), {
@@ -976,10 +1086,11 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Cancel Release from /release text picker or direct /release <name>
   feature.callbackQuery(/^pkmn:rel:cancel:(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const targetUserId = ctx.match[1]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party!",
+        text: t(locale, "pokemon.notYourParty"),
         show_alert: true,
       });
       return;
@@ -991,11 +1102,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       clearMenuAutoDelete(msgChatId, msgId);
     }
 
-    await ctx.answerCallbackQuery({ text: "Release cancelled." });
+    await ctx.answerCallbackQuery({ text: t(locale, "pokemon.releaseCancelledAlert") });
     if (msgChatId !== undefined && msgId !== undefined) {
       await ctx.api.deleteMessage(msgChatId, msgId).catch(async () => {
         await ctx
-          .editMessageText("👋 Release cancelled.", { reply_markup: new InlineKeyboard() })
+          .editMessageText(t(locale, "pokemon.releaseCancelledMsg"), {
+            reply_markup: new InlineKeyboard(),
+          })
           .catch(() => {});
       });
     }
@@ -1003,11 +1116,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Paginate /release picker
   feature.callbackQuery(/^pkmn:rel:page:(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const page = Number(ctx.match[1]);
     const targetUserId = ctx.match[2]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party!",
+        text: t(locale, "pokemon.notYourParty"),
         show_alert: true,
       });
       return;
@@ -1015,7 +1129,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user || user.pokemons.length <= 1) {
-      await ctx.answerCallbackQuery({ text: "Nothing available to release.", show_alert: true });
+      await ctx.answerCallbackQuery({
+        text: t(locale, "pokemon.cannotReleaseOnlyShortAlert"),
+        show_alert: true,
+      });
       return;
     }
 
@@ -1029,15 +1146,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     await ctx.answerCallbackQuery();
     await ctx
-      .editMessageText(formatReleasePickPrompt(safePage, totalPages), {
+      .editMessageText(formatReleasePickPrompt(locale, safePage, totalPages), {
         parse_mode: "Markdown",
-        reply_markup: createReleasePickKeyboard(user, safePage),
+        reply_markup: createReleasePickKeyboard(user, locale, safePage),
       })
       .catch(() => {});
   });
 
   // Release Confirmation Prompt callback listener
   feature.callbackQuery(/^pkmn:rel:ask:(\d+):(\d+):(party|box|list|direct):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
     const viewMode = ctx.match[3] as ReleaseOrigin;
@@ -1046,7 +1164,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party! Use /pokemons or /box to view your own.",
+        text: t(locale, "pokemon.notYourPartyBoth"),
         show_alert: true,
       });
       return;
@@ -1057,7 +1175,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (user.pokemons.length <= 1) {
       await ctx.answerCallbackQuery({
-        text: "🚫 You cannot release your only Pokémon! You must keep at least 1 companion with you.",
+        text: t(locale, "pokemon.cannotReleaseOnlyAlert"),
         show_alert: true,
       });
       return;
@@ -1066,18 +1184,19 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const targetPokemon = user.pokemons.find((p) => p.id === pokemonId);
     if (!targetPokemon) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon not found in your collection!",
+        text: t(locale, "pokemon.notInCollectionAlert"),
         show_alert: true,
       });
       return;
     }
 
-    const caption = formatReleaseConfirmationPrompt(targetPokemon);
+    const caption = formatReleaseConfirmationPrompt(targetPokemon, locale);
     const reply_markup = createReleaseConfirmKeyboard(
       pokemonId,
       currentIndex,
       viewMode,
       targetUserId,
+      locale,
     );
 
     const msgChatId = ctx.callbackQuery.message?.chat.id;
@@ -1102,6 +1221,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Execute Release and Grant Pokéball Rewards callback listener
   feature.callbackQuery(/^pkmn:rel:do:(\d+):(\d+):(party|box|list|direct):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
     const viewMode = ctx.match[3] as ReleaseOrigin;
@@ -1110,7 +1230,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party!",
+        text: t(locale, "pokemon.notYourParty"),
         show_alert: true,
       });
       return;
@@ -1121,7 +1241,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (user.pokemons.length <= 1) {
       await ctx.answerCallbackQuery({
-        text: "🚫 You cannot release your only Pokémon!",
+        text: t(locale, "pokemon.cannotReleaseOnlyShortAlert"),
         show_alert: true,
       });
       return;
@@ -1130,7 +1250,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const targetPokemon = user.pokemons.find((p) => p.id === pokemonId);
     if (!targetPokemon) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon already released or not found!",
+        text: t(locale, "pokemon.alreadyReleasedAlert"),
         show_alert: true,
       });
       return;
@@ -1139,13 +1259,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const deleted = await effectiveDeps.pokemonDataSource.deletePokemon(pokemonId, user.id);
     if (!deleted) {
       await ctx.answerCallbackQuery({
-        text: "Pokémon already released or not found!",
+        text: t(locale, "pokemon.alreadyReleasedAlert"),
         show_alert: true,
       });
       return;
     }
 
-    const reward = getReleaseReward(targetPokemon);
+    const reward = getReleaseReward(targetPokemon, locale);
     await effectiveDeps.userDataSource.addBalls(ctx.from!.id, {
       pokeballs: reward.pokeballs,
       greatballs: reward.greatballs,
@@ -1156,7 +1276,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       targetPokemon.name.charAt(0).toUpperCase() + targetPokemon.name.slice(1);
 
     await ctx.answerCallbackQuery({
-      text: `👋 Bye-bye, ${pName}! Professor Oak rewarded you with ${reward.text}! 🎒`,
+      text: t(locale, "pokemon.releasedAlert", { name: pName, rewardText: reward.text }),
       show_alert: true,
     });
 
@@ -1172,7 +1292,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         }
         await ctx
           .editMessageText(
-            `👋 Released *${escapeMarkdown(pName)}*! Professor Oak rewarded you with ${reward.text}.`,
+            t(locale, "pokemon.releasedEditMsg", {
+              name: escapeMarkdown(pName),
+              rewardText: reward.text,
+            }),
             { parse_mode: "Markdown", reply_markup: new InlineKeyboard() },
           )
           .catch(() => {});
@@ -1183,9 +1306,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
           scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
         }
         await ctx
-          .editMessageText(formatReleasePickPrompt(safePage, totalPages), {
+          .editMessageText(formatReleasePickPrompt(locale, safePage, totalPages), {
             parse_mode: "Markdown",
-            reply_markup: createReleasePickKeyboard(refreshed, safePage),
+            reply_markup: createReleasePickKeyboard(refreshed, locale, safePage),
           })
           .catch(() => {});
       }
@@ -1218,8 +1341,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       safeIndex,
       list.length,
       targetMode,
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(refreshed, safeIndex, targetMode);
+    const reply_markup = createPokemonCarouselKeyboard(
+      refreshed,
+      safeIndex,
+      targetMode,
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx
       .editMessageMedia(InputMediaBuilder.photo(spriteUrl, { caption, parse_mode: "Markdown" }), {
@@ -1230,13 +1361,14 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Carousel Roster Overview callback listener
   feature.callbackQuery(/^pkmn:roster:(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const currentIndex = Number(ctx.match[1]);
     const targetUserId = ctx.match[2]!;
     const callerId = String(ctx.from?.id);
 
     if (callerId !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 This is not your Pokémon party! Use /pokemons to view your own.",
+        text: t(locale, "pokemon.notYourPartyPokemons"),
         show_alert: true,
       });
       return;
@@ -1245,8 +1377,8 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!user || user.pokemons.length === 0) return;
 
-    const rosterCaption = formatPartyRosterText(user);
-    const reply_markup = createPartyRosterKeyboard(user, currentIndex);
+    const rosterCaption = formatPartyRosterText(user, locale);
+    const reply_markup = createPartyRosterKeyboard(user, currentIndex, locale);
 
     await ctx.answerCallbackQuery();
     await ctx
@@ -1291,8 +1423,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Fallback catch listener for expired or orphaned encounters
   feature.callbackQuery(/^catch(:.+)?$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     await ctx.answerCallbackQuery({
-      text: "💨 This wild Pokémon has already fled! Use /generate_pokemon to find another.",
+      text: t(locale, "pokemon.catchExpiredAlert"),
       show_alert: true,
     });
     await ctx.editMessageReplyMarkup({ reply_markup: new InlineKeyboard() }).catch(() => {});
@@ -1301,9 +1434,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   // Fallback trade listener for expired or orphaned trade invites/confirmations,
   // and for buttons pressed by a trainer who is not the one being asked
   feature.callbackQuery(/^trade-(accept|confirm|reject):.+$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const tradeIsRunning = "trade" in ctx.conversation.active();
     await ctx.answerCallbackQuery({
-      text: "⌛ This trade button has expired or is not meant for you. Use /trade to start a new trade.",
+      text: t(locale, "pokemon.tradeExpiredAlert"),
       show_alert: true,
     });
     // Keep the live trade buttons usable when the click came from the wrong trainer
@@ -1316,17 +1450,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   registerFeatureCommand(commandGroup, "MY_POKEMONS", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
-      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      await ctx.reply(t(locale, "pokemon.notRegisteredJourney"));
       return;
     }
 
     if (user.pokemons.length === 0) {
-      await ctx.reply(
-        "You don't have any pokemon yet! Use /generate_pokemon to find wild pokemon.",
-      );
+      await ctx.reply(t(locale, "pokemon.noPokemonsYetGenerate"));
       return;
     }
 
@@ -1346,8 +1479,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       initialIndex,
       party.length,
       "party",
+      locale,
     );
-    const reply_markup = createPokemonCarouselKeyboard(user, initialIndex, "party");
+    const reply_markup = createPokemonCarouselKeyboard(
+      user,
+      initialIndex,
+      "party",
+      undefined,
+      undefined,
+      locale,
+    );
 
     await ctx.replyWithPhoto(spriteUrl, {
       caption,
@@ -1360,31 +1501,34 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   registerFeatureCommand(commandGroup, "BOX", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
-      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      await ctx.reply(t(locale, "pokemon.notRegisteredJourney"));
       return;
     }
 
     if (user.box.length === 0) {
-      await ctx.reply(
-        "📦 *Your PC Storage Box is empty!*\n\nWhen your battle party is full (6/6), newly caught Pokémon are automatically sent here. You can also send party members to your box using /pokemons.",
-        { parse_mode: "Markdown" },
-      );
+      await ctx.reply(t(locale, "pokemon.boxEmptyMsg"), { parse_mode: "Markdown" });
       return;
     }
 
     const filter = parseBoxFilterArgs(ctx.message?.text ?? "");
-    const view = buildBoxView(user, filter, 0);
+    const view = buildBoxView(user, filter, 0, locale);
     if (!view) {
-      const filterLabel = formatBoxFilterSummary(filter);
+      const filterLabel = formatBoxFilterSummary(filter, locale);
       await ctx.reply(
-        `🔍 *No Pokémon in your Storage Box match that filter.*\n\nActive filter: ${filterLabel || "None"}`,
+        t(locale, "pokemon.boxNoFilterMatchMsg", {
+          filterLabel: filterLabel || t(locale, "common.none"),
+        }),
         {
           parse_mode: "Markdown",
           reply_markup: hasActiveBoxFilter(filter)
-            ? new InlineKeyboard().text("🔄 Reset Filters", `pkmn:b:clr:${userId}`)
+            ? new InlineKeyboard().text(
+                t(locale, "pokemon.btnResetFilters"),
+                `pkmn:b:clr:${userId}`,
+              )
             : new InlineKeyboard(),
         },
       );
@@ -1402,18 +1546,16 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   registerFeatureCommand(commandGroup, "RELEASE", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
-      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      await ctx.reply(t(locale, "pokemon.notRegisteredJourney"));
       return;
     }
 
     if (user.pokemons.length <= 1) {
-      await ctx.reply(
-        "🚫 *You cannot release your only Pokémon!*\nYou must always keep at least 1 companion with you on your journey.",
-        { parse_mode: "Markdown" },
-      );
+      await ctx.reply(t(locale, "pokemon.cannotReleaseOnlyMsg"), { parse_mode: "Markdown" });
       return;
     }
 
@@ -1421,27 +1563,21 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const firstToken = tokens[0]?.toLowerCase();
     if (firstToken === "batch" || firstToken === "lote") {
       if (user.box.length === 0) {
-        await ctx.reply(
-          "📦 *Your PC Storage Box is empty!* Batch release only targets boxed Pokémon.",
-          {
-            parse_mode: "Markdown",
-          },
-        );
+        await ctx.reply(t(locale, "pokemon.batchBoxEmptyMsg"), {
+          parse_mode: "Markdown",
+        });
         return;
       }
 
       const filter = parseBoxFilterTokens(tokens.slice(1));
       const plan = buildBatchReleasePlan(user, filter, false);
       if (plan.releasable.length === 0 && plan.skippedShinies.length === 0) {
-        await ctx.reply(
-          "🛡️ *No eligible Pokémon in your Storage Box match that filter.*\n_(Active Buddy and your last Pokémon are always protected.)_",
-          { parse_mode: "Markdown" },
-        );
+        await ctx.reply(t(locale, "pokemon.batchNoMatchMsg"), { parse_mode: "Markdown" });
         return;
       }
 
-      const previewText = formatBatchReleasePreview(plan, filter, false);
-      const reply_markup = createBatchReleaseKeyboard(plan, filter, false, String(userId));
+      const previewText = formatBatchReleasePreview(plan, filter, false, locale);
+      const reply_markup = createBatchReleaseKeyboard(plan, filter, false, String(userId), locale);
       await ctx.reply(previewText, { parse_mode: "Markdown", reply_markup });
       return;
     }
@@ -1457,12 +1593,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         return;
       }
 
-      const caption = formatReleaseConfirmationPrompt(targetPokemon);
+      const caption = formatReleaseConfirmationPrompt(targetPokemon, locale);
       const reply_markup = createReleaseConfirmKeyboard(
         targetPokemon.id,
         0,
         "direct",
         String(userId),
+        locale,
       );
       const sent = await ctx.reply(caption, { parse_mode: "Markdown", reply_markup });
       scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
@@ -1470,8 +1607,8 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     const totalPages = Math.max(1, Math.ceil(user.pokemons.length / RELEASE_PAGE_SIZE));
-    const caption = formatReleasePickPrompt(0, totalPages);
-    const reply_markup = createReleasePickKeyboard(user, 0);
+    const caption = formatReleasePickPrompt(locale, 0, totalPages);
+    const reply_markup = createReleasePickKeyboard(user, locale, 0);
 
     const sent = await ctx.reply(caption, {
       parse_mode: "Markdown",
@@ -1999,8 +2136,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   // Mount conversation commands
   registerFeatureConversationCommand(commandGroup, "POKEMON_SUMMARY", "pokemonSummary");
   registerFeatureCommand(commandGroup, "POKEMON_GENERATE", async (ctx) => {
+    const locale = resolveLocale(ctx);
     if (!isAllowedDeveloperUsername(ctx.from?.username, effectiveDeps.generateAllowedUsername)) {
-      await ctx.reply(GENERATE_RESTRICTED_MESSAGE);
+      await ctx.reply(t(locale, "pokemon.generateRestricted"));
       return;
     }
     try {
@@ -2011,9 +2149,10 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
   });
   registerFeatureCommand(commandGroup, "TRADE", async (ctx) => {
+    const locale = resolveLocale(ctx);
     const group = await resolveGroup(ctx);
     if (group && !group.tradesEnabled) {
-      await ctx.reply("🚫 Trading is disabled in this group by admins (/settings).");
+      await ctx.reply(t(locale, "settings.disabled.trades"), { parse_mode: "Markdown" });
       return;
     }
     try {
@@ -2027,15 +2166,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Mount /spawns (/apariciones) group admin command
   registerFeatureCommand(commandGroup, "GROUP_SPAWNS", async (ctx) => {
+    const locale = resolveLocale(ctx);
+
     if (!isGroupChat(ctx) || !ctx.chat) {
-      await ctx.reply(
-        "🌿 Periodic wild spawns only apply to group chats. Use /spawns inside a group to check or configure them.",
-      );
+      await ctx.reply(t(locale, "pokemon.spawnsGroupOnly"));
       return;
     }
 
     if (!effectiveDeps.groupChatDataSource) {
-      await ctx.reply("Periodic group spawns are not configured on this server.");
+      await ctx.reply(t(locale, "pokemon.spawnsNotConfigured"));
       return;
     }
 
@@ -2045,21 +2184,22 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     if (!rawArg || rawArg === "status" || rawArg === "estado") {
       const group = await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
-      const intervalHours = Math.round(GROUP_SCHEDULED_SPAWN_INTERVAL_MS / (60 * 60 * 1000));
+      const intervalHours = group.scheduledSpawnIntervalHours;
       const isPaused =
         group.scheduledSpawnsEnabled && group.consecutiveMissed >= GROUP_SCHEDULED_MAX_MISSED;
       const statusLabel = !group.scheduledSpawnsEnabled
-        ? "🔴 Disabled"
+        ? t(locale, "pokemon.spawnsDisabled")
         : isPaused
-          ? "⏸️ Paused (inactive group — send a message or run /spawns on)"
-          : "🟢 Active";
+          ? t(locale, "pokemon.spawnsPaused")
+          : t(locale, "pokemon.spawnsActive");
 
       await ctx.reply(
-        `🌿 *Group Periodic Spawns*\n\n` +
-          `• Status: ${statusLabel}\n` +
-          `• Interval: every ~${intervalHours}h\n` +
-          `• Unattended streak: ${group.consecutiveMissed}/${GROUP_SCHEDULED_MAX_MISSED}\n\n` +
-          `Admins can toggle with \`/spawns on\`, \`/spawns off\`, or configure all group options in /settings.`,
+        t(locale, "pokemon.spawnsStatus", {
+          statusLabel,
+          hours: intervalHours,
+          missed: group.consecutiveMissed,
+          maxMissed: GROUP_SCHEDULED_MAX_MISSED,
+        }),
         { parse_mode: "Markdown" },
       );
       return;
@@ -2068,7 +2208,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const enable = rawArg === "on" || rawArg === "activar";
     const disable = rawArg === "off" || rawArg === "desactivar";
     if (!enable && !disable) {
-      await ctx.reply("Usage: `/spawns`, `/spawns on`, or `/spawns off`.", {
+      await ctx.reply(t(locale, "pokemon.spawnsUsage"), {
         parse_mode: "Markdown",
       });
       return;
@@ -2080,23 +2220,23 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const member = await ctx.api.getChatMember(ctx.chat.id, userId).catch(() => null);
     const isAdmin = member?.status === "administrator" || member?.status === "creator";
     if (!isAdmin) {
-      await ctx.reply("🚫 Only group administrators can change periodic spawn settings.");
+      await ctx.reply(t(locale, "pokemon.spawnsAdminOnly"));
       return;
     }
 
     await effectiveDeps.groupChatDataSource.upsertGroup(chatId, { title });
     await effectiveDeps.groupChatDataSource.setScheduledSpawnsEnabled(chatId, enable);
+    effectiveDeps.groupSettingsService?.invalidate(chatId);
     lastGroupSyncAt.set(ctx.chat.id, Date.now());
 
     if (enable) {
-      await ctx.reply("🟢 Periodic wild Pokémon spawns are now *enabled* for this group!", {
+      await ctx.reply(t(locale, "pokemon.spawnsEnabledMsg"), {
         parse_mode: "Markdown",
       });
     } else {
-      await ctx.reply(
-        "🔴 Periodic wild Pokémon spawns are now *disabled* for this group. Message-triggered spawns remain active.",
-        { parse_mode: "Markdown" },
-      );
+      await ctx.reply(t(locale, "pokemon.spawnsDisabledMsg"), {
+        parse_mode: "Markdown",
+      });
     }
   });
 
@@ -2104,19 +2244,20 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   registerFeatureCommand(commandGroup, "TEAM", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     if (!effectiveDeps.teamPresetDataSource) {
-      await ctx.reply("Team presets are not configured on this server.");
+      await ctx.reply(t(locale, "team.notConfigured"));
       return;
     }
 
     const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
     if (!user || user.id === null) {
-      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      await ctx.reply(t(locale, "pokemon.notRegisteredJourney"));
       return;
     }
 
-    const parsed = parseTeamCommand(ctx.message?.text ?? "");
+    const parsed = parseTeamCommand(ctx.message?.text ?? "", locale);
     const presets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
 
     if (parsed.action === "error") {
@@ -2125,9 +2266,9 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     }
 
     if (parsed.action === "list") {
-      await ctx.reply(formatTeamPresetsMessage(user, presets), {
+      await ctx.reply(formatTeamPresetsMessage(user, presets, undefined, locale), {
         parse_mode: "Markdown",
-        reply_markup: createTeamPresetsKeyboard(presets, String(userId)),
+        reply_markup: createTeamPresetsKeyboard(presets, String(userId), locale),
       });
       return;
     }
@@ -2136,15 +2277,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       const party = user.party.length > 0 ? user.party : user.pokemons.slice(0, MAX_PKMN_PARTY);
       const pokemonIds = party.map((p) => p.id).filter((id): id is number => id !== null);
       if (pokemonIds.length === 0) {
-        await ctx.reply("You need at least 1 Pokémon in your active party to save a preset.");
+        await ctx.reply(t(locale, "team.needOneInParty"));
         return;
       }
 
       const existing = presets.find((p) => p.name.toLowerCase() === parsed.name.toLowerCase());
       if (!existing && presets.length >= MAX_TEAM_PRESETS) {
-        await ctx.reply(
-          `🚫 You already have ${MAX_TEAM_PRESETS}/${MAX_TEAM_PRESETS} presets. Delete or overwrite an existing one first.`,
-        );
+        await ctx.reply(t(locale, "team.maxReached", { max: MAX_TEAM_PRESETS }));
         return;
       }
 
@@ -2160,11 +2299,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         formatTeamPresetsMessage(
           user,
           updatedPresets,
-          `✅ Saved preset *${escapeMarkdown(saved.name)}* [${saved.format}]!`,
+          t(locale, "team.savedStatus", {
+            name: escapeMarkdown(saved.name),
+            format: saved.format,
+          }),
+          locale,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId), locale),
         },
       );
       return;
@@ -2173,7 +2316,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (parsed.action === "load") {
       const target = resolvePresetTarget(presets, parsed.target);
       if (!target) {
-        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+        await ctx.reply(t(locale, "team.notFound"), {
           parse_mode: "Markdown",
         });
         return;
@@ -2184,9 +2327,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         target.pokemonIds,
       );
       if (activatedIds.length === 0) {
-        await ctx.reply(
-          "⚠️ None of the Pokémon in that preset are still in your collection! Update or delete it.",
-        );
+        await ctx.reply(t(locale, "team.noneInCollection"));
         return;
       }
 
@@ -2196,11 +2337,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         formatTeamPresetsMessage(
           refreshedUser,
           presets,
-          `📥 Loaded preset *${escapeMarkdown(target.name)}* (${activatedIds.length} Pokémon active)!`,
+          t(locale, "team.loadedStatus", {
+            name: escapeMarkdown(target.name),
+            count: activatedIds.length,
+          }),
+          locale,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: createTeamPresetsKeyboard(presets, String(userId)),
+          reply_markup: createTeamPresetsKeyboard(presets, String(userId), locale),
         },
       );
       return;
@@ -2209,7 +2354,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (parsed.action === "rename") {
       const target = resolvePresetTarget(presets, parsed.target);
       if (!target || target.id === null) {
-        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+        await ctx.reply(t(locale, "team.notFound"), {
           parse_mode: "Markdown",
         });
         return;
@@ -2219,7 +2364,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         (p) => p.id !== target.id && p.name.toLowerCase() === parsed.newName.toLowerCase(),
       );
       if (conflict) {
-        await ctx.reply("🚫 You already have another preset with that name.");
+        await ctx.reply(t(locale, "team.nameConflict"));
         return;
       }
 
@@ -2234,12 +2379,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
           user,
           updatedPresets,
           renamed
-            ? `✏️ Renamed preset to *${escapeMarkdown(renamed.name)}*!`
-            : "❌ Failed to rename preset.",
+            ? t(locale, "team.renamedStatus", { name: escapeMarkdown(renamed.name) })
+            : t(locale, "team.renameFailed"),
+          locale,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId), locale),
         },
       );
       return;
@@ -2248,7 +2394,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     if (parsed.action === "delete") {
       const target = resolvePresetTarget(presets, parsed.target);
       if (!target || target.id === null) {
-        await ctx.reply("❌ Preset not found. Use `/team` to view your saved presets.", {
+        await ctx.reply(t(locale, "team.notFound"), {
           parse_mode: "Markdown",
         });
         return;
@@ -2260,11 +2406,12 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
         formatTeamPresetsMessage(
           user,
           updatedPresets,
-          `🗑️ Deleted preset *${escapeMarkdown(target.name)}*.`,
+          t(locale, "team.deletedStatus", { name: escapeMarkdown(target.name) }),
+          locale,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId)),
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, String(userId), locale),
         },
       );
     }
@@ -2272,19 +2419,23 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
   // Inline callbacks for /team preset Load & Delete
   feature.callbackQuery(/^pkmn:team:(load|del):(\d+):(\d+)$/, async (ctx) => {
+    const locale = resolveLocale(ctx);
     const action = ctx.match[1] as "load" | "del";
     const presetId = Number(ctx.match[2]);
     const targetUserId = ctx.match[3]!;
     if (String(ctx.from?.id) !== targetUserId) {
       await ctx.answerCallbackQuery({
-        text: "🚫 These team presets belong to another trainer! Use /team to manage yours.",
+        text: t(locale, "team.notYoursAlert"),
         show_alert: true,
       });
       return;
     }
 
     if (!effectiveDeps.teamPresetDataSource) {
-      await ctx.answerCallbackQuery({ text: "Team presets unavailable.", show_alert: true });
+      await ctx.answerCallbackQuery({
+        text: t(locale, "team.unavailableAlert"),
+        show_alert: true,
+      });
       return;
     }
 
@@ -2293,7 +2444,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     const preset = await effectiveDeps.teamPresetDataSource.findById(presetId, user.id);
     if (!preset) {
-      await ctx.answerCallbackQuery({ text: "Preset not found.", show_alert: true });
+      await ctx.answerCallbackQuery({ text: t(locale, "team.notFoundAlert"), show_alert: true });
       return;
     }
 
@@ -2304,7 +2455,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       );
       if (activatedIds.length === 0) {
         await ctx.answerCallbackQuery({
-          text: "No valid Pokémon left in this preset!",
+          text: t(locale, "team.noValidLeftAlert"),
           show_alert: true,
         });
         return;
@@ -2312,17 +2463,21 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       const refreshedUser =
         (await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id)) ?? user;
       const presets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
-      await ctx.answerCallbackQuery({ text: `Loaded ${preset.name}!` });
+      await ctx.answerCallbackQuery({ text: t(locale, "team.loadedAlert", { name: preset.name }) });
       await ctx
         .editMessageText(
           formatTeamPresetsMessage(
             refreshedUser,
             presets,
-            `📥 Loaded preset *${escapeMarkdown(preset.name)}* (${activatedIds.length} Pokémon active)!`,
+            t(locale, "team.loadedStatus", {
+              name: escapeMarkdown(preset.name),
+              count: activatedIds.length,
+            }),
+            locale,
           ),
           {
             parse_mode: "Markdown",
-            reply_markup: createTeamPresetsKeyboard(presets, targetUserId),
+            reply_markup: createTeamPresetsKeyboard(presets, targetUserId, locale),
           },
         )
         .catch(() => {});
@@ -2331,17 +2486,18 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
 
     await effectiveDeps.teamPresetDataSource.deletePreset(presetId, user.id);
     const updatedPresets = await effectiveDeps.teamPresetDataSource.findByUserId(user.id);
-    await ctx.answerCallbackQuery({ text: `Deleted ${preset.name}!` });
+    await ctx.answerCallbackQuery({ text: t(locale, "team.deletedAlert", { name: preset.name }) });
     await ctx
       .editMessageText(
         formatTeamPresetsMessage(
           user,
           updatedPresets,
-          `🗑️ Deleted preset *${escapeMarkdown(preset.name)}*.`,
+          t(locale, "team.deletedStatus", { name: escapeMarkdown(preset.name) }),
+          locale,
         ),
         {
           parse_mode: "Markdown",
-          reply_markup: createTeamPresetsKeyboard(updatedPresets, targetUserId),
+          reply_markup: createTeamPresetsKeyboard(updatedPresets, targetUserId, locale),
         },
       )
       .catch(() => {});

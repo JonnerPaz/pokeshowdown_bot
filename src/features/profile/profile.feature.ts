@@ -2,7 +2,9 @@ import { Composer } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 import type { AppContext } from "../../presentation/data/types.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
+import { isGroupChat } from "../common/chatHelper.js";
 import { registerFeatureCommand } from "../common/commandHelper.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import {
   findPokemonForBuddy,
@@ -21,13 +23,14 @@ export function createProfileFeature(deps: ProfileFeatureDeps): Composer<AppCont
 
   registerFeatureCommand(commandGroup, "PROFILE", async (ctx) => {
     if (!ctx.from) return;
+    const locale = resolveLocale(ctx);
     const user = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
     if (!user) {
-      await ctx.reply("You are not registered! Use /register to get started.");
+      await ctx.reply(t(locale, "common.notRegistered"));
       return;
     }
 
-    const card = formatProfileCard(user);
+    const card = formatProfileCard(user, locale);
     if (card.spriteUrl) {
       await ctx.api
         .sendPhoto(ctx.chat!.id, card.spriteUrl, {
@@ -47,16 +50,29 @@ export function createProfileFeature(deps: ProfileFeatureDeps): Composer<AppCont
   });
 
   registerFeatureCommand(commandGroup, "LEADERBOARD", async (ctx) => {
-    const topUsers = await deps.userDataSource.getLeaderboard(10);
-    const text = formatLeaderboard(topUsers, ctx.from?.id);
+    const locale = resolveLocale(ctx);
+    if (!isGroupChat(ctx) || !ctx.chat) {
+      await ctx.reply(t(locale, "profile.leaderboardGroupOnly"), { parse_mode: "Markdown" });
+      return;
+    }
+
+    const chatId = BigInt(ctx.chat.id);
+    if (ctx.from?.id) {
+      await deps.userDataSource.touchGroupMember(chatId, BigInt(ctx.from.id)).catch(() => {});
+    }
+
+    const groupTitle = "title" in ctx.chat ? ctx.chat.title : null;
+    const topUsers = await deps.userDataSource.getGroupLeaderboard(chatId, 10);
+    const text = formatLeaderboard(topUsers, ctx.from?.id, locale, groupTitle);
     await ctx.reply(text, { parse_mode: "Markdown" });
   });
 
   registerFeatureCommand(commandGroup, "BUDDY", async (ctx) => {
     if (!ctx.from) return;
+    const locale = resolveLocale(ctx);
     const user = await deps.userDataSource.findUserByTelegramId(ctx.from.id);
     if (!user) {
-      await ctx.reply("You are not registered! Use /register to get started.");
+      await ctx.reply(t(locale, "common.notRegistered"));
       return;
     }
 
@@ -72,15 +88,14 @@ export function createProfileFeature(deps: ProfileFeatureDeps): Composer<AppCont
               ? `${currentBuddy.nickname} (${currentBuddy.name})`
               : currentBuddy.name,
           )
-        : "None";
-      await ctx.reply(
-        `⭐ *Your current buddy:* ${buddyInfo}\n\nTo set or change your buddy, use:\n\`/buddy <pokemon_name>\``,
-        { parse_mode: "Markdown" },
-      );
+        : t(locale, "common.none");
+      await ctx.reply(t(locale, "profile.buddyCurrent", { buddyInfo }), {
+        parse_mode: "Markdown",
+      });
       return;
     }
 
-    const result = findPokemonForBuddy(user, query);
+    const result = findPokemonForBuddy(user, query, locale);
     if ("error" in result) {
       await ctx.reply(result.error);
       return;
@@ -95,7 +110,7 @@ export function createProfileFeature(deps: ProfileFeatureDeps): Composer<AppCont
     );
     const shinyStr = result.found.isShiny ? " ✨" : "";
 
-    await ctx.reply(`⭐ Great choice! You set *${displayName}*${shinyStr} as your buddy Pokémon!`, {
+    await ctx.reply(t(locale, "profile.buddySetSuccess", { displayName, shinyStr }), {
       parse_mode: "Markdown",
     });
   });

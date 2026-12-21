@@ -18,15 +18,20 @@ import {
   MEMORY_PRUNE_INTERVAL,
 } from "../../domain/data/constants.js";
 import type { MetricsService } from "../../presentation/services/metrics.service.js";
+import { resolveLocale, t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import { executeCatchAttempt, getPokemonFrontSprite } from "./pokemon.service.js";
 import { createGroupCatchKeyboard } from "./pokemon.keyboards.js";
 
-export type GroupEncounterSource = "message" | "scheduled";
+export type GroupEncounterSource = "message" | "scheduled" | "incense";
+
+export const INCENSE_COOLDOWN_MS = 15 * 60 * 1000;
 
 export interface SpawnGroupPokemonOptions {
   timeoutMs?: number | undefined;
   source?: GroupEncounterSource | undefined;
+  locale?: BotLocale | undefined;
+  triggeredByUsername?: string | undefined;
   onUnattendedFlee?: (() => Promise<void> | void) | undefined;
   onInteraction?: (() => Promise<void> | void) | undefined;
 }
@@ -43,6 +48,7 @@ export interface GroupEncounter {
   expiresAt: number;
   hadInteraction: boolean;
   source: GroupEncounterSource;
+  locale: BotLocale;
   onInteraction?: (() => Promise<void> | void) | undefined;
 }
 
@@ -74,6 +80,7 @@ export class GroupEncounterService {
   private readonly activeEncounters = new Map<string, GroupEncounter>();
   private readonly encounterTimers = new Map<string, NodeJS.Timeout>();
   private readonly pendingSpawns = new Map<number, Promise<GroupEncounter>>();
+  private readonly incenseCooldowns = new Map<number, number>();
   private messageCount = 0;
 
   /** Number of chats currently tracked. Exposed for diagnostics/tests. */
@@ -113,13 +120,13 @@ export class GroupEncounterService {
   public trackMessage(
     chatId: number | bigint,
     senderId?: number | bigint,
-    rangeOverride?: { min: number; max: number },
+    range?: { min: number; max: number },
   ): boolean {
     const key = String(chatId);
     let activity = this.chatActivity.get(key);
     const now = Date.now();
-    const min = rangeOverride?.min ?? this.spawnMessageMin;
-    const max = rangeOverride?.max ?? this.spawnMessageMax;
+    const min = range?.min ?? this.spawnMessageMin;
+    const max = range?.max ?? this.spawnMessageMax;
 
     if (!activity) {
       activity = {
@@ -129,7 +136,7 @@ export class GroupEncounterService {
         lastSeenAt: now,
       };
       this.chatActivity.set(key, activity);
-    } else if (rangeOverride && activity.threshold > max) {
+    } else if (activity.threshold < min || activity.threshold > max) {
       activity.threshold = this.randomThreshold(min, max);
     }
 
@@ -216,6 +223,7 @@ export class GroupEncounterService {
 
     const source: GroupEncounterSource = options.source ?? "message";
     const timeoutMs = options.timeoutMs ?? this.encounterTimeoutMs;
+    const encounterLocale: BotLocale = options.locale ?? "en";
 
     const pokemon = await deps.pokeApi.createPokemon();
     const captureRate = await deps.pokeApi.getPokemonCaptureRate(pokemon.name);
@@ -225,12 +233,17 @@ export class GroupEncounterService {
     const shinyMark = pokemon.isShiny ? " ✨" : "";
     const headline =
       source === "scheduled"
-        ? `🌿 *A wild Pokémon wandered into the group!*`
-        : `🌿 *A wild Pokémon appeared!*`;
-    const caption =
-      `${headline}\n\n` +
-      `A wild *${escapedName}*${shinyMark} jumped out of the tall grass!\n` +
-      `Any trainer in this group can throw a Pokéball to catch it!`;
+        ? t(encounterLocale, "settings.spawn.scheduledHeadline")
+        : source === "incense"
+          ? t(encounterLocale, "settings.spawn.incenseHeadline", {
+              username: escapeMarkdown(options.triggeredByUsername ?? "Trainer"),
+            })
+          : t(encounterLocale, "settings.spawn.messageHeadline");
+    const caption = t(encounterLocale, "settings.spawn.body", {
+      headline,
+      name: escapedName,
+      shinyMark,
+    });
 
     const keyboard = createGroupCatchKeyboard(encounterId);
     const spriteUrl = getPokemonFrontSprite(pokemon);
@@ -260,6 +273,7 @@ export class GroupEncounterService {
       expiresAt: Date.now() + timeoutMs,
       hadInteraction: false,
       source,
+      locale: encounterLocale,
       onInteraction: options.onInteraction,
     };
 
@@ -277,7 +291,10 @@ export class GroupEncounterService {
             });
           });
         }
-        const fleeText = `💨 The wild *${escapedName}*${shinyMark} got tired of waiting and fled into the wild!`;
+        const fleeText = t(encounterLocale, "settings.spawn.unattendedFlee", {
+          name: escapedName,
+          shinyMark,
+        });
         await api
           .editMessageCaption(numericChatId, sentMsg.message_id, {
             caption: fleeText,
@@ -330,10 +347,11 @@ export class GroupEncounterService {
   ): Promise<void> {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
 
     if (deps.rateLimiter && !deps.rateLimiter.isAllowed(userId, "catch")) {
       await ctx.answerCallbackQuery({
-        text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
+        text: t(locale, "pokemon.catchRateLimitedAlert"),
         show_alert: true,
       });
       return;
@@ -342,7 +360,7 @@ export class GroupEncounterService {
     const encounter = this.activeEncounters.get(encounterId);
     if (!encounter || encounter.isResolved) {
       await ctx.answerCallbackQuery({
-        text: "This Pokémon was already caught or fled!",
+        text: t(locale, "pokemon.groupAlreadyCaughtAlert"),
         show_alert: true,
       });
       return;
@@ -352,7 +370,7 @@ export class GroupEncounterService {
     // concurrent taps can never both enter the critical section.
     if (encounter.isBusy) {
       await ctx.answerCallbackQuery({
-        text: "Someone is already throwing a Pokéball — try again in a moment!",
+        text: t(locale, "pokemon.groupBusyAlert"),
         show_alert: true,
       });
       return;
@@ -363,7 +381,7 @@ export class GroupEncounterService {
       const user = await deps.userDataSource.findUserByTelegramId(userId);
       if (!user) {
         await ctx.answerCallbackQuery({
-          text: "You must register first with /register to catch Pokémon!",
+          text: t(locale, "pokemon.groupRegisterFirstAlert"),
           show_alert: true,
         });
         return;
@@ -410,7 +428,7 @@ export class GroupEncounterService {
 
       if (result.status === "rate_limited") {
         await ctx.answerCallbackQuery({
-          text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
+          text: t(locale, "pokemon.catchRateLimitedAlert"),
           show_alert: true,
         });
         return;
@@ -418,7 +436,7 @@ export class GroupEncounterService {
 
       if (result.status === "resolved") {
         await ctx.answerCallbackQuery({
-          text: "Too late! Someone else just caught or scared it away!",
+          text: t(locale, "pokemon.groupTooLateAlert"),
           show_alert: true,
         });
         return;
@@ -426,27 +444,47 @@ export class GroupEncounterService {
 
       if (result.status === "no_balls") {
         await ctx.answerCallbackQuery({
-          text: `You don't have any ${ballConfig.name}s left! Check /bag or /daily.`,
+          text: t(locale, "pokemon.groupNoBallsAlert", { ballName: ballConfig.name }),
           show_alert: true,
         });
         return;
       }
 
       if (result.status === "caught") {
-        const destinationNotice = result.stacked
+        const encDestination = result.stacked
           ? ""
           : result.isInParty
-            ? ` (Added to party: ${result.partySize}/${MAX_PKMN_PARTY})`
-            : " (Sent to PC Storage Box 📦)";
+            ? t(encounter.locale, "pokemon.groupDestParty", {
+                partySize: result.partySize ?? 1,
+                maxParty: MAX_PKMN_PARTY,
+              })
+            : t(encounter.locale, "pokemon.groupDestBox");
+        const localizedDestination = result.stacked
+          ? ""
+          : result.isInParty
+            ? t(locale, "pokemon.groupDestParty", {
+                partySize: result.partySize ?? 1,
+                maxParty: MAX_PKMN_PARTY,
+              })
+            : t(locale, "pokemon.groupDestBox");
 
         await ctx.answerCallbackQuery({
-          text: `🎉 Gotcha! You caught ${encounter.pokemon.name}!${destinationNotice}`,
+          text: t(locale, "pokemon.groupCaughtAlert", {
+            name: encounter.pokemon.name,
+            destination: localizedDestination,
+          }),
         });
 
         const username = escapeMarkdown(user.username);
         const pokemonName = escapeMarkdown(encounter.pokemon.name);
         const shinyStr = encounter.pokemon.isShiny ? " ✨" : "";
-        const victoryText = `🎉 *Gotcha!* @${username} caught the wild *${pokemonName}*${shinyStr} using a ${ballConfig.name}!${destinationNotice ? `\n_${destinationNotice.trim()}_` : ""}`;
+        const victoryText = t(encounter.locale, "settings.spawn.victory", {
+          username,
+          name: pokemonName,
+          shinyMark: shinyStr,
+          ballName: ballConfig.name,
+          destination: encDestination ? `\n_${encDestination.trim()}_` : "",
+        });
 
         await ctx.api
           .editMessageCaption(encounter.chatId, encounter.messageId, {
@@ -465,13 +503,16 @@ export class GroupEncounterService {
 
       if (result.status === "fled") {
         await ctx.answerCallbackQuery({
-          text: "💥 It broke free and fled into the wild! 💨",
+          text: t(locale, "pokemon.groupFledAlert"),
           show_alert: true,
         });
 
         const username = escapeMarkdown(user.username);
         const pokemonName = escapeMarkdown(encounter.pokemon.name);
-        const fledText = `💨 *Oh no!* The wild *${pokemonName}* broke free from @${username}'s throw and fled into the wild!`;
+        const fledText = t(encounter.locale, "settings.spawn.fled", {
+          name: pokemonName,
+          username,
+        });
 
         await ctx.api
           .editMessageCaption(encounter.chatId, encounter.messageId, {
@@ -489,7 +530,10 @@ export class GroupEncounterService {
       }
 
       await ctx.answerCallbackQuery({
-        text: `💥 Oh no! ${encounter.pokemon.name} broke free from the ${ballConfig.name}! Throw again!`,
+        text: t(locale, "pokemon.groupMissedAlert", {
+          name: encounter.pokemon.name,
+          ballName: ballConfig.name,
+        }),
       });
     } finally {
       if (!encounter.isResolved) {
@@ -510,11 +554,22 @@ export class GroupEncounterService {
     return this.activeEncounters.get(encounterId);
   }
 
+  public getIncenseCooldownRemainingMs(chatId: number | bigint, now: number = Date.now()): number {
+    const lastUsed = this.incenseCooldowns.get(Number(chatId));
+    if (lastUsed === undefined) return 0;
+    return Math.max(0, INCENSE_COOLDOWN_MS - (now - lastUsed));
+  }
+
+  public recordIncenseUse(chatId: number | bigint, now: number = Date.now()): void {
+    this.incenseCooldowns.set(Number(chatId), now);
+  }
+
   public clearActiveEncounters(): void {
     for (const timer of this.encounterTimers.values()) {
       clearTimeout(timer);
     }
     this.encounterTimers.clear();
     this.activeEncounters.clear();
+    this.incenseCooldowns.clear();
   }
 }

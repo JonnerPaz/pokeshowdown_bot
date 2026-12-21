@@ -8,6 +8,7 @@ import type { ArenaRoom } from "../features/arena/arena.types.js";
 import { BattleService } from "../features/battle/battle.service.js";
 import { resolveDonationConfig, type DonationConfig } from "../features/donate/donate.config.js";
 import { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
+import { GroupSettingsService } from "../features/settings/groupSettings.service.js";
 import { TournamentService } from "../features/tournament/tournament.service.js";
 import { BattleMatchDataSourceImpl } from "../infrastructure/datasource/battleMatch.datasource.impl.js";
 import { GroupChatDataSourceImpl } from "../infrastructure/datasource/groupChat.datasource.impl.js";
@@ -35,6 +36,7 @@ export interface AppDeps {
   rateLimiter: RateLimiterService;
   battleService: BattleService;
   groupEncounterService: GroupEncounterService;
+  groupSettingsService: GroupSettingsService;
   metrics: MetricsService;
   roomAudit: RoomAuditService;
   arena: ArenaService | null;
@@ -54,6 +56,7 @@ export interface AppDepsOverrides {
   rateLimiter?: RateLimiterService | undefined;
   battleService?: BattleService | undefined;
   groupEncounterService?: GroupEncounterService | undefined;
+  groupSettingsService?: GroupSettingsService | undefined;
   metrics?: MetricsService | undefined;
   roomAudit?: RoomAuditService | undefined;
   arena?: ArenaService | null | undefined;
@@ -62,6 +65,7 @@ export interface AppDepsOverrides {
   turnTimeoutMs?: number | undefined;
   generateAllowedUsername?: string | null | undefined;
   donationConfig?: DonationConfig | undefined;
+  onBattleStarted?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
   onBattleFinished?: ((room: ArenaRoom) => Promise<void> | void) | undefined;
 }
 
@@ -76,6 +80,8 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
   const battleService =
     overrides.battleService ?? new BattleService(pokeApi, userDataSource, pokemonDataSource);
   const groupEncounterService = overrides.groupEncounterService ?? new GroupEncounterService();
+  const groupSettingsService =
+    overrides.groupSettingsService ?? new GroupSettingsService(groupChatDataSource);
   const metrics = overrides.metrics ?? new MetricsService();
   const roomAudit = overrides.roomAudit ?? new RoomAuditService();
   const webAppUrl = overrides.webAppUrl;
@@ -91,6 +97,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
             ...(overrides.turnTimeoutMs !== undefined
               ? { turnTimeoutMs: overrides.turnTimeoutMs }
               : {}),
+            ...(overrides.onBattleStarted ? { onBattleStarted: overrides.onBattleStarted } : {}),
             ...(overrides.onBattleFinished ? { onFinished: overrides.onBattleFinished } : {}),
           })
         : null;
@@ -98,7 +105,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     overrides.tournamentService !== undefined
       ? overrides.tournamentService
       : arena
-        ? new TournamentService({ arena, battleService })
+        ? new TournamentService({ arena, battleService, userDataSource })
         : null;
 
   return {
@@ -111,6 +118,7 @@ export function createAppDeps(overrides: AppDepsOverrides = {}): AppDeps {
     rateLimiter,
     battleService,
     groupEncounterService,
+    groupSettingsService,
     metrics,
     roomAudit,
     arena,

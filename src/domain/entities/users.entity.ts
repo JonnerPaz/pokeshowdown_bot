@@ -11,6 +11,8 @@ export interface UserEntityProps {
   greatballs?: number;
   ultraballs?: number;
   masterballs?: number;
+  rareCandies?: number;
+  incenses?: number;
   lastDailyAt?: Date | null;
   dailyStreak?: number;
   wins?: number;
@@ -32,6 +34,8 @@ export class UserEntity {
   greatballs: number;
   ultraballs: number;
   masterballs: number;
+  rareCandies: number;
+  incenses: number;
   lastDailyAt: Date | null;
   dailyStreak: number;
   wins: number;
@@ -50,6 +54,8 @@ export class UserEntity {
       greatballs = 2,
       ultraballs = 0,
       masterballs = 0,
+      rareCandies = 0,
+      incenses = 0,
       lastDailyAt = null,
       dailyStreak = 0,
       wins = 0,
@@ -66,6 +72,8 @@ export class UserEntity {
     this.greatballs = greatballs;
     this.ultraballs = ultraballs;
     this.masterballs = masterballs;
+    this.rareCandies = rareCandies;
+    this.incenses = incenses;
     this.lastDailyAt = lastDailyAt;
     this.dailyStreak = dailyStreak;
     this.wins = wins;

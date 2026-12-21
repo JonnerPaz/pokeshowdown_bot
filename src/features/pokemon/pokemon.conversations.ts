@@ -9,9 +9,10 @@ import type { PokemonDataSource } from "../../domain/datasource/pokemon.datasour
 import type { MetricsService } from "../../presentation/services/metrics.service.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
-import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
+import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { CONVERSATION_TIMEOUT_MS, MAX_PKMN_PARTY } from "../../domain/data/constants.js";
+import { resolveLocale, t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
@@ -22,6 +23,7 @@ import {
   getPokemonFrontSprite,
 } from "./pokemon.service.js";
 import type { GroupEncounterService } from "./groupEncounter.service.js";
+import type { GroupSettingsService } from "../settings/groupSettings.service.js";
 import {
   createCatchKeyboard,
   createTradeConfirmKeyboard,
@@ -46,6 +48,7 @@ export interface PokemonConversationDeps {
   rateLimiter: RateLimiterService;
   metrics?: MetricsService | undefined;
   groupEncounterService?: GroupEncounterService;
+  groupSettingsService?: GroupSettingsService | undefined;
   generateAllowedUsername?: string | null | undefined;
 }
 
@@ -85,10 +88,11 @@ async function checkUserExists(
   conv: AppConversation,
   ctx: AppContext,
   userDataSource: UserDataSource,
+  locale: BotLocale,
 ): Promise<UserEntity | null> {
   const user = await conv.external(() => userDataSource.findUserByTelegramId(userId));
   if (!user) {
-    await ctx.reply("You are not registered!");
+    await ctx.reply(t(locale, "common.notRegisteredShort"));
     return null;
   }
   return user;
@@ -99,10 +103,11 @@ export async function pokemonsConversation(
   ctx: AppContext,
   deps: Pick<PokemonConversationDeps, "userDataSource">,
 ) {
+  const locale = resolveLocale(ctx);
   const user = await conv.external(() => deps.userDataSource.findUserByTelegramId(ctx.from!.id));
 
   if (!user || user.pokemons.length === 0) {
-    await ctx.reply("You are not registered!");
+    await ctx.reply(t(locale, "common.notRegisteredShort"));
     return;
   }
 
@@ -110,7 +115,7 @@ export async function pokemonsConversation(
     InputMediaBuilder.photo(getPokemonFrontSprite(el)),
   );
 
-  await ctx.reply("Your pokemons are:");
+  await ctx.reply(t(locale, "pokemon.yourPokemonsAre"));
   await sendPokemonPhotos(ctx, pokemonPhotos);
   return;
 }
@@ -120,7 +125,8 @@ export async function pokemonSummaryConversation(
   ctx: AppContext,
   deps: Pick<PokemonConversationDeps, "userDataSource" | "pokeApi">,
 ) {
-  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource);
+  const locale = resolveLocale(ctx);
+  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource, locale);
   if (!user || user.pokemons.length === 0) return;
 
   // gets the name of the pokemon when user sends its name alongside the command
@@ -130,9 +136,7 @@ export async function pokemonSummaryConversation(
     const roster = user.pokemons
       .map((el) => (el.nickname ? `${el.nickname} (${el.name})` : el.name))
       .join(", ");
-    await ctx.reply(
-      `Which pokemon do you want a summary of? Send its name or nickname.\nYour pokemons: ${roster}`,
-    );
+    await ctx.reply(t(locale, "pokemon.summaryAsk", { roster }));
 
     const answer = await conv
       .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
@@ -143,7 +147,7 @@ export async function pokemonSummaryConversation(
   }
 
   if (!target) {
-    await ctx.reply("Pokemon summary cancelled.");
+    await ctx.reply(t(locale, "pokemon.summaryCancelled"));
     return;
   }
 
@@ -153,12 +157,12 @@ export async function pokemonSummaryConversation(
   );
 
   if (!pokemon) {
-    await ctx.reply(`You don't have a pokemon named "${target}".`);
+    await ctx.reply(t(locale, "pokemon.summaryNotOwned", { target }));
     return;
   }
 
   const baseStats = await conv.external(() => deps.pokeApi.getPokemonBaseStats(pokemon.name));
-  const caption = buildPokemonSummaryCaption(pokemon, baseStats);
+  const caption = buildPokemonSummaryCaption(pokemon, baseStats, locale);
 
   try {
     const sprite = getPokemonFrontSprite(pokemon);
@@ -178,8 +182,10 @@ export async function generatePokemonConversation(
   ctx: AppContext,
   deps: PokemonConversationDeps,
 ) {
+  const locale = resolveLocale(ctx);
+
   if (!isAllowedDeveloperUsername(ctx.from?.username, deps.generateAllowedUsername)) {
-    await ctx.reply(GENERATE_RESTRICTED_MESSAGE);
+    await ctx.reply(t(locale, "pokemon.generateRestricted"));
     return;
   }
 
@@ -191,13 +197,13 @@ export async function generatePokemonConversation(
   });
 
   if (!canSpawn) {
-    await ctx.reply("Slow down! You're spawning too many pokemon.");
+    await ctx.reply(t(locale, "pokemon.spawnRateLimited"));
     return;
   }
 
   const user = await conv.external(() => deps.userDataSource.findUserByTelegramId(userId));
   if (!user || !user.id) {
-    await ctx.reply("You are not registered!");
+    await ctx.reply(t(locale, "common.notRegisteredShort"));
     return;
   }
 
@@ -223,9 +229,9 @@ export async function generatePokemonConversation(
     ? await ctx.api.sendPhoto(ctx.chat!.id, spriteUrl).catch(() => null)
     : null;
   const promptMsg = await ctx.reply(
-    `A wild *${escapedWildName}* appeared! Choose a Pokéball to throw (⏳ ${timeoutSec}s):`,
+    t(locale, "pokemon.wildAppearedSolo", { name: escapedWildName, timeoutSec }),
     {
-      reply_markup: createCatchKeyboard(user),
+      reply_markup: createCatchKeyboard(user, locale),
       parse_mode: "Markdown",
     },
   );
@@ -237,12 +243,12 @@ export async function generatePokemonConversation(
 
     const data = choice.callbackQuery.data;
     if (data === "catch:run") {
-      await choice.answerCallbackQuery({ text: "You fled safely!" });
+      await choice.answerCallbackQuery({ text: t(locale, "pokemon.fledSafelyAlert") });
       if (photoMsg) {
         await ctx.api.deleteMessage(choice.chat!.id, photoMsg.message_id).catch(() => {});
       }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
-      await ctx.reply(`🏃 You ran away safely from the wild ${currentPokemon.name}!`);
+      await ctx.reply(t(locale, "pokemon.ranAwayMsg", { name: currentPokemon.name }));
       return;
     }
 
@@ -255,7 +261,7 @@ export async function generatePokemonConversation(
     if (count <= 0) {
       const ballConfig = BALL_CONFIGS[ballType];
       await choice.answerCallbackQuery({
-        text: `You don't have any ${ballConfig.name}s left!`,
+        text: t(locale, "pokemon.noBallsLeftAlert", { ballName: ballConfig.name }),
         show_alert: true,
       });
       continue;
@@ -278,7 +284,7 @@ export async function generatePokemonConversation(
 
     if (result.status === "rate_limited") {
       await choice.answerCallbackQuery({
-        text: "Slow down! You're throwing balls too quickly. Try again in a moment.",
+        text: t(locale, "pokemon.catchRateLimitedAlert"),
         show_alert: true,
       });
       continue;
@@ -287,12 +293,12 @@ export async function generatePokemonConversation(
     if (result.status === "no_balls") {
       user[field] = 0;
       await choice.answerCallbackQuery({
-        text: `You don't have any ${BALL_CONFIGS[ballType].name}s left!`,
+        text: t(locale, "pokemon.noBallsLeftAlert", { ballName: BALL_CONFIGS[ballType].name }),
         show_alert: true,
       });
       await ctx.api
         .editMessageReplyMarkup(choice.chat!.id, promptMsg.message_id, {
-          reply_markup: createCatchKeyboard(user),
+          reply_markup: createCatchKeyboard(user, locale),
         })
         .catch(() => {});
       continue;
@@ -311,17 +317,39 @@ export async function generatePokemonConversation(
       }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
 
+      const shinyPrefix = currentPokemon.isShiny ? t(locale, "pokemon.shinyAdjective") : "";
+      const ballName = BALL_CONFIGS[ballType].name;
+
       if (result.stacked) {
         await ctx.reply(
-          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! (Catches: ${result.timesCaught})`,
+          t(locale, "pokemon.caughtStackedMsg", {
+            username: user.username,
+            shinyPrefix,
+            name: currentPokemon.name,
+            ballName,
+            timesCaught: result.timesCaught ?? 1,
+          }),
         );
       } else if (result.isInParty) {
         await ctx.reply(
-          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}! Added to your battle party (${result.partySize}/${MAX_PKMN_PARTY})! ✨`,
+          t(locale, "pokemon.caughtPartyMsg", {
+            username: user.username,
+            shinyPrefix,
+            name: currentPokemon.name,
+            ballName,
+            partySize: result.partySize ?? 1,
+            maxParty: MAX_PKMN_PARTY,
+          }),
         );
       } else {
         await ctx.reply(
-          `🎉 Gotcha! @${user.username} caught ${currentPokemon.isShiny ? "a shiny " : ""}${currentPokemon.name} using a ${BALL_CONFIGS[ballType].name}!\n\n📦 Your battle party is full (${MAX_PKMN_PARTY}/${MAX_PKMN_PARTY}), so ${currentPokemon.name} was safely sent to your PC Storage Box! Use /box to view and manage your storage.`,
+          t(locale, "pokemon.caughtBoxMsg", {
+            username: user.username,
+            shinyPrefix,
+            name: currentPokemon.name,
+            ballName,
+            maxParty: MAX_PKMN_PARTY,
+          }),
         );
       }
       return;
@@ -333,7 +361,10 @@ export async function generatePokemonConversation(
       }
       await ctx.api.deleteMessage(choice.chat!.id, promptMsg.message_id).catch(() => {});
       await ctx.reply(
-        `💥 Oh no! The wild ${currentPokemon.name} broke free from the ${BALL_CONFIGS[ballType].name} and fled into the wild! 💨`,
+        t(locale, "pokemon.fledSoloMsg", {
+          name: currentPokemon.name,
+          ballName: BALL_CONFIGS[ballType].name,
+        }),
       );
       return;
     }
@@ -343,9 +374,9 @@ export async function generatePokemonConversation(
       .editMessageText(
         choice.chat!.id,
         promptMsg.message_id,
-        `💥 The wild *${escapedWildName}* broke free! It's watching you cautiously.\nChoose another Pokéball to throw (⏳ ${timeoutSec}s):`,
+        t(locale, "pokemon.brokeFreeSoloMsg", { name: escapedWildName, timeoutSec }),
         {
-          reply_markup: createCatchKeyboard(user),
+          reply_markup: createCatchKeyboard(user, locale),
           parse_mode: "Markdown",
         },
       )
@@ -358,16 +389,17 @@ async function prepareUserTrade(
   conv: AppConversation,
   ctx: AppContext,
   userDataSource: UserDataSource,
+  locale: BotLocale,
   initialQuery?: string,
 ): Promise<[UserEntity, PokemonEntity] | [null, null]> {
-  const user = await checkUserExists(userId, conv, ctx, userDataSource);
+  const user = await checkUserExists(userId, conv, ctx, userDataSource, locale);
 
   if (!user) {
     return [null, null];
   }
 
   if (user.pokemons.length === 0) {
-    await ctx.reply("You don't have any pokemon yet!");
+    await ctx.reply(t(locale, "pokemon.noPokemonsYet"));
     return [null, null];
   }
 
@@ -375,15 +407,13 @@ async function prepareUserTrade(
   if (trimmedQuery.length > 0) {
     const matched = findTradePokemon(user.pokemons, trimmedQuery);
     if (!matched) {
-      await ctx.reply("You don't have that pokemon");
+      await ctx.reply(t(locale, "pokemon.dontHavePokemon"));
       return [null, null];
     }
     return [user, matched];
   }
 
-  const promptMsg = await ctx.reply(
-    `@${user.username}, which Pokémon do you want to trade? Send its name or nickname (use /pokemons or /box to check your collection).`,
-  );
+  const promptMsg = await ctx.reply(t(locale, "pokemon.tradeAsk", { username: user.username }));
 
   const userInput = await conv
     .waitFrom(userId, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
@@ -395,7 +425,7 @@ async function prepareUserTrade(
   const userPkmn = findTradePokemon(user.pokemons, inputText);
 
   if (!userPkmn) {
-    await ctx.reply("You don't have that pokemon");
+    await ctx.reply(t(locale, "pokemon.dontHavePokemon"));
     return [null, null];
   }
 
@@ -411,13 +441,19 @@ async function confirmSelection(
   partner: UserEntity,
   partnerPokemon: PokemonEntity,
   tradeId: string,
+  locale: BotLocale,
 ): Promise<boolean> {
   const myLabel = formatTradePokemonLabel(pokemon);
   const partnerLabel = formatTradePokemonLabel(partnerPokemon);
   const msg = await ctx.reply(
-    `@${user.username}, would you like to trade your ${myLabel} for @${partner.username}'s ${partnerLabel}?`,
+    t(locale, "pokemon.tradeConfirmPrompt", {
+      username: user.username,
+      myLabel,
+      partner: partner.username,
+      partnerLabel,
+    }),
     {
-      reply_markup: createTradeConfirmKeyboard(tradeId, userId),
+      reply_markup: createTradeConfirmKeyboard(tradeId, userId, locale),
     },
   );
 
@@ -430,7 +466,7 @@ async function confirmSelection(
   await tradeResult.answerCallbackQuery();
 
   if (tradeResult.callbackQuery.data.startsWith("trade-reject:")) {
-    await ctx.reply("Trade cancelled!");
+    await ctx.reply(t(locale, "pokemon.tradeCancelled"));
     await ctx.api.deleteMessage(ctx.chat!.id, msg.message_id).catch(() => {});
     return false;
   }
@@ -444,10 +480,15 @@ export async function tradeConversation(
   ctx: AppContext,
   deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource" | "metrics">,
 ) {
+  const locale = resolveLocale(ctx);
+
   if (!isGroupChat(ctx)) {
-    await ctx.reply(
-      "🔄 Trades need a group chat! Invite a friend and send /trade from a group to trade Pokemon.",
-    );
+    await ctx.reply(t(locale, "pokemon.tradeGroupOnly"));
+    return;
+  }
+
+  if (ctx.groupSettings?.tradesEnabled === false) {
+    await ctx.reply(t(locale, "settings.disabled.trades"), { parse_mode: "Markdown" });
     return;
   }
 
@@ -459,6 +500,7 @@ export async function tradeConversation(
     conv,
     ctx,
     deps.userDataSource,
+    locale,
     initialQuery,
   );
 
@@ -467,9 +509,9 @@ export async function tradeConversation(
 
   const reqLabel = formatTradePokemonLabel(userReqPkmn);
   const reqMsg = await ctx.reply(
-    `@${userReq.username} wants to trade ${reqLabel}. Click the button below to accept the trade.`,
+    t(locale, "pokemon.tradeOffer", { username: userReq.username, label: reqLabel }),
     {
-      reply_markup: createTradeInviteKeyboard(tradeId),
+      reply_markup: createTradeInviteKeyboard(tradeId, locale),
     },
   );
 
@@ -479,11 +521,11 @@ export async function tradeConversation(
 
   if (BigInt(userCallback.callbackQuery.from.id) === BigInt(userReq.telegramId ?? ctx.from!.id)) {
     await userCallback.answerCallbackQuery({
-      text: "You can't trade with yourself!",
+      text: t(locale, "pokemon.tradeSelfError"),
       show_alert: true,
     });
     await ctx.api.deleteMessage(ctx.chat!.id, reqMsg.message_id).catch(() => {});
-    await ctx.reply("You can't trade with yourself!");
+    await ctx.reply(t(locale, "pokemon.tradeSelfError"));
     return;
   }
 
@@ -495,14 +537,17 @@ export async function tradeConversation(
     conv,
     ctx,
     deps.userDataSource,
+    locale,
   );
   if (!userRes || !userResPkmn) return;
 
   const resLabel = formatTradePokemonLabel(userResPkmn);
-  const previewCaption =
-    `🔄 *Trade Preview*\n` +
-    `@${escapeMarkdown(userReq.username)} offers *${escapeMarkdown(reqLabel)}*\n` +
-    `@${escapeMarkdown(userRes.username)} offers *${escapeMarkdown(resLabel)}*`;
+  const previewCaption = t(locale, "pokemon.tradePreview", {
+    reqUser: escapeMarkdown(userReq.username),
+    reqLabel: escapeMarkdown(reqLabel),
+    resUser: escapeMarkdown(userRes.username),
+    resLabel: escapeMarkdown(resLabel),
+  });
 
   const previewMsgs = await ctx.api
     .sendMediaGroup(ctx.chat!.id, [
@@ -548,6 +593,7 @@ export async function tradeConversation(
         partner,
         partnerPokemon,
         tradeId,
+        locale,
       ))
     ) {
       await cleanupPreview();
@@ -564,7 +610,7 @@ export async function tradeConversation(
     deps.metrics?.recordEvent("trade.completed");
   });
 
-  await ctx.reply("Trade successful!");
+  await ctx.reply(t(locale, "pokemon.tradeSuccess"));
 }
 
 export async function nicknameConversation(
@@ -572,7 +618,8 @@ export async function nicknameConversation(
   ctx: AppContext,
   deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource">,
 ) {
-  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource);
+  const locale = resolveLocale(ctx);
+  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource, locale);
   if (!user) return;
 
   const pokemonNames = user.pokemons.map((el) => el.name);
@@ -581,7 +628,7 @@ export async function nicknameConversation(
   );
 
   await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
-  await ctx.reply(`Which pokemon do you want to give a nickname? (${pokemonNames.join(", ")}):`);
+  await ctx.reply(t(locale, "pokemon.nicknameAsk", { names: pokemonNames.join(", ") }));
 
   const choice = await conv
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
@@ -591,11 +638,11 @@ export async function nicknameConversation(
   const pokemon = user.pokemons.find((el) => el.name.toLowerCase() === targetName);
 
   if (!pokemon) {
-    await ctx.reply("You don't have that pokemon");
+    await ctx.reply(t(locale, "pokemon.dontHavePokemon"));
     return;
   }
 
-  await ctx.reply(`Enter the nickname you want to give to ${pokemon.name} (max 20 characters):`);
+  await ctx.reply(t(locale, "pokemon.nicknameEnter", { name: pokemon.name }));
   const nickname = await conv
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
@@ -603,20 +650,19 @@ export async function nicknameConversation(
 
   const newNick = nickname.message?.text?.trim();
   if (!newNick || newNick.length > 20) {
-    await ctx.reply("Invalid nickname! It must be between 1 and 20 characters.");
+    await ctx.reply(t(locale, "pokemon.nicknameInvalid"));
     return;
   }
 
-  await ctx.reply(
-    `Are you sure you want to give ${pokemon.name} the nickname "${newNick}"? (yes/no):`,
-  );
+  await ctx.reply(t(locale, "pokemon.nicknameConfirm", { name: pokemon.name, nick: newNick }));
 
   const confirm = await conv
     .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
     .andFor(":text")
     .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  if (confirm.message?.text?.trim().toLowerCase() !== "yes") {
-    await ctx.reply("Nickname not changed!");
+  const confirmVal = confirm.message?.text?.trim().toLowerCase() ?? "";
+  if (confirmVal !== "yes" && confirmVal !== "si" && confirmVal !== "sí") {
+    await ctx.reply(t(locale, "pokemon.nicknameNotChanged"));
     return;
   }
 
@@ -626,5 +672,5 @@ export async function nicknameConversation(
     }),
   );
 
-  await ctx.reply(`Success! ${pokemon.name} is now known as ${newNick}.`);
+  await ctx.reply(t(locale, "pokemon.nicknameSuccess", { name: pokemon.name, nick: newNick }));
 }

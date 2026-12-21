@@ -120,6 +120,7 @@ export function createWebApp(options: WebAppOptions): Router {
       metrics: options.deps.metrics,
       roomAudit: options.deps.roomAudit,
       arena: options.arena,
+      tournamentService: options.deps.tournamentService,
       generateAllowedUsername: options.deps.generateAllowedUsername,
     }),
   );

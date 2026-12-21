@@ -132,4 +132,56 @@ describe("Mini App dom & renderScreen", () => {
     expect(html).toContain("Session expired");
     expect(html).toContain('data-command="retry"');
   });
+
+  it("renders tournament lobby without team picker/CPU button and finished view without Rematch", () => {
+    const t = createTranslator("en");
+    const baseRoom = {
+      code: "TNY123",
+      mode: "pvp" as const,
+      format: "3v3" as const,
+      status: "open" as const,
+      revision: 1,
+      createdAt: "2026-12-14T12:00:00.000Z",
+      updatedAt: "2026-12-14T12:00:00.000Z",
+      creatorTelegramId: "101",
+      participants: [
+        {
+          telegramId: "101",
+          username: "ash",
+          joinedAt: "2026-12-14T12:00:00.000Z",
+          pokemonIds: [11],
+          hasPicked: true,
+          consecutiveMisses: 0,
+          team: [],
+        },
+      ],
+      spectatorCount: 0,
+      chatId: "-1001",
+      tournamentId: "abc12345",
+      battle: null,
+      turn: null,
+      log: [],
+      result: null,
+      rematchCode: null,
+    };
+
+    const lobbyHtml = renderScreen(makeBaseState({ view: "room", room: baseRoom }), t);
+    expect(lobbyHtml).toContain("Tournament Match");
+    expect(lobbyHtml).not.toContain('data-command="confirm-team"');
+    expect(lobbyHtml).not.toContain('data-command="switch-to-cpu"');
+
+    const finishedHtml = renderScreen(
+      makeBaseState({
+        view: "room",
+        room: {
+          ...baseRoom,
+          status: "finished",
+          result: { winnerTelegramId: "101", reason: "knockout", reward: null },
+        },
+      }),
+      t,
+    );
+    expect(finishedHtml).toContain("tournament bracket");
+    expect(finishedHtml).not.toContain('data-command="rematch"');
+  });
 });

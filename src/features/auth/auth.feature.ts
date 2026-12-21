@@ -2,7 +2,6 @@ import { Composer } from "grammy";
 import { CommandGroup } from "@grammyjs/commands";
 import { createConversation } from "@grammyjs/conversations";
 import type { AppContext } from "../../presentation/data/types.js";
-import type { GroupChatDataSource } from "../../domain/datasource/groupChat.datasource.js";
 import type { UserDataSource } from "../../domain/datasource/user.datasource.js";
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import { getAllCommands } from "../../presentation/controllers/commands.js";
@@ -11,6 +10,7 @@ import {
   registerFeatureCommand,
   registerFeatureConversationCommand,
 } from "../common/commandHelper.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import {
   DAILY_COOLDOWN_MS,
   formatBagMessage,
@@ -33,7 +33,6 @@ import {
 
 export interface AuthFeatureDeps {
   userDataSource: UserDataSource;
-  groupChatDataSource?: GroupChatDataSource | undefined;
   pokeApi: PokeApiService;
   webAppUrl?: string | undefined;
   donationConfig?: DonationConfig | undefined;
@@ -63,16 +62,9 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
     const locale = resolveStartLocale(ctx);
 
     if (isGroupChat(ctx)) {
-      let groupLocale = locale;
-      if (ctx.chat && deps.groupChatDataSource) {
-        const group = await deps.groupChatDataSource.findGroupByChatId(BigInt(ctx.chat.id));
-        if (group?.language === "es" || group?.language === "en") {
-          groupLocale = group.language;
-        }
-      }
-      await ctx.reply(formatGroupStartMessage(groupLocale), {
+      await ctx.reply(formatGroupStartMessage(locale), {
         parse_mode: "Markdown",
-        reply_markup: createGroupStartKeyboard(groupLocale, ctx.me.username),
+        reply_markup: createGroupStartKeyboard(locale, ctx.me.username),
       });
       return;
     }
@@ -107,25 +99,27 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
   feature.callbackQuery("start:bag", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
     const user = await deps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
       await ctx.answerCallbackQuery({
-        text: "You are not registered! Use /register to get started.",
+        text: t(locale, "common.notRegistered"),
         show_alert: true,
       });
       return;
     }
     await ctx.answerCallbackQuery();
-    await ctx.reply(formatBagMessage(user), { parse_mode: "Markdown" });
+    await ctx.reply(formatBagMessage(user, new Date(), locale), { parse_mode: "Markdown" });
   });
 
   feature.callbackQuery("start:daily", async (ctx) => {
     const userId = ctx.from?.id;
     if (!userId) return;
+    const locale = resolveLocale(ctx);
     const user = await deps.userDataSource.findUserByTelegramId(userId);
     if (!user) {
       await ctx.answerCallbackQuery({
-        text: "You are not registered! Use /register to get started.",
+        text: t(locale, "common.notRegistered"),
         show_alert: true,
       });
       return;
@@ -135,7 +129,7 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
     const result = processDailyClaim(user, now);
     if (!result.claimed) {
       await ctx.answerCallbackQuery({
-        text: `⏳ Next daily claim in ${result.formattedRemaining}.`,
+        text: t(locale, "inventory.dailyCooldownAlert", { remaining: result.formattedRemaining }),
         show_alert: true,
       });
       return;
@@ -149,42 +143,39 @@ export function createAuthFeature(deps: AuthFeatureDeps): Composer<AppContext> {
     });
     if (!claimed) {
       await ctx.answerCallbackQuery({
-        text: "⏳ You've already claimed your daily bonus today!",
+        text: t(locale, "inventory.dailyAlreadyClaimedAlert"),
         show_alert: true,
       });
       return;
     }
 
-    await ctx.answerCallbackQuery({ text: "🎁 Daily reward claimed!" });
+    await ctx.answerCallbackQuery({ text: t(locale, "inventory.dailyClaimedAlert") });
     const { rewards, newStreak } = result;
     const bonusLines: string[] = [];
     if (rewards.ultraballs > 0) {
-      bonusLines.push(`+${rewards.ultraballs} 🟡 Ultra Ball(s) (Streak Bonus!)`);
+      bonusLines.push(t(locale, "inventory.dailyUltraBonus", { count: rewards.ultraballs }));
     }
     if (rewards.masterballs > 0) {
-      bonusLines.push(`+${rewards.masterballs} 🟣 Master Ball! (Milestone Reward!)`);
+      bonusLines.push(t(locale, "inventory.dailyMasterBonus", { count: rewards.masterballs }));
     }
     const bonusText = bonusLines.length > 0 ? `\n${bonusLines.join("\n")}` : "";
 
     await ctx.reply(
-      `🎁 *Daily Reward Claimed!*\n` +
-        `🔥 *Current Streak: ${newStreak} day(s)*\n\n` +
-        `*Received:*\n` +
-        `+${rewards.pokeballs} 🔴 Pokéballs\n` +
-        `+${rewards.greatballs} 🔵 Great Balls${bonusText}\n\n` +
-        `Come back tomorrow to keep your streak going!`,
+      t(locale, "inventory.dailyClaimedMessage", {
+        streak: newStreak,
+        pokeballs: rewards.pokeballs,
+        greatballs: rewards.greatballs,
+        bonusText,
+      }),
       { parse_mode: "Markdown" },
     );
   });
 
   feature.callbackQuery("start:help", async (ctx) => {
     await ctx.answerCallbackQuery();
-    const locale = resolveStartLocale(ctx);
+    const locale = resolveLocale(ctx);
     const cmds = getAllCommands(locale);
-    const header =
-      locale === "es"
-        ? `Comandos disponibles de @${ctx.me.username}:`
-        : `Available commands for @${ctx.me.username}:`;
+    const header = t(locale, "auth.startAvailableCommands", { botUsername: ctx.me.username });
     const list = cmds.map((c) => `/${c.command} - ${c.description}`).join("\n");
     await ctx.reply(`${header}\n\n${list}`);
   });

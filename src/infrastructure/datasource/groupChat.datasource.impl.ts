@@ -3,10 +3,14 @@ import { GROUP_SCHEDULED_MAX_MISSED } from "../../domain/data/constants.js";
 import {
   GroupChatDataSource,
   type GroupChatStats,
-  type GroupSettingsPatch,
   type UpsertGroupChatData,
 } from "../../domain/datasource/groupChat.datasource.js";
-import { DEFAULT_GROUP_SETTINGS, GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
+import { GroupChatEntity } from "../../domain/entities/groupChat.entity.js";
+import {
+  DEFAULT_GROUP_SETTINGS,
+  sanitizeGroupSettingsPatch,
+  type GroupSettingsPatch,
+} from "../../domain/entities/groupSettings.js";
 
 export class GroupChatDataSourceImpl implements GroupChatDataSource {
   public async upsertGroup(
@@ -90,77 +94,39 @@ export class GroupChatDataSourceImpl implements GroupChatDataSource {
     chatId: bigint,
     enabled: boolean,
   ): Promise<GroupChatEntity> {
-    const record = await prisma.groupChat.upsert({
-      where: { chatId },
-      create: {
-        chatId,
-        scheduledSpawnsEnabled: enabled,
-        consecutiveMissed: 0,
-      },
-      update: {
-        scheduledSpawnsEnabled: enabled,
-        ...(enabled ? { consecutiveMissed: 0 } : {}),
-      },
-    });
-    return GroupChatEntity.fromObject(record);
+    return this.updateGroupSettings(chatId, { scheduledSpawnsEnabled: enabled });
   }
 
   public async updateGroupSettings(
     chatId: bigint,
     patch: GroupSettingsPatch,
+    title?: string | null,
   ): Promise<GroupChatEntity> {
-    const updateData = {
-      ...(patch.title !== undefined ? { title: patch.title } : {}),
-      ...(patch.scheduledSpawnsEnabled !== undefined
-        ? {
-            scheduledSpawnsEnabled: patch.scheduledSpawnsEnabled,
-            ...(patch.scheduledSpawnsEnabled ? { consecutiveMissed: 0 } : {}),
-          }
-        : {}),
-      ...(patch.messageSpawnsEnabled !== undefined
-        ? { messageSpawnsEnabled: patch.messageSpawnsEnabled }
-        : {}),
-      ...(patch.spawnFrequency !== undefined ? { spawnFrequency: patch.spawnFrequency } : {}),
-      ...(patch.encounterTimeoutSec !== undefined
-        ? { encounterTimeoutSec: patch.encounterTimeoutSec }
-        : {}),
-      ...(patch.shinyCap !== undefined ? { shinyCap: patch.shinyCap } : {}),
-      ...(patch.evolveCap !== undefined ? { evolveCap: patch.evolveCap } : {}),
-      ...(patch.tradesEnabled !== undefined ? { tradesEnabled: patch.tradesEnabled } : {}),
-      ...(patch.battlesEnabled !== undefined ? { battlesEnabled: patch.battlesEnabled } : {}),
-      ...(patch.tournamentsEnabled !== undefined
-        ? { tournamentsEnabled: patch.tournamentsEnabled }
-        : {}),
-      ...(patch.language !== undefined ? { language: patch.language } : {}),
-    };
-
+    const clean = sanitizeGroupSettingsPatch(patch);
+    const now = new Date();
     const record = await prisma.groupChat.upsert({
       where: { chatId },
       create: {
         chatId,
-        title: patch.title ?? null,
-        scheduledSpawnsEnabled:
-          patch.scheduledSpawnsEnabled ?? DEFAULT_GROUP_SETTINGS.scheduledSpawnsEnabled,
-        messageSpawnsEnabled:
-          patch.messageSpawnsEnabled ?? DEFAULT_GROUP_SETTINGS.messageSpawnsEnabled,
-        spawnFrequency: patch.spawnFrequency ?? DEFAULT_GROUP_SETTINGS.spawnFrequency,
-        encounterTimeoutSec:
-          patch.encounterTimeoutSec ?? DEFAULT_GROUP_SETTINGS.encounterTimeoutSec,
-        shinyCap: patch.shinyCap ?? DEFAULT_GROUP_SETTINGS.shinyCap,
-        evolveCap: patch.evolveCap ?? DEFAULT_GROUP_SETTINGS.evolveCap,
-        tradesEnabled: patch.tradesEnabled ?? DEFAULT_GROUP_SETTINGS.tradesEnabled,
-        battlesEnabled: patch.battlesEnabled ?? DEFAULT_GROUP_SETTINGS.battlesEnabled,
-        tournamentsEnabled: patch.tournamentsEnabled ?? DEFAULT_GROUP_SETTINGS.tournamentsEnabled,
-        language: patch.language ?? DEFAULT_GROUP_SETTINGS.language,
+        title: title ?? null,
+        ...DEFAULT_GROUP_SETTINGS,
+        ...clean,
         consecutiveMissed: 0,
+        createdAt: now,
+        updatedAt: now,
       },
-      update: updateData,
+      update: {
+        ...(title !== undefined ? { title } : {}),
+        ...clean,
+        ...(clean.scheduledSpawnsEnabled === true ? { consecutiveMissed: 0 } : {}),
+        updatedAt: now,
+      },
     });
     return GroupChatEntity.fromObject(record);
   }
 
-  public async resetGroupSettings(chatId: bigint): Promise<GroupChatEntity> {
-    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS });
+  public async resetGroupSettings(chatId: bigint, title?: string | null): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS }, title);
   }
 
   public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {

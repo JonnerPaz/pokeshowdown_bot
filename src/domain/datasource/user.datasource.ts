@@ -1,10 +1,13 @@
 import type { UserEntity } from "../entities/users.entity.js";
 import type { BallType, BallUserField } from "../items/ballTypes.js";
 
+export type UserItemField = "rareCandies" | "incenses";
+export type ShopRewardField = BallUserField | UserItemField;
+
 export interface ExchangeBallsParams {
   costField: BallUserField;
   costAmount: number;
-  rewardField: BallUserField;
+  rewardField: ShopRewardField;
   rewardAmount: number;
 }
 
@@ -59,6 +62,16 @@ export abstract class UserDataSource {
     telegramId: number | bigint,
     params: ExchangeBallsParams,
   ): Promise<UserEntity | null>;
+  /**
+   * Atomically decrements one consumable item (`rareCandies` or `incenses`) when
+   * the stored balance is greater than zero. Returns `null` if insufficient.
+   */
+  abstract consumeItem(
+    telegramId: number | bigint,
+    itemField: UserItemField,
+  ): Promise<UserEntity | null>;
+  abstract touchGroupMember(chatId: bigint, telegramId: bigint, now?: Date): Promise<void>;
+  abstract getGroupLeaderboard(chatId: bigint, limit?: number): Promise<UserEntity[]>;
   abstract getLeaderboard(limit?: number): Promise<UserEntity[]>;
   abstract countUsers(): Promise<number>;
   abstract deleteUserByTelegramId(telegramId: number | bigint): Promise<void>;

@@ -100,6 +100,7 @@ export interface ArenaRoomDto {
   participants: ArenaParticipantDto[];
   spectatorCount: number;
   chatId: string | null;
+  tournamentId: string | null;
   battle: ArenaBattleDto | null;
   turn: ArenaTurnDto | null;
   log: ArenaLogDto[];
@@ -120,6 +121,7 @@ export function serializeRoom(room: ArenaRoom): ArenaRoomDto {
     participants: room.participants.map(serializeParticipant),
     spectatorCount: room.spectatorIds.size,
     chatId: room.chatId === null ? null : String(room.chatId),
+    tournamentId: room.tournamentId ?? null,
     battle: room.state ? serializeBattle(room.state) : null,
     turn:
       room.status === "battle" && room.state

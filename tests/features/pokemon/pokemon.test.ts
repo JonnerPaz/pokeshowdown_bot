@@ -328,7 +328,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       client
         .getSentMessages()
         .some(
-          (m) => m.text === "This command is only available for developers. Please avoid using it",
+          (m) =>
+            m.text ===
+            "Este comando solo está disponible para desarrolladores. Por favor evita usarlo.",
         ),
     ).toBe(true);
   });

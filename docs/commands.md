@@ -18,14 +18,14 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Encounters, bag, and daily rewards
 
-| English           | Spanish            | Description                                                            |
-| :---------------- | :----------------- | :--------------------------------------------------------------------- |
-| English           | Spanish            | Description                                                            |
-| :---------------- | :----------------- | :--------------------------------------------------------------------- |
-| `/spawns`         | `/apariciones`     | Check or toggle periodic 6-hour wild spawns in a group (`on` / `off`). |
-| `/bag`            | `/mochila`         | View Pokéballs and the item inventory.                                 |
-| `/daily`          | `/diario`          | Claim daily Pokéballs and the streak bonus.                            |
-| `/shop`           | `/tienda`          | Exchange Pokéballs for Great, Ultra, or Master Balls.                  |
+| English     | Spanish          | Description                                                                                  |
+| :---------- | :--------------- | :------------------------------------------------------------------------------------------- |
+| `/settings` | `/configuracion` | Open the admin-only tabbed settings panel for this group (language, spawns, rewards, rules). |
+| `/spawns`   | `/apariciones`   | Check or toggle periodic wild spawns in a group (`on` / `off`, synced with `/settings`).     |
+| `/bag`      | `/mochila`       | View Pokéballs and the item inventory.                                                       |
+| `/daily`    | `/diario`        | Claim daily Pokéballs and the streak bonus.                                                  |
+| `/shop`     | `/tienda`        | Exchange Pokéballs for Great, Ultra, Master Balls, Rare Candies, or Incense.                 |
+| `/use`      | `/usar`          | Use a Rare Candy (`/use candy`) or Incense (`/use incense` in groups) from your bag.         |
 
 ## Collection and progression
 
@@ -42,10 +42,11 @@ Commands are lowercase and start with `/`. All commands live in
 
 ## Battle and social
 
-| English   | Spanish         | Description                                                          |
-| :-------- | :-------------- | :------------------------------------------------------------------- |
-| `/battle` | `/batalla`      | Create a Battle Arena room and open the Mini App.                    |
-| `/trade`  | `/intercambiar` | Propose a trade in a group chat (supports `/trade <name>` shortcut). |
+| English       | Spanish         | Description                                                                                |
+| :------------ | :-------------- | :----------------------------------------------------------------------------------------- |
+| `/battle`     | `/batalla`      | Create a Battle Arena room and open the Mini App.                                          |
+| `/tournament` | `/torneo`       | Host or view a 4/8-player group bracket tournament (`status`, `start`, `cancel` in group). |
+| `/trade`      | `/intercambiar` | Propose a trade in a group chat (supports `/trade <name>` shortcut).                       |
 
 ### `/battle` behavior
 
@@ -62,12 +63,12 @@ See [Mini App Arena](mini-app-arena.md) for the full flow.
 
 ## Pokédex, profile, and information
 
-| English        | Spanish      | Description                                             |
-| :------------- | :----------- | :------------------------------------------------------ |
-| `/pokedex`     | `/pokedex`   | Look up a Pokémon by name or national Dex number.       |
-| `/profile`     | `/perfil`    | View your Trainer Card, battle record, rank, and buddy. |
-| `/leaderboard` | `/ranking`   | View the global top 10 and your position.               |
-| `/buddy`       | `/companero` | Choose the Pokémon that accompanies your profile.       |
+| English        | Spanish      | Description                                                 |
+| :------------- | :----------- | :---------------------------------------------------------- |
+| `/pokedex`     | `/pokedex`   | Look up a Pokémon by name or national Dex number.           |
+| `/profile`     | `/perfil`    | View your Trainer Card, battle record, rank, and buddy.     |
+| `/leaderboard` | `/ranking`   | View the battle leaderboard for the current group (Top 10). |
+| `/buddy`       | `/companero` | Choose the Pokémon that accompanies your profile.           |
 
 ## Inline mode
 

@@ -1,13 +1,14 @@
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import type { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
-export function getTrainerRankTitle(wins: number): string {
-  if (wins >= 50) return "👑 Champion";
-  if (wins >= 25) return "⭐ Pokémon Master";
-  if (wins >= 10) return "🥇 Ace Trainer";
-  if (wins >= 3) return "🥈 Gym Challenger";
-  return "🥉 Rookie Trainer";
+export function getTrainerRankTitle(wins: number, locale: BotLocale = "en"): string {
+  if (wins >= 50) return t(locale, "profile.rankChampion");
+  if (wins >= 25) return t(locale, "profile.rankMaster");
+  if (wins >= 10) return t(locale, "profile.rankAce");
+  if (wins >= 3) return t(locale, "profile.rankGym");
+  return t(locale, "profile.rankRookie");
 }
 
 export function calculateWinRate(wins: number, losses: number): number {
@@ -23,8 +24,11 @@ export function getBuddyPokemon(user: UserEntity): PokemonEntity | null {
   return user.pokemons.find((p) => p.id === user.buddyPokemonId) ?? null;
 }
 
-export function formatProfileCard(user: UserEntity): { text: string; spriteUrl?: string } {
-  const title = getTrainerRankTitle(user.wins);
+export function formatProfileCard(
+  user: UserEntity,
+  locale: BotLocale = "en",
+): { text: string; spriteUrl?: string } {
+  const title = getTrainerRankTitle(user.wins, locale);
   const totalBattles = user.wins + user.losses;
   const winRate = calculateWinRate(user.wins, user.losses);
 
@@ -32,7 +36,7 @@ export function formatProfileCard(user: UserEntity): { text: string; spriteUrl?:
   const shinyCount = user.pokemons.filter((p) => p.isShiny).length;
   const buddy = getBuddyPokemon(user);
 
-  let buddySection = "_No buddy Pokémon assigned._ (Set one with /buddy <name>)";
+  let buddySection = t(locale, "profile.noBuddySection");
   let spriteUrl: string | undefined;
 
   if (buddy) {
@@ -40,23 +44,29 @@ export function formatProfileCard(user: UserEntity): { text: string; spriteUrl?:
     const buddyName = escapeMarkdown(rawBuddyName);
     const buddyLevel = Math.min(100, 20 + buddy.timesCaught * 5);
     const shinyMarker = buddy.isShiny ? " ✨" : "";
-    buddySection = `⭐ *Buddy:* ${buddyName}${shinyMarker}\nLevel ${buddyLevel} • Caught ${buddy.timesCaught}x`;
+    buddySection = t(locale, "profile.buddySection", {
+      buddyName,
+      shinyMarker,
+      level: buddyLevel,
+      timesCaught: buddy.timesCaught,
+    });
     spriteUrl = buddy.isShiny ? buddy.sprites.frontShiny : buddy.sprites.frontDefault;
   }
 
   const escapedUsername = escapeMarkdown(user.username);
 
-  const text =
-    `🪪 *Trainer Card* — @${escapedUsername}\n` +
-    `${title}\n\n` +
-    `⚔️ *Battle Record:*\n` +
-    `• Total Battles: ${totalBattles}\n` +
-    `• Record: ${user.wins}W - ${user.losses}L\n` +
-    `• Win Rate: ${winRate}%\n\n` +
-    `🎒 *Collection:*\n` +
-    `• Owned: ${user.pokemons.length} (${uniqueCount} unique)\n` +
-    `• Shinies: ${shinyCount} ✨\n\n` +
-    `${buddySection}`;
+  const text = t(locale, "profile.card", {
+    username: escapedUsername,
+    title,
+    totalBattles,
+    wins: user.wins,
+    losses: user.losses,
+    winRate,
+    owned: user.pokemons.length,
+    unique: uniqueCount,
+    shinies: shinyCount,
+    buddySection,
+  });
 
   return {
     text,
@@ -67,12 +77,15 @@ export function formatProfileCard(user: UserEntity): { text: string; spriteUrl?:
 export function formatLeaderboard(
   topUsers: UserEntity[],
   callerTelegramId?: number | bigint,
+  locale: BotLocale = "en",
+  groupTitle?: string | null,
 ): string {
+  const resolvedTitle = groupTitle
+    ? escapeMarkdown(groupTitle)
+    : t(locale, "settings.groupTitleFallback");
+
   if (topUsers.length === 0) {
-    return (
-      `🏆 *ShowdownBot Battle Leaderboard* 🏆\n\n` +
-      `No battles recorded yet! Challenge a friend with /battle to claim the #1 spot!`
-    );
+    return t(locale, "profile.leaderboardEmpty", { groupTitle: resolvedTitle });
   }
 
   const medals = ["🥇", "🥈", "🥉"];
@@ -85,7 +98,14 @@ export function formatLeaderboard(
     const buddyStr = buddy ? ` • ${escapeMarkdown(buddy.name)}${buddy.isShiny ? " ✨" : ""}` : "";
     const username = escapeMarkdown(u.username);
     lines.push(
-      `${rankLabel} *@${username}* — ${u.wins}W / ${u.losses}L (${winRate}% WR)${buddyStr}`,
+      t(locale, "profile.leaderboardLine", {
+        rankLabel,
+        username,
+        wins: u.wins,
+        losses: u.losses,
+        winRate,
+        buddyStr,
+      }),
     );
   });
 
@@ -97,25 +117,28 @@ export function formatLeaderboard(
     if (callerRank !== -1) {
       const caller = topUsers[callerRank];
       const callerUsername = caller ? escapeMarkdown(caller.username) : "";
-      footer = `\n\n📍 *Your Position:* #${callerRank + 1} (@${callerUsername})`;
+      footer = t(locale, "profile.leaderboardFooter", {
+        rank: callerRank + 1,
+        username: callerUsername,
+      });
     }
   }
 
-  return (
-    `🏆 *ShowdownBot Battle Leaderboard* 🏆\n` +
-    `Top trainers ranked by battle victories:\n\n` +
-    lines.join("\n") +
-    footer
-  );
+  return t(locale, "profile.leaderboard", {
+    groupTitle: resolvedTitle,
+    lines: lines.join("\n"),
+    footer,
+  });
 }
 
 export function findPokemonForBuddy(
   user: UserEntity,
   query: string,
+  locale: BotLocale = "en",
 ): { found: PokemonEntity } | { error: string } {
   const clean = query.trim().toLowerCase();
   if (!clean) {
-    return { error: "Please provide the name or nickname of the Pokémon you want as buddy!" };
+    return { error: t(locale, "profile.buddyPromptEmpty") };
   }
 
   const match = user.pokemons.find(
@@ -123,7 +146,7 @@ export function findPokemonForBuddy(
   );
 
   if (!match) {
-    return { error: `You don't own any Pokémon named "${query}". Check your /pokemons bag!` };
+    return { error: t(locale, "profile.buddyNotFound", { query }) };
   }
 
   return { found: match };

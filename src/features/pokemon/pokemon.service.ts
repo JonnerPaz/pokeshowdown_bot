@@ -16,6 +16,7 @@ import type {
   PokeApiService,
 } from "../../presentation/services/pokeapi.service.js";
 import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
+import { t, type BotLocale } from "../common/i18n.js";
 import { formatTypeBadges, renderStat } from "../common/pokemonFormat.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 
@@ -55,6 +56,7 @@ export function formatPokemonCarouselCard(
   index: number,
   total: number,
   viewMode: "party" | "box" = "party",
+  locale: BotLocale = "en",
 ): string {
   const isBuddy = user.buddyPokemonId === pokemon.id;
   const buddyPrefix = isBuddy ? "⭐ " : "";
@@ -71,45 +73,53 @@ export function formatPokemonCarouselCard(
 
   const evolutionSection =
     pokemon.timesCaught >= EVOLVE_CAP
-      ? `🧬 *Evolution:* Ready to evolve! (/evolve)`
-      : `🧬 *Evolution:* ${pokemon.timesCaught}/${EVOLVE_CAP} catches (${EVOLVE_CAP - pokemon.timesCaught} more needed)`;
+      ? t(locale, "pokemon.evolutionReady")
+      : t(locale, "pokemon.evolutionProgress", {
+          caught: pokemon.timesCaught,
+          cap: EVOLVE_CAP,
+          remaining: EVOLVE_CAP - pokemon.timesCaught,
+        });
 
-  const headerTitle = viewMode === "box" ? `📦 *Your PC Storage Box*` : `🎒 *Your Pokémon Party*`;
+  const headerTitle =
+    viewMode === "box" ? t(locale, "pokemon.headerBox") : t(locale, "pokemon.headerParty");
   const statusDisplay = isBuddy
-    ? `⭐ Active Companion Buddy${viewMode === "box" ? " (Boxed)" : ""}`
+    ? viewMode === "box"
+      ? t(locale, "pokemon.statusBuddyBoxed")
+      : t(locale, "pokemon.statusBuddy")
     : viewMode === "box"
-      ? "📦 Stored in Box"
-      : "🎒 Battle Party Member";
+      ? t(locale, "pokemon.statusBoxed")
+      : t(locale, "pokemon.statusParty");
 
-  return (
-    `${headerTitle} (${index + 1}/${total})\n` +
-    `${buddyPrefix}*${displayName}*${shinyBadge} (Lv. ${level})\n` +
-    `────────────────────────\n` +
-    `🏷️ *Type:* ${typesDisplay}\n` +
-    `🛡️ *Ability:* ${abilityDisplay}\n` +
-    `🎯 *Catches:* ${pokemon.timesCaught}x\n` +
-    `${evolutionSection}\n` +
-    `📌 *Status:* ${statusDisplay}\n` +
-    `────────────────────────`
-  );
+  return t(locale, "pokemon.carouselCard", {
+    headerTitle,
+    pos: index + 1,
+    total,
+    buddyPrefix,
+    displayName,
+    shinyBadge,
+    lvLabel: locale === "es" ? "Nv." : "Lv.",
+    level,
+    types: typesDisplay,
+    ability: abilityDisplay,
+    timesCaught: pokemon.timesCaught,
+    evolutionSection,
+    statusDisplay,
+  });
 }
 
-export function formatSwapPrompt(boxPokemon: PokemonEntity): string {
+export function formatSwapPrompt(boxPokemon: PokemonEntity, locale: BotLocale = "en"): string {
   const pName = boxPokemon.nickname
     ? `${boxPokemon.nickname} (${boxPokemon.name.charAt(0).toUpperCase() + boxPokemon.name.slice(1)})`
     : boxPokemon.name.charAt(0).toUpperCase() + boxPokemon.name.slice(1);
-  return (
-    `🔄 *Swap Pokémon with Battle Party*\n────────────────────────\n` +
-    `Your battle party is currently full (6/6).\n\n` +
-    `Which party member would you like to send to the *PC Storage Box* to make room for *${escapeMarkdown(pName)}*?`
-  );
+  return t(locale, "pokemon.swapPrompt", { name: escapeMarkdown(pName) });
 }
 
-export function formatPartyRosterText(user: UserEntity): string {
+export function formatPartyRosterText(user: UserEntity, locale: BotLocale = "en"): string {
   const partyList = user.party.length > 0 ? user.party : user.pokemons;
   const total = partyList.length;
   const username = escapeMarkdown(user.username);
-  let text = `🎒 *Trainer @${username}'s Party* (${total}/6)\n────────────────────────\n`;
+  const lvLabel = locale === "es" ? "Nv." : "Lv.";
+  let text = t(locale, "pokemon.rosterHeader", { username, total });
 
   partyList.forEach((p, idx) => {
     const isBuddy = user.buddyPokemonId === p.id;
@@ -121,21 +131,26 @@ export function formatPartyRosterText(user: UserEntity): string {
     const escapedName = escapeMarkdown(pName);
     const level = getPokemonLevel(p.timesCaught);
     const types = getPokemonTypeDisplay(p.types);
-    const evolveBadge = p.timesCaught >= EVOLVE_CAP ? " • 🧬 Ready!" : "";
+    const evolveBadge = p.timesCaught >= EVOLVE_CAP ? t(locale, "pokemon.rosterEvolveBadge") : "";
 
-    text += `${idx + 1}. ${buddyStar}*${escapedName}*${shinyStar} • Lv. ${level}${evolveBadge}\n`;
-    text += `   ${types} • 🛡️ ${escapeMarkdown(p.ability)} • ${p.timesCaught}x caught\n\n`;
+    text += `${idx + 1}. ${buddyStar}*${escapedName}*${shinyStar} • ${lvLabel} ${level}${evolveBadge}\n`;
+    text += `   ${types} • 🛡️ ${escapeMarkdown(p.ability)} • ${t(locale, "pokemon.rosterCaught", { count: p.timesCaught })}\n\n`;
   });
 
   const buddy = user.pokemons.find((p) => p.id === user.buddyPokemonId) ?? partyList[0];
   const buddyName = buddy
     ? escapeMarkdown(buddy.nickname ? `${buddy.nickname} (${buddy.name})` : buddy.name)
-    : "None";
+    : t(locale, "common.none");
 
   const boxCount = user.box.length;
-  const boxNotice = boxCount > 0 ? `\n📦 *PC Storage Box:* ${boxCount} Pokémon stored (/box)` : "";
+  const boxNotice = boxCount > 0 ? t(locale, "pokemon.rosterBoxNotice", { count: boxCount }) : "";
 
-  text += `────────────────────────\n⭐ *Buddy:* ${buddyName} • 🏆 *Record:* ${user.wins}W - ${user.losses}L${boxNotice}`;
+  text += t(locale, "pokemon.rosterFooter", {
+    buddyName,
+    wins: user.wins,
+    losses: user.losses,
+    boxNotice,
+  });
   return text;
 }
 
@@ -152,6 +167,7 @@ export function getPokemonLevel(timesCaught: number): number {
 export function buildPokemonSummaryCaption(
   pokemon: PokemonEntity,
   baseStats: BasePokemonStats,
+  locale: BotLocale = "en",
 ): string {
   const total =
     baseStats.hp +
@@ -162,23 +178,29 @@ export function buildPokemonSummaryCaption(
     baseStats.speed;
 
   return [
-    "📊 *POKÉMON SUMMARY*",
-    `*Name:* ${escapeMarkdown(pokemon.name.toUpperCase())}`,
-    `*Nickname:* ${pokemon.nickname ? escapeMarkdown(pokemon.nickname) : "None"}`,
-    `*Shiny:* ${pokemon.isShiny ? "✨ Yes" : "No"}`,
-    `*Type:* ${formatTypeBadges(pokemon.types)}`,
-    `*Ability:* ${escapeMarkdown(pokemon.ability)}`,
-    `*Caught:* ${pokemon.timesCaught}x`,
-    `*Level:* ${getPokemonLevel(pokemon.timesCaught)}`,
+    t(locale, "pokemon.summaryTitle"),
+    t(locale, "pokemon.summaryName", { name: escapeMarkdown(pokemon.name.toUpperCase()) }),
+    t(locale, "pokemon.summaryNickname", {
+      nickname: pokemon.nickname ? escapeMarkdown(pokemon.nickname) : t(locale, "common.none"),
+    }),
+    t(locale, "pokemon.summaryShiny", {
+      value: pokemon.isShiny
+        ? t(locale, "pokemon.summaryShinyYes")
+        : t(locale, "pokemon.summaryShinyNo"),
+    }),
+    t(locale, "pokemon.summaryType", { types: formatTypeBadges(pokemon.types) }),
+    t(locale, "pokemon.summaryAbility", { ability: escapeMarkdown(pokemon.ability) }),
+    t(locale, "pokemon.summaryCaught", { count: pokemon.timesCaught }),
+    t(locale, "pokemon.summaryLevel", { level: getPokemonLevel(pokemon.timesCaught) }),
     "",
-    "📈 *Base Stats:*",
-    `\`${renderStat("HP", baseStats.hp)}\``,
-    `\`${renderStat("Attack", baseStats.attack)}\``,
-    `\`${renderStat("Defense", baseStats.defense)}\``,
-    `\`${renderStat("Sp.Atk", baseStats.specialAttack)}\``,
-    `\`${renderStat("Sp.Def", baseStats.specialDefense)}\``,
-    `\`${renderStat("Speed", baseStats.speed)}\``,
-    `*Total:* ${total}`,
+    t(locale, "pokemon.summaryBaseStats"),
+    `\`${renderStat(t(locale, "pokedex.statHp"), baseStats.hp)}\``,
+    `\`${renderStat(t(locale, "pokedex.statAttack"), baseStats.attack)}\``,
+    `\`${renderStat(t(locale, "pokedex.statDefense"), baseStats.defense)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpAtk"), baseStats.specialAttack)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpDef"), baseStats.specialDefense)}\``,
+    `\`${renderStat(t(locale, "pokedex.statSpeed"), baseStats.speed)}\``,
+    t(locale, "pokemon.summaryTotal", { total }),
   ].join("\n");
 }
 
@@ -228,7 +250,10 @@ export async function evolvePokemonOperation(
   });
 }
 
-export function getReleaseReward(pokemon: PokemonEntity): {
+export function getReleaseReward(
+  pokemon: PokemonEntity,
+  locale: BotLocale = "en",
+): {
   pokeballs: number;
   greatballs: number;
   text: string;
@@ -237,40 +262,50 @@ export function getReleaseReward(pokemon: PokemonEntity): {
     return {
       pokeballs: 5,
       greatballs: 1,
-      text: "+5 🔴 Pokéballs & +1 🔵 Great Ball ✨",
+      text: t(locale, "pokemon.releaseRewardShiny"),
     };
   }
   return {
     pokeballs: 3,
     greatballs: 0,
-    text: "+3 🔴 Pokéballs",
+    text: t(locale, "pokemon.releaseRewardNormal"),
   };
 }
 
-export function formatReleaseConfirmationPrompt(pokemon: PokemonEntity): string {
+export function formatReleaseConfirmationPrompt(
+  pokemon: PokemonEntity,
+  locale: BotLocale = "en",
+): string {
   const pName = pokemon.nickname
     ? `${pokemon.nickname} (${pokemon.name.charAt(0).toUpperCase() + pokemon.name.slice(1)})`
     : pokemon.name.charAt(0).toUpperCase() + pokemon.name.slice(1);
-  const reward = getReleaseReward(pokemon);
+  const reward = getReleaseReward(pokemon, locale);
   const level = getPokemonLevel(pokemon.timesCaught);
   const shinyMark = pokemon.isShiny ? " ✨" : "";
 
-  return (
-    `👋 *Release Pokémon Confirmation*\n────────────────────────\n` +
-    `Are you sure you want to release *${escapeMarkdown(pName)}*${shinyMark} (Lv. ${level}) back into the wild?\n\n` +
-    `🎁 *Professor Oak's Research Grant:* ${reward.text}\n` +
-    `⚠️ *Warning:* This action is irreversible! Once released, this Pokémon cannot be recovered.`
-  );
+  return t(locale, "pokemon.releaseConfirmPrompt", {
+    name: escapeMarkdown(pName),
+    shinyMark,
+    lvLabel: locale === "es" ? "Nv." : "Lv.",
+    level,
+    rewardText: reward.text,
+  });
 }
 
-export function formatReleasePickPrompt(page = 0, totalPages = 1): string {
-  const pageSuffix = totalPages > 1 ? ` (${page + 1}/${totalPages})` : "";
-  return (
-    `👋 *Release Pokémon into the Wild*${pageSuffix}\n────────────────────────\n` +
-    `Select which Pokémon you want to transfer to Professor Oak for research data.\n\n` +
-    `🎁 *Rewards:* Freeing a Pokémon rewards you with Pokéballs (+3 for normal, +5 & Great Ball for shiny)!\n` +
-    `💡 Quick release: \`/release <name>\` or \`/release batch\``
-  );
+export function formatReleasePickPrompt(
+  locale: BotLocale = "en",
+  page = 0,
+  totalPages = 1,
+): string {
+  const base = t(locale, "pokemon.releasePickPrompt");
+  const tip =
+    locale === "es"
+      ? "\n💡 Liberación rápida: `/release <nombre>` o `/release batch`"
+      : "\n💡 Quick release: `/release <name>` or `/release batch`";
+  if (totalPages <= 1) {
+    return `${base}${tip}`;
+  }
+  return `${base}\n📄 (${page + 1}/${totalPages})${tip}`;
 }
 
 export function formatTradePokemonLabel(pokemon: PokemonEntity): string {
@@ -527,18 +562,22 @@ export function decodeBoxFilter(token: string): BoxFilter {
   return filter;
 }
 
-export function formatBoxFilterSummary(filter: BoxFilter): string {
+export function formatBoxFilterSummary(filter: BoxFilter, locale: BotLocale = "en"): string {
   const parts: string[] = [];
   if (filter.type) {
-    parts.push(`Type: ${filter.type.charAt(0).toUpperCase() + filter.type.slice(1)}`);
+    parts.push(
+      t(locale, "pokemon.filterType", {
+        type: filter.type.charAt(0).toUpperCase() + filter.type.slice(1),
+      }),
+    );
   }
   if (filter.shiny === true) {
-    parts.push("✨ Shiny");
+    parts.push(t(locale, "pokemon.filterShiny"));
   } else if (filter.shiny === false) {
-    parts.push("Non-Shiny");
+    parts.push(t(locale, "pokemon.filterNonShiny"));
   }
   if (filter.query) {
-    parts.push(`Search: "${escapeMarkdown(filter.query)}"`);
+    parts.push(t(locale, "pokemon.filterSearch", { query: escapeMarkdown(filter.query) }));
   }
   return parts.join(" • ");
 }
@@ -602,11 +641,12 @@ export function formatBatchReleasePreview(
   plan: BatchReleasePlan,
   filter: BoxFilter,
   includeShinies: boolean,
+  locale: BotLocale = "en",
 ): string {
-  const filterLabel = formatBoxFilterSummary(filter);
+  const filterLabel = formatBoxFilterSummary(filter, locale);
   const filterLine = filterLabel
-    ? `🔍 *Filter:* ${filterLabel}\n`
-    : "📦 *Scope:* All Storage Box\n";
+    ? t(locale, "pokemon.batchScopeFilter", { filterLabel })
+    : t(locale, "pokemon.batchScopeAll");
 
   const previewNames = plan.releasable.slice(0, 8).map((p) => {
     const cap = p.name.charAt(0).toUpperCase() + p.name.slice(1);
@@ -614,33 +654,37 @@ export function formatBatchReleasePreview(
     return `• ${escapeMarkdown(label)}${p.isShiny ? " ✨" : ""}`;
   });
   if (plan.releasable.length > 8) {
-    previewNames.push(`• _...and ${plan.releasable.length - 8} more_`);
+    previewNames.push(t(locale, "pokemon.batchAndMore", { count: plan.releasable.length - 8 }));
   }
 
   const protectedNotes: string[] = [];
-  if (plan.skippedBuddy) protectedNotes.push("⭐ Active Buddy protected");
+  if (plan.skippedBuddy) protectedNotes.push(t(locale, "pokemon.batchProtectedBuddy"));
   if (plan.skippedShinies.length > 0) {
-    protectedNotes.push(`✨ ${plan.skippedShinies.length} Shiny Pokémon protected`);
+    protectedNotes.push(
+      t(locale, "pokemon.batchProtectedShinies", { count: plan.skippedShinies.length }),
+    );
   }
-  if (plan.skippedLastGuard) protectedNotes.push("🛡️ Kept 1 Pokémon as your companion");
+  if (plan.skippedLastGuard) protectedNotes.push(t(locale, "pokemon.batchProtectedLast"));
 
   const rewardParts = [`+${plan.totalReward.pokeballs} 🔴 Pokéballs`];
   if (plan.totalReward.greatballs > 0) {
     rewardParts.push(`+${plan.totalReward.greatballs} 🔵 Great Balls`);
   }
 
-  const shinyWarning = includeShinies
-    ? "\n✨ *SHINY WARNING:* This batch includes Shiny Pokémon!"
-    : "";
+  const shinyWarning = includeShinies ? t(locale, "pokemon.batchShinyWarning") : "";
+  const protectedLine =
+    protectedNotes.length > 0
+      ? t(locale, "pokemon.batchProtectedLine", { notes: protectedNotes.join(" • ") })
+      : "";
 
-  return (
-    `🧹 *Batch Release Preview (${plan.releasable.length})*\n────────────────────────\n` +
-    filterLine +
-    `\n${previewNames.join("\n")}\n\n` +
-    (protectedNotes.length > 0 ? `🛡️ *Protected:* ${protectedNotes.join(" • ")}\n` : "") +
-    `🎁 *Total Reward:* ${rewardParts.join(" & ")}\n` +
-    `⚠️ *Warning:* Releasing ${plan.releasable.length} Pokémon is irreversible!${shinyWarning}`
-  );
+  return t(locale, "pokemon.batchPreview", {
+    count: plan.releasable.length,
+    filterLine,
+    previewNames: previewNames.join("\n"),
+    protectedLine,
+    rewards: rewardParts.join(locale === "es" ? " y " : " & "),
+    shinyWarning,
+  });
 }
 
 export const EVOLVE_PAGE_SIZE = 6;

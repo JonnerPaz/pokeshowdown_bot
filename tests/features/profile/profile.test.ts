@@ -168,13 +168,26 @@ describe("Profile & Leaderboard Bot Commands Integration", () => {
     expect(sent[0]?.text).toContain("squirtle");
   });
 
-  it("/leaderboard reports empty status when no battles have occurred", async () => {
+  it("/leaderboard rejects private chats and explains it is per group", async () => {
     await botCtx.dispatchCommand("/leaderboard", { fromId: 903 });
     const sent = botCtx.client.getSentMessages();
-    expect(sent[0]?.text).toContain("No battles recorded yet!");
+    expect(sent[0]?.text).toContain("per group");
   });
 
-  it("/leaderboard ranks top trainers by battle wins", async () => {
+  it("/leaderboard reports empty status when no battles have occurred in the group", async () => {
+    await botCtx.dispatchCommand("/leaderboard", {
+      fromId: 903,
+      chatId: -100501,
+      isGroup: true,
+    });
+    const sent = botCtx.client.getSentMessages();
+    expect(sent[0]?.text).toContain("No battles recorded in this group yet!");
+  });
+
+  it("/leaderboard ranks only trainers active in that group", async () => {
+    const groupA = -100502;
+    const groupB = -100503;
+
     botCtx.userDataSource.seedUser(
       new UserEntity({
         id: 1,
@@ -199,12 +212,33 @@ describe("Profile & Leaderboard Bot Commands Integration", () => {
         losses: 8,
       }),
     );
+    botCtx.userDataSource.seedUser(
+      new UserEntity({
+        id: 3,
+        telegramId: 912,
+        username: "outsider_lance",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        pokemons: [createMockPokemon("dragonite", "dragon")],
+        wins: 99,
+        losses: 0,
+      }),
+    );
 
-    await botCtx.dispatchCommand("/leaderboard", { fromId: 911 });
+    await botCtx.userDataSource.touchGroupMember(BigInt(groupA), 910n);
+    await botCtx.userDataSource.touchGroupMember(BigInt(groupA), 911n);
+    await botCtx.userDataSource.touchGroupMember(BigInt(groupB), 912n);
+
+    await botCtx.dispatchCommand("/leaderboard", {
+      fromId: 911,
+      chatId: groupA,
+      isGroup: true,
+    });
     const sent = botCtx.client.getSentMessages();
     expect(sent[0]?.text).toContain("🥇 *@champion\\_cynthia* — 55W / 2L");
     expect(sent[0]?.text).toContain("🥈 *@challenger\\_paul* — 10W / 8L");
     expect(sent[0]?.text).toContain("Your Position:* #2");
+    expect(sent[0]?.text).not.toContain("outsider\\_lance");
   });
 
   it("/buddy inspects current buddy and sets new buddy pokemon", async () => {

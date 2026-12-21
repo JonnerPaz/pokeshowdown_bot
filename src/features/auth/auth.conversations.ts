@@ -4,6 +4,7 @@ import type { UserDataSource } from "../../domain/datasource/user.datasource.js"
 import type { PokeApiService } from "../../presentation/services/pokeapi.service.js";
 import { UserEntity } from "../../domain/entities/users.entity.js";
 import { CONVERSATION_TIMEOUT_MS } from "../../domain/data/constants.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { createStarterKeyboard, createDeleteAccountKeyboard } from "./auth.keyboards.js";
 
 export interface AuthConversationDeps {
@@ -12,9 +13,7 @@ export interface AuthConversationDeps {
 }
 
 export async function startConversation(_conv: AppConversation, ctx: AppContext) {
-  const msg =
-    "Welcome to PokeBotShowdown. This is a bot for pokemon battle and trade. For more information, type /help";
-  return await ctx.reply(msg);
+  return await ctx.reply(t(ctx, "auth.startWelcomeLegacy"));
 }
 
 export async function registerConversation(
@@ -22,28 +21,28 @@ export async function registerConversation(
   ctx: AppContext,
   deps: AuthConversationDeps,
 ) {
+  const locale = resolveLocale(ctx);
+
   if (!ctx.from?.username) {
-    await ctx.reply(
-      "To use this bot, you need to have a Telegram username. Please set one in your Telegram settings and try again.",
-    );
+    await ctx.reply(t(locale, "auth.usernameRequired"));
     return;
   }
 
   const user = await conv.external(() => deps.userDataSource.findUserByTelegramId(ctx.from!.id));
 
   if (user) {
-    await ctx.reply("You are already registered!");
+    await ctx.reply(t(locale, "auth.alreadyRegistered"));
     return;
   }
 
-  await ctx.reply("Welcome to ShowdownBot!. Please select your starter!");
+  await ctx.reply(t(locale, "auth.welcomeSelectStarter"));
 
   const nonce = await conv.external(() => randomUUID().slice(0, 8));
   const starters = await conv.external(() => deps.pokeApi.createStarterPokemon());
-  const [photos, keyboard] = createStarterKeyboard(starters, nonce);
+  const [photos, keyboard] = createStarterKeyboard(starters, nonce, locale);
 
   const media = await ctx.api.sendMediaGroup(ctx.chat!.id, photos);
-  const promptMsg = await ctx.reply("Please select one of the following:", {
+  const promptMsg = await ctx.reply(t(locale, "auth.selectOneFollowing"), {
     reply_markup: keyboard,
   });
 
@@ -66,7 +65,7 @@ export async function registerConversation(
     Number.isInteger(selectedIndex) && selectedIndex >= 0 ? starters[selectedIndex] : undefined;
 
   if (!selectedStarter) {
-    await ctx.reply("Registration cancelled!");
+    await ctx.reply(t(locale, "auth.registrationCancelled"));
     return;
   }
 
@@ -86,9 +85,7 @@ export async function registerConversation(
     ),
   );
 
-  await ctx.reply(
-    `You're now registered as @${createdUser.username}! You received 10 🔴 Pokéballs and 2 🔵 Great Balls to begin your journey. Check your /bag or claim /daily rewards!`,
-  );
+  await ctx.reply(t(locale, "auth.registrationComplete", { username: createdUser.username }));
 }
 
 export async function deleteAccountConversation(
@@ -96,9 +93,10 @@ export async function deleteAccountConversation(
   ctx: AppContext,
   deps: AuthConversationDeps,
 ) {
+  const locale = resolveLocale(ctx);
   const userId = ctx.from?.id;
   if (!userId) {
-    await ctx.reply("You are not registered!");
+    await ctx.reply(t(locale, "common.notRegisteredShort"));
     return;
   }
 
@@ -107,13 +105,13 @@ export async function deleteAccountConversation(
   );
 
   if (!isUserRegistered) {
-    await ctx.reply("You are not registered!");
+    await ctx.reply(t(locale, "common.notRegisteredShort"));
     return;
   }
 
   const nonce = await conv.external(() => randomUUID().slice(0, 8));
-  const keyboard = createDeleteAccountKeyboard(nonce);
-  const choice = await ctx.reply("Are you sure you want to delete your account?", {
+  const keyboard = createDeleteAccountKeyboard(nonce, locale);
+  const choice = await ctx.reply(t(locale, "auth.deleteConfirmPrompt"), {
     reply_markup: keyboard,
   });
 
@@ -126,15 +124,13 @@ export async function deleteAccountConversation(
   await data.answerCallbackQuery().catch(() => {});
 
   if (data.callbackQuery.data !== `delete-account:${nonce}`) {
-    const msg = "Account was not deleted";
     await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
-    await ctx.reply(msg);
+    await ctx.reply(t(locale, "auth.deleteCancelled"));
     return;
   }
 
   await conv.external(() => deps.userDataSource.deleteUserByTelegramId(userId));
 
-  const msg = "Your account was deleted";
   await ctx.api.deleteMessage(choice.chat.id, choice.message_id).catch(() => {});
-  return await data.reply(msg);
+  return await data.reply(t(locale, "auth.deleteComplete"));
 }

@@ -1,4 +1,7 @@
 import type { BattleFormat, BattlePokemonStats } from "../../domain/battle/types.js";
+import type { GroupTournamentRewardTier } from "../../domain/entities/groupSettings.js";
+import type { BotLocale } from "../common/i18n.js";
+import type { TournamentRewardConfig } from "./tournament.rewards.js";
 
 export type TournamentSize = 4 | 8;
 
@@ -10,6 +13,7 @@ export interface TournamentPlayer {
   telegramId: number;
   userId: number | null;
   username: string;
+  locale: BotLocale;
   joinedAt: number;
   teamLabel: string | null;
   pokemonIds: number[] | null;
@@ -35,6 +39,8 @@ export interface Tournament {
   chatId: number;
   chatTitle: string | null;
   creatorTelegramId: number;
+  locale: BotLocale;
+  rewardTier: GroupTournamentRewardTier;
   format: BattleFormat;
   maxPlayers: TournamentSize;
   status: TournamentStatus;
@@ -45,6 +51,7 @@ export interface Tournament {
   players: TournamentPlayer[];
   rounds: TournamentMatch[][];
   championId: number | null;
+  championReward: TournamentRewardConfig | null;
 }
 
 export type TournamentErrorCode =

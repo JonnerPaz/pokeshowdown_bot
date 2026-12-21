@@ -212,6 +212,11 @@ const en = {
   reactionCooldown: "Wait a moment before reacting again.",
   reactionInvalid: "Reaction must be 1–60 characters.",
   notSpectator: "Only active spectators can send reactions.",
+  tournamentBadge: "Tournament Match",
+  tournamentLockedHint:
+    "Your tournament team is locked. The battle starts automatically once your rival checks in.",
+  tournamentFinishedHint:
+    "Result recorded in the tournament bracket. Return to the group chat for the next round.",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -429,6 +434,11 @@ const es: Record<TranslationKey, string> = {
   reactionCooldown: "Espera un momento antes de reaccionar otra vez.",
   reactionInvalid: "La reaccion debe tener entre 1 y 60 caracteres.",
   notSpectator: "Solo los espectadores activos pueden enviar reacciones.",
+  tournamentBadge: "Combate de Torneo",
+  tournamentLockedHint:
+    "Tu equipo de torneo esta bloqueado. El combate iniciara automaticamente cuando tu rival entre.",
+  tournamentFinishedHint:
+    "Resultado registrado en el bracket del torneo. Vuelve al grupo para la siguiente ronda.",
 };
 
 const dictionaries: Record<Language, Record<TranslationKey, string>> = { en, es };

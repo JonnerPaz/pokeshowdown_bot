@@ -2,13 +2,13 @@ import type { BattleMatchDataSource } from "../../src/domain/datasource/battleMa
 import type {
   GroupChatDataSource,
   GroupChatStats,
-  GroupSettingsPatch,
   UpsertGroupChatData,
 } from "../../src/domain/datasource/groupChat.datasource.js";
 import type {
   DailyClaimParams,
   ExchangeBallsParams,
   UserDataSource,
+  UserItemField,
 } from "../../src/domain/datasource/user.datasource.js";
 import type {
   SaveTeamPresetParams,
@@ -17,10 +17,12 @@ import type {
 import type { PokemonDataSource } from "../../src/domain/datasource/pokemon.datasource.js";
 import { BattleMatchEntity } from "../../src/domain/entities/battleMatch.entity.js";
 import { MAX_TEAM_PRESETS, TeamPresetEntity } from "../../src/domain/entities/teamPreset.entity.js";
+import { GroupChatEntity } from "../../src/domain/entities/groupChat.entity.js";
 import {
   DEFAULT_GROUP_SETTINGS,
-  GroupChatEntity,
-} from "../../src/domain/entities/groupChat.entity.js";
+  sanitizeGroupSettingsPatch,
+  type GroupSettingsPatch,
+} from "../../src/domain/entities/groupSettings.js";
 import { UserEntity } from "../../src/domain/entities/users.entity.js";
 import { PokemonEntity } from "../../src/domain/entities/pokemon.entity.js";
 import { getBallUserField, type BallType } from "../../src/domain/items/ballTypes.js";
@@ -29,6 +31,7 @@ import { normalizeTelegramUsername } from "../../src/features/common/stringHelpe
 
 export class InMemoryUserDataSource implements UserDataSource {
   public users = new Map<number, UserEntity>();
+  public groupMembers = new Map<bigint, Set<bigint>>();
   private nextUserId = 1;
 
   public async findUserByTelegramId(telegramId: number | bigint): Promise<UserEntity | null> {
@@ -230,6 +233,8 @@ export class InMemoryUserDataSource implements UserDataSource {
       greatballs: existing.greatballs,
       ultraballs: existing.ultraballs,
       masterballs: existing.masterballs,
+      rareCandies: existing.rareCandies,
+      incenses: existing.incenses,
     };
     nextCounts[params.costField] -= params.costAmount;
     nextCounts[params.rewardField] += params.rewardAmount;
@@ -245,6 +250,8 @@ export class InMemoryUserDataSource implements UserDataSource {
       greatballs: nextCounts.greatballs,
       ultraballs: nextCounts.ultraballs,
       masterballs: nextCounts.masterballs,
+      rareCandies: nextCounts.rareCandies,
+      incenses: nextCounts.incenses,
       lastDailyAt: existing.lastDailyAt,
       dailyStreak: existing.dailyStreak,
       wins: existing.wins,
@@ -253,6 +260,49 @@ export class InMemoryUserDataSource implements UserDataSource {
     });
     this.users.set(existing.id, updated);
     return updated;
+  }
+
+  public async consumeItem(
+    telegramId: number | bigint,
+    itemField: UserItemField,
+  ): Promise<UserEntity | null> {
+    const existing = await this.findUserByTelegramId(telegramId);
+    if (!existing || existing.id === null) return null;
+    if (existing[itemField] <= 0) return null;
+
+    const updated = new UserEntity({
+      ...existing,
+      [itemField]: existing[itemField] - 1,
+      updatedAt: new Date(),
+    });
+    this.users.set(existing.id, updated);
+    return updated;
+  }
+
+  public async touchGroupMember(chatId: bigint, telegramId: bigint): Promise<void> {
+    let members = this.groupMembers.get(chatId);
+    if (!members) {
+      members = new Set();
+      this.groupMembers.set(chatId, members);
+    }
+    members.add(telegramId);
+  }
+
+  public async getGroupLeaderboard(chatId: bigint, limit: number = 10): Promise<UserEntity[]> {
+    const members = this.groupMembers.get(chatId);
+    if (!members || members.size === 0) return [];
+    return Array.from(this.users.values())
+      .filter(
+        (u) =>
+          u.telegramId !== null &&
+          members.has(BigInt(u.telegramId)) &&
+          (u.wins > 0 || u.losses > 0),
+      )
+      .sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        return a.losses - b.losses;
+      })
+      .slice(0, limit);
   }
 
   public async getLeaderboard(limit: number = 10): Promise<UserEntity[]> {
@@ -283,6 +333,7 @@ export class InMemoryUserDataSource implements UserDataSource {
 
   public clear(): void {
     this.users.clear();
+    this.groupMembers.clear();
     this.nextUserId = 1;
   }
 }
@@ -716,54 +767,29 @@ export class InMemoryGroupChatDataSource implements GroupChatDataSource {
     chatId: bigint,
     enabled: boolean,
   ): Promise<GroupChatEntity> {
-    const existing = await this.upsertGroup(chatId);
-    const updated = new GroupChatEntity({
-      ...existing,
-      scheduledSpawnsEnabled: enabled,
-      consecutiveMissed: enabled ? 0 : existing.consecutiveMissed,
-      updatedAt: new Date(),
-    });
-    this.groups.set(chatId, updated);
-    return updated;
+    return this.updateGroupSettings(chatId, { scheduledSpawnsEnabled: enabled });
   }
 
   public async updateGroupSettings(
     chatId: bigint,
     patch: GroupSettingsPatch,
+    title?: string | null,
   ): Promise<GroupChatEntity> {
-    const existing = await this.upsertGroup(chatId);
+    const clean = sanitizeGroupSettingsPatch(patch);
+    const existing = await this.upsertGroup(chatId, title !== undefined ? { title } : {});
     const updated = new GroupChatEntity({
       ...existing,
-      ...(patch.title !== undefined ? { title: patch.title } : {}),
-      ...(patch.scheduledSpawnsEnabled !== undefined
-        ? {
-            scheduledSpawnsEnabled: patch.scheduledSpawnsEnabled,
-            consecutiveMissed: patch.scheduledSpawnsEnabled ? 0 : existing.consecutiveMissed,
-          }
-        : {}),
-      ...(patch.messageSpawnsEnabled !== undefined
-        ? { messageSpawnsEnabled: patch.messageSpawnsEnabled }
-        : {}),
-      ...(patch.spawnFrequency !== undefined ? { spawnFrequency: patch.spawnFrequency } : {}),
-      ...(patch.encounterTimeoutSec !== undefined
-        ? { encounterTimeoutSec: patch.encounterTimeoutSec }
-        : {}),
-      ...(patch.shinyCap !== undefined ? { shinyCap: patch.shinyCap } : {}),
-      ...(patch.evolveCap !== undefined ? { evolveCap: patch.evolveCap } : {}),
-      ...(patch.tradesEnabled !== undefined ? { tradesEnabled: patch.tradesEnabled } : {}),
-      ...(patch.battlesEnabled !== undefined ? { battlesEnabled: patch.battlesEnabled } : {}),
-      ...(patch.tournamentsEnabled !== undefined
-        ? { tournamentsEnabled: patch.tournamentsEnabled }
-        : {}),
-      ...(patch.language !== undefined ? { language: patch.language } : {}),
+      ...clean,
+      ...(title !== undefined ? { title } : {}),
+      consecutiveMissed: clean.scheduledSpawnsEnabled === true ? 0 : existing.consecutiveMissed,
       updatedAt: new Date(),
     });
     this.groups.set(chatId, updated);
     return updated;
   }
 
-  public async resetGroupSettings(chatId: bigint): Promise<GroupChatEntity> {
-    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS });
+  public async resetGroupSettings(chatId: bigint, title?: string | null): Promise<GroupChatEntity> {
+    return this.updateGroupSettings(chatId, { ...DEFAULT_GROUP_SETTINGS }, title);
   }
 
   public async migrateChatId(oldChatId: bigint, newChatId: bigint): Promise<void> {

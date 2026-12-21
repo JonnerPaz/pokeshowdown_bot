@@ -248,6 +248,7 @@ describe("mini app renderer & localized logs", () => {
         ],
         spectatorCount: 0,
         chatId: null,
+        tournamentId: null,
         battle: null,
         turn: null,
         log: [],

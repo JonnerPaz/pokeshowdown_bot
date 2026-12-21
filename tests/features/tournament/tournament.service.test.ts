@@ -80,13 +80,19 @@ describe("TournamentService", () => {
 
     const onChampion = vi.fn();
     const onMatchReady = vi.fn();
+    const onTournamentStarted = vi.fn();
+    const onPlayerUpNext = vi.fn();
     const onRegistrationExpired = vi.fn();
     const onMatchTimeoutNeedsAdmin = vi.fn();
+    const addBalls = vi.fn(async () => ({}) as UserEntity);
 
     const arena = new ArenaService({
       battleService,
       sweepIntervalMs: 0,
       rng: () => 0.1,
+      onBattleStarted: (room) => {
+        service.handleArenaBattleStarted(room);
+      },
       onFinished: async (room) => {
         await service.handleArenaRoomFinished(room);
       },
@@ -95,12 +101,15 @@ describe("TournamentService", () => {
     const service = new TournamentService({
       arena,
       battleService,
+      userDataSource: { addBalls },
       rng: () => 0.25,
       registrationMs: opts?.registrationMs ?? 5 * 60_000,
       checkInMs: opts?.checkInMs ?? 3 * 60_000,
       callbacks: {
         onChampion,
         onMatchReady,
+        onTournamentStarted,
+        onPlayerUpNext,
         onRegistrationExpired,
         onMatchTimeoutNeedsAdmin,
       },
@@ -111,8 +120,11 @@ describe("TournamentService", () => {
       arena,
       service,
       battleService,
+      addBalls,
       onChampion,
       onMatchReady,
+      onTournamentStarted,
+      onPlayerUpNext,
       onRegistrationExpired,
       onMatchTimeoutNeedsAdmin,
     };
@@ -239,6 +251,62 @@ describe("TournamentService", () => {
     await service.adminWalkover(t.id, semi2.id, semi2.playerBId!);
     expect(semi2.status).toBe("finished");
     expect(semi2.winnerId).toBe(semi2.playerBId);
-    expect(t.rounds[1]![0]!.status).toBe("ready");
+    const finalMatch = t.rounds[1]![0]!;
+    expect(finalMatch.status).toBe("ready");
+
+    // Regression: walkover winner p1A must have been released by forceCloseRoom and be able to join the Final!
+    const p2B = users.find((u) => u.telegramId === semi2.playerBId)!;
+    arena.joinRoom(finalMatch.arenaRoomCode!, p1A);
+    arena.joinRoom(finalMatch.arenaRoomCode!, p2B);
+    expect(finalMatch.status).toBe("in_battle");
+    expect(finalMatch.checkInTimer).toBeNull();
+  });
+
+  it("auto-starts an 8-player tournament as a 4-player bracket on timeout when 4+ teams are locked, notifies up-next, and grants champion rewards", async () => {
+    vi.useFakeTimers();
+    const { arena, service, addBalls, onTournamentStarted, onPlayerUpNext, onChampion } = setup({
+      registrationMs: 5 * 60_000,
+    });
+    const t = service.createTournament({ chatId: -1009, creatorTelegramId: 1, maxPlayers: 8 });
+    const users = [makeUser(1, "p1"), makeUser(2, "p2"), makeUser(3, "p3"), makeUser(4, "p4")];
+    for (const u of users) {
+      service.joinTournament(t.id, u);
+      await service.lockPlayerTeam(t.id, u, [u.pokemons[0]!.id!], "Active Party");
+    }
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(t.status).toBe("in_progress");
+    expect(t.maxPlayers).toBe(4);
+    expect(onTournamentStarted).toHaveBeenCalledTimes(1);
+
+    // Finish semi1 first -> winner gets up-next notification
+    const semi1 = t.rounds[0]![0]!;
+    const semi2 = t.rounds[0]![1]!;
+    await service.adminWalkover(t.id, semi1.id, semi1.playerAId!);
+    expect(onPlayerUpNext).toHaveBeenCalledWith(t, semi1.playerAId!, 1);
+
+    // Finish semi2 and Final -> champion receives configurable reward
+    await service.adminWalkover(t.id, semi2.id, semi2.playerBId!);
+    const finalMatch = t.rounds[1]![0]!;
+    const fA = users.find((u) => u.telegramId === finalMatch.playerAId)!;
+    const fB = users.find((u) => u.telegramId === finalMatch.playerBId)!;
+    arena.joinRoom(finalMatch.arenaRoomCode!, fA);
+    arena.joinRoom(finalMatch.arenaRoomCode!, fB);
+    await arena.leaveRoom(finalMatch.arenaRoomCode!, fB);
+
+    expect(t.status).toBe("finished");
+    expect(t.championReward).toEqual({
+      pokeballs: 5,
+      greatballs: 2,
+      ultraballs: 1,
+      masterballs: 0,
+    });
+    expect(addBalls).toHaveBeenCalledWith(fA.telegramId, {
+      pokeballs: 5,
+      greatballs: 2,
+      ultraballs: 1,
+      masterballs: 0,
+    });
+    expect(onChampion).toHaveBeenCalledTimes(1);
   });
 });

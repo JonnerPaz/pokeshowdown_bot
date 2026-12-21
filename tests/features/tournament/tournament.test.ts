@@ -185,4 +185,76 @@ describe("Group Tournaments Bot Integration (/tournament)", () => {
         .some((m) => m.chatId === 11 && m.text?.includes("Declare & Lock Tournament Team")),
     ).toBe(true);
   });
+
+  it("restricts Start Early to the creating admin and supports DM custom team selection", async () => {
+    const bot = await createTestBot({ webAppUrl: "https://arena.example.com" });
+    const groupId = -100888;
+    bot.client.setChatMemberStatus(groupId, 1, "administrator");
+    bot.client.setChatMemberStatus(groupId, 2, "administrator");
+
+    for (const [id, name] of [
+      [1, "creator_admin"],
+      [2, "other_admin"],
+      [3, "p3"],
+      [4, "p4"],
+    ] as const) {
+      seedTrainer(bot, id, name);
+    }
+
+    await bot.dispatchCommand("/tournament 4 3v3", {
+      fromId: 1,
+      username: "creator_admin",
+      chatId: groupId,
+      isGroup: true,
+    });
+    const tournament = bot.mainBot.deps.tournamentService!.getActiveForChat(groupId)!;
+
+    // Player 1 joins and uses custom team picker in DM
+    await bot.dispatchCallback(`tny:join:${tournament.id}`, {
+      fromId: 1,
+      username: "creator_admin",
+      chatId: groupId,
+      isGroup: true,
+    });
+    await bot.dispatchCallback(`tny:dm:pick:${tournament.id}`, { fromId: 1 });
+    await bot.dispatchCallback(`tny:dm:tog:${tournament.id}:11`, { fromId: 1 });
+    await bot.dispatchCallback(`tny:dm:confirm:${tournament.id}`, { fromId: 1 });
+
+    const p1 = tournament.players.find((p) => p.telegramId === 1);
+    expect(p1?.pokemonIds).toEqual([11]);
+    expect(p1?.teamLabel).toBe("Custom Selection");
+
+    // Other players join and lock active party
+    for (const [id, name] of [
+      [2, "other_admin"],
+      [3, "p3"],
+      [4, "p4"],
+    ] as const) {
+      await bot.dispatchCallback(`tny:join:${tournament.id}`, {
+        fromId: id,
+        username: name,
+        chatId: groupId,
+        isGroup: true,
+      });
+      await bot.dispatchCallback(`tny:dm:party:${tournament.id}`, { fromId: id });
+    }
+
+    // Another group admin tries to start early -> rejected
+    await bot.dispatchCallback(`tny:start:${tournament.id}`, {
+      fromId: 2,
+      username: "other_admin",
+      chatId: groupId,
+      isGroup: true,
+    });
+    expect(tournament.status).toBe("registration");
+
+    // Creator admin starts early -> succeeds
+    await bot.dispatchCallback(`tny:start:${tournament.id}`, {
+      fromId: 1,
+      username: "creator_admin",
+      chatId: groupId,
+      isGroup: true,
+    });
+    expect(tournament.status).toBe("in_progress");
+  });
 });

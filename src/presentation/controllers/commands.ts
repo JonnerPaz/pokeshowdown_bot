@@ -165,11 +165,21 @@ export const userCommands = {
   SHOP: {
     [LanguageCodes.English]: {
       command: "shop",
-      description: "Exchange Pokeballs for Great, Ultra, or Master Balls",
+      description: "Exchange Pokeballs for Great, Ultra, Master Balls, or items",
     },
     [LanguageCodes.Spanish]: {
       command: "tienda",
-      description: "Intercambia Pokeballs por Great, Ultra o Master Balls",
+      description: "Intercambia Pokeballs por Great, Ultra, Master Balls o items",
+    },
+  },
+  USE_ITEM: {
+    [LanguageCodes.English]: {
+      command: "use",
+      description: "Use a Rare Candy or Incense from your bag",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "usar",
+      description: "Usa un Caramelo Raro o Incienso de tu mochila",
     },
   },
   PROFILE: {
@@ -232,14 +242,14 @@ export const userCommands = {
       description: "Ver o activar/desactivar apariciones periodicas en este grupo",
     },
   },
-  SETTINGS: {
+  GROUP_SETTINGS: {
     [LanguageCodes.English]: {
       command: "settings",
-      description: "Configure group spawns, shiny cost, and features (admins)",
+      description: "Configure bot settings for this group (admins only)",
     },
     [LanguageCodes.Spanish]: {
       command: "configuracion",
-      description: "Configura spawns, costo shiny y funciones del grupo (admins)",
+      description: "Configura las opciones del bot en este grupo (solo admins)",
     },
   },
   DONATE: {

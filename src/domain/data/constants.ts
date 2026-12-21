@@ -12,13 +12,6 @@ export const EVOLVE_CAP_MIN = 3;
 export const EVOLVE_CAP_MAX = 10;
 export const EVOLVE_CAP_PRESETS = [3, 5, 8, 10] as const;
 
-export const SPAWN_FREQUENCY_RANGES = {
-  fast: { min: 10, max: 20 },
-  normal: { min: 20, max: 40 },
-  slow: { min: 40, max: 60 },
-} as const;
-
-export const ENCOUNTER_TIMEOUT_SEC_PRESETS = [120, 300, 600] as const;
 export const CONVERSATION_TIMEOUT_MS = 60_000;
 export const SPAWN_RATE_LIMIT_WINDOW_MS = 10_000;
 export const SPAWN_RATE_LIMIT_MAX = 1;

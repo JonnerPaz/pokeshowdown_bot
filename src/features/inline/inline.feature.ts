@@ -7,6 +7,7 @@ import {
   formatInlineBuddyCard,
   formatInlineTeamCard,
 } from "./inline.service.js";
+import { resolveLocale, t } from "../common/i18n.js";
 import { escapeMarkdown } from "../common/stringHelper.js";
 import { getPokemonFrontSprite, getPokemonLevel } from "../pokemon/pokemon.service.js";
 
@@ -25,6 +26,7 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
     const rawQuery = ctx.inlineQuery.query.trim();
     const query = rawQuery.toLowerCase();
     const userId = ctx.from.id;
+    const locale = query === "companero" || query === "equipo" ? "es" : resolveLocale(ctx);
 
     // 1. Buddy Query: @bot buddy / @bot companero
     if (query === "buddy" || query === "companero") {
@@ -35,13 +37,11 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
           [
             InlineQueryResultBuilder.article(
               "unregistered_buddy",
-              "⚠️ You are not registered yet!",
+              t(locale, "inline.unregisteredTitle"),
               {
-                description: "Start your adventure with @PokeShowdownBot first.",
+                description: t(locale, "inline.unregisteredDesc"),
               },
-            ).text(
-              "Please open @PokeShowdownBot and use /register to choose your starter Pokémon!",
-            ),
+            ).text(t(locale, "inline.unregisteredText")),
           ],
           { cache_time: 10, is_personal: true },
         );
@@ -52,11 +52,9 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       if (!buddy) {
         await ctx.answerInlineQuery(
           [
-            InlineQueryResultBuilder.article("no_buddy", "⭐ No Companion Buddy Selected", {
-              description: "Use /buddy inside the bot to set your active companion.",
-            }).text(
-              "You don't have an active companion buddy yet! Use /buddy in chat to pick your favorite Pokémon.",
-            ),
+            InlineQueryResultBuilder.article("no_buddy", t(locale, "inline.noBuddyTitle"), {
+              description: t(locale, "inline.noBuddyDesc"),
+            }).text(t(locale, "inline.noBuddyText")),
           ],
           { cache_time: 10, is_personal: true },
         );
@@ -69,14 +67,15 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
         buddy.sprites.frontShiny ||
         FALLBACK_BUDDY_SPRITE;
 
-      const cardText = formatInlineBuddyCard(user, buddy);
-      const title = `⭐ ${buddy.nickname ?? buddy.name.toUpperCase()} (Lv. ${getPokemonLevel(buddy.timesCaught)})`;
+      const cardText = formatInlineBuddyCard(user, buddy, locale);
+      const lvLabel = locale === "es" ? "Nv." : "Lv.";
+      const title = `⭐ ${buddy.nickname ?? buddy.name.toUpperCase()} (${lvLabel} ${getPokemonLevel(buddy.timesCaught)})`;
 
       await ctx.answerInlineQuery(
         [
           InlineQueryResultBuilder.photo(`buddy_${buddy.id}`, photoUrl, {
             title,
-            description: `${user.username}'s active companion buddy`,
+            description: t(locale, "inline.buddyResultDesc", { username: user.username }),
             caption: cardText,
             parse_mode: "Markdown",
           }),
@@ -95,27 +94,25 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
           [
             InlineQueryResultBuilder.article(
               "unregistered_team",
-              "⚠️ You are not registered yet!",
+              t(locale, "inline.unregisteredTitle"),
               {
-                description: "Start your adventure with @PokeShowdownBot first.",
+                description: t(locale, "inline.unregisteredDesc"),
               },
-            ).text(
-              "Please open @PokeShowdownBot and use /register to choose your starter Pokémon!",
-            ),
+            ).text(t(locale, "inline.unregisteredText")),
           ],
           { cache_time: 10, is_personal: true },
         );
         return;
       }
 
-      const teamCard = formatInlineTeamCard(user);
+      const teamCard = formatInlineTeamCard(user, locale);
       await ctx.answerInlineQuery(
         [
           InlineQueryResultBuilder.article(
             `team_${userId}`,
-            `🎒 ${user.username}'s Pokémon Party`,
+            t(locale, "inline.teamResultTitle", { username: user.username }),
             {
-              description: `View full roster (${user.pokemons.length} Pokémon owned)`,
+              description: t(locale, "inline.teamResultDesc", { owned: user.pokemons.length }),
             },
           ).text(teamCard, { parse_mode: "Markdown" }),
         ],
@@ -129,9 +126,12 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       try {
         const entry = await deps.pokeApi.getPokedexEntry(query);
         if (entry) {
-          const cardText = formatInlinePokedexCard(entry);
+          const cardText = formatInlinePokedexCard(entry, locale);
           const title = `#${entry.id} ${entry.name.charAt(0).toUpperCase() + entry.name.slice(1)}`;
-          const description = `${entry.types.join(", ")} | Ability: ${entry.ability}`;
+          const description = t(locale, "inline.pokedexResultDesc", {
+            types: entry.types.join(", "),
+            ability: entry.ability,
+          });
 
           if (entry.spriteUrl) {
             await ctx.answerInlineQuery(
@@ -165,12 +165,13 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       const escapedQuery = escapeMarkdown(rawQuery);
       await ctx.answerInlineQuery(
         [
-          InlineQueryResultBuilder.article("not_found", `🔍 No Pokémon found for "${rawQuery}"`, {
-            description: "Try searching by exact name (e.g. 'pikachu') or national ID (e.g. '25').",
-          }).text(
-            `Could not find a Pokémon matching "*${escapedQuery}*".\nTry searching for names like \`pikachu\`, \`charizard\`, or ID numbers like \`25\`.`,
-            { parse_mode: "Markdown" },
-          ),
+          InlineQueryResultBuilder.article(
+            "not_found",
+            t(locale, "inline.notFoundTitle", { query: rawQuery }),
+            {
+              description: t(locale, "inline.notFoundDesc"),
+            },
+          ).text(t(locale, "inline.notFoundText", { escapedQuery }), { parse_mode: "Markdown" }),
         ],
         { cache_time: 60 },
       );
@@ -191,9 +192,13 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
           FALLBACK_BUDDY_SPRITE;
         results.push(
           InlineQueryResultBuilder.photo(`quick_buddy_${buddy.id}`, photoUrl, {
-            title: `⭐ Share Companion: ${buddy.nickname ?? buddy.name.toUpperCase()}`,
-            description: `Lv. ${getPokemonLevel(buddy.timesCaught)} • Tap to share into chat`,
-            caption: formatInlineBuddyCard(user, buddy),
+            title: t(locale, "inline.quickBuddyTitle", {
+              name: buddy.nickname ?? buddy.name.toUpperCase(),
+            }),
+            description: t(locale, "inline.quickBuddyDesc", {
+              level: getPokemonLevel(buddy.timesCaught),
+            }),
+            caption: formatInlineBuddyCard(user, buddy, locale),
             parse_mode: "Markdown",
           }),
         );
@@ -204,21 +209,18 @@ export function createInlineFeature(deps: InlineFeatureDeps): Composer<AppContex
       results.push(
         InlineQueryResultBuilder.article(
           "quick_team",
-          `🎒 Share Party (${user.pokemons.length} Pokémon)`,
+          t(locale, "inline.quickTeamTitle", { owned: user.pokemons.length }),
           {
-            description: "Tap to share your Pokémon roster in this chat",
+            description: t(locale, "inline.quickTeamDesc"),
           },
-        ).text(formatInlineTeamCard(user), { parse_mode: "Markdown" }),
+        ).text(formatInlineTeamCard(user, locale), { parse_mode: "Markdown" }),
       );
     }
 
     results.push(
-      InlineQueryResultBuilder.article("guide_search", "🔍 Search Any Pokémon in Pokédex", {
-        description: "Type '@PokeShowdownBot <name>' (e.g. @PokeShowdownBot pikachu)",
-      }).text(
-        "💡 *How to use Pokédex Inline Search:*\n\nType `@PokeShowdownBot <name>` in any chat to preview and share stats!\n\nExamples:\n• `@PokeShowdownBot pikachu`\n• `@PokeShowdownBot charizard`\n• `@PokeShowdownBot buddy`",
-        { parse_mode: "Markdown" },
-      ),
+      InlineQueryResultBuilder.article("guide_search", t(locale, "inline.guideTitle"), {
+        description: t(locale, "inline.guideDesc"),
+      }).text(t(locale, "inline.guideText"), { parse_mode: "Markdown" }),
     );
 
     await ctx.answerInlineQuery(results, { cache_time: 10, is_personal: true });
