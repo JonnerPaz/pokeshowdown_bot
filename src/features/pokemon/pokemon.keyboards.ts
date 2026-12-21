@@ -7,7 +7,10 @@ import {
   type BatchReleasePlan,
   type BoxFilter,
   encodeBoxFilter,
+  EVOLVE_PAGE_SIZE,
   hasActiveBoxFilter,
+  RELEASE_PAGE_SIZE,
+  SHINY_PAGE_SIZE,
 } from "./pokemon.service.js";
 
 export function createCatchKeyboard(user?: UserEntity): InlineKeyboard {
@@ -199,32 +202,128 @@ export function createSwapPartyKeyboard(
   return keyboard;
 }
 
-export type ReleaseOrigin = "party" | "box" | "list";
+export type ReleaseOrigin = "party" | "box" | "list" | "direct";
 
-export function createReleasePickKeyboard(user: UserEntity): InlineKeyboard {
+export function createReleasePickKeyboard(user: UserEntity, page = 0): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const userId = String(user.telegramId);
+  const totalPages = Math.max(1, Math.ceil(user.pokemons.length / RELEASE_PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const start = safePage * RELEASE_PAGE_SIZE;
+  const slice = user.pokemons.slice(start, start + RELEASE_PAGE_SIZE);
 
-  user.pokemons.forEach((p, idx) => {
+  slice.forEach((p, idx) => {
     const isBuddy = user.buddyPokemonId === p.id;
     const star = isBuddy ? " ⭐" : "";
     const shiny = p.isShiny ? " ✨" : "";
     const pName = p.nickname ?? p.name.charAt(0).toUpperCase() + p.name.slice(1);
     const boxTag = !p.isInParty ? " [Box]" : "";
     keyboard.text(
-      `${idx + 1}. ${pName}${shiny}${star}${boxTag}`,
-      `pkmn:rel:ask:${p.id}:0:list:${userId}`,
+      `${start + idx + 1}. ${pName}${shiny}${star}${boxTag}`,
+      `pkmn:rel:ask:${p.id}:${safePage}:list:${userId}`,
     );
     if (idx % 2 === 1) {
       keyboard.row();
     }
   });
 
-  if (user.pokemons.length % 2 !== 0) {
+  if (slice.length % 2 !== 0) {
+    keyboard.row();
+  }
+
+  if (totalPages > 1) {
+    if (safePage > 0) {
+      keyboard.text("⬅️ Prev", `pkmn:rel:page:${safePage - 1}:${userId}`);
+    }
+    keyboard.text(`${safePage + 1}/${totalPages}`, "noop");
+    if (safePage < totalPages - 1) {
+      keyboard.text("Next ➡️", `pkmn:rel:page:${safePage + 1}:${userId}`);
+    }
     keyboard.row();
   }
 
   keyboard.text("❌ Cancel", `pkmn:rel:cancel:${userId}`);
+  return keyboard;
+}
+
+export function createEvolvePickKeyboard(
+  eligible: PokemonEntity[],
+  page: number,
+  callerId: number,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const totalPages = Math.max(1, Math.ceil(eligible.length / EVOLVE_PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = eligible.slice(safePage * EVOLVE_PAGE_SIZE, (safePage + 1) * EVOLVE_PAGE_SIZE);
+
+  slice.forEach((p, idx) => {
+    const baseName = p.nickname ?? p.name.charAt(0).toUpperCase() + p.name.slice(1);
+    const shiny = p.isShiny ? " ✨" : "";
+    keyboard.text(
+      `🧬 ${baseName}${shiny} (${p.timesCaught}x)`,
+      `pkmn:evolve:go:${p.id}:${safePage}:${callerId}`,
+    );
+    if (idx % 2 === 1) {
+      keyboard.row();
+    }
+  });
+
+  if (slice.length % 2 !== 0) {
+    keyboard.row();
+  }
+
+  if (totalPages > 1) {
+    if (safePage > 0) {
+      keyboard.text("⬅️ Prev", `pkmn:evolve:page:${safePage - 1}:${callerId}`);
+    }
+    keyboard.text(`${safePage + 1}/${totalPages}`, "noop");
+    if (safePage < totalPages - 1) {
+      keyboard.text("Next ➡️", `pkmn:evolve:page:${safePage + 1}:${callerId}`);
+    }
+    keyboard.row();
+  }
+
+  keyboard.text("❌ Close", `pkmn:evolve:close:${callerId}`);
+  return keyboard;
+}
+
+export function createShinyPickKeyboard(
+  eligible: PokemonEntity[],
+  page: number,
+  callerId: number,
+): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  const totalPages = Math.max(1, Math.ceil(eligible.length / SHINY_PAGE_SIZE));
+  const safePage = Math.max(0, Math.min(page, totalPages - 1));
+  const slice = eligible.slice(safePage * SHINY_PAGE_SIZE, (safePage + 1) * SHINY_PAGE_SIZE);
+
+  slice.forEach((p, idx) => {
+    const baseName = p.nickname ?? p.name.charAt(0).toUpperCase() + p.name.slice(1);
+    keyboard.text(
+      `✨ ${baseName} (${p.timesCaught}x)`,
+      `pkmn:shiny:go:${p.id}:${safePage}:${callerId}`,
+    );
+    if (idx % 2 === 1) {
+      keyboard.row();
+    }
+  });
+
+  if (slice.length % 2 !== 0) {
+    keyboard.row();
+  }
+
+  if (totalPages > 1) {
+    if (safePage > 0) {
+      keyboard.text("⬅️ Prev", `pkmn:shiny:page:${safePage - 1}:${callerId}`);
+    }
+    keyboard.text(`${safePage + 1}/${totalPages}`, "noop");
+    if (safePage < totalPages - 1) {
+      keyboard.text("Next ➡️", `pkmn:shiny:page:${safePage + 1}:${callerId}`);
+    }
+    keyboard.row();
+  }
+
+  keyboard.text("❌ Close", `pkmn:shiny:close:${callerId}`);
   return keyboard;
 }
 
@@ -235,7 +334,7 @@ export function createReleaseConfirmKeyboard(
   userId: string,
 ): InlineKeyboard {
   const cancelCallback =
-    viewMode === "list"
+    viewMode === "list" || viewMode === "direct"
       ? `pkmn:rel:cancel:${userId}`
       : `pkmn:nav:${viewMode}:${currentIndex}:${userId}`;
   return new InlineKeyboard()
