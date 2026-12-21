@@ -128,13 +128,12 @@ export function createSettingsKeyboard(
 
   if (tab === "gameplay") {
     const nextFmt = group.defaultTournamentFormat === "3v3" ? "6v6" : "3v3";
-    return kb
-      .text(
-        t(locale, "settings.btnTournaments", {
-          state: stateBadge(group.tournamentsEnabled, locale),
-        }),
-        `cfg:set:tournaments:${group.tournamentsEnabled ? "0" : "1"}`,
-      )
+    kb.text(
+      t(locale, "settings.btnTournaments", {
+        state: stateBadge(group.tournamentsEnabled, locale),
+      }),
+      `cfg:set:tournaments:${group.tournamentsEnabled ? "0" : "1"}`,
+    )
       .row()
       .text(
         t(locale, "settings.btnDefaultFormat", {

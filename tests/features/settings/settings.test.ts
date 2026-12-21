@@ -405,6 +405,28 @@ describe("Group Settings Panel (/settings · /configuracion) Integration", () =>
     });
     expect(client.getSentMessages().at(-1)?.text).toContain("5/10");
 
+    // Open Gameplay tab and verify shinyCap, evolveCap, Back, and Close buttons are rendered
+    client.clear();
+    await dispatchCallback("cfg:tab:gameplay", {
+      fromId: adminId,
+      username: "capadmin",
+      chatId,
+      isGroup: true,
+    });
+    const gameplayEdit = client.getCalls("editMessageText").at(-1)?.payload;
+    const gameplayButtons = (
+      (gameplayEdit?.reply_markup as { inline_keyboard?: Array<Array<{ callback_data?: string }>> })
+        ?.inline_keyboard ?? []
+    )
+      .flat()
+      .map((btn) => btn.callback_data);
+    expect(gameplayButtons).toContain("cfg:set:shinycap:5");
+    expect(gameplayButtons).toContain("cfg:set:shinycap:10");
+    expect(gameplayButtons).toContain("cfg:set:evolvecap:3");
+    expect(gameplayButtons).toContain("cfg:set:evolvecap:5");
+    expect(gameplayButtons).toContain("cfg:tab:home");
+    expect(gameplayButtons).toContain("cfg:close");
+
     // Admin updates shinyCap to 5 and evolveCap to 5 via gameplay settings callbacks
     client.clear();
     await dispatchCallback("cfg:set:shinycap:5", {
