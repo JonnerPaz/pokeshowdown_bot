@@ -687,7 +687,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("merges into the existing evolved form instead of creating a duplicate", async () => {
-    const { dispatchCommand, dispatchText, userDataSource } = await createTestBot();
+    const { dispatchCommand, dispatchCallback, client, userDataSource } = await createTestBot();
 
     const userId = 812;
     const charmander = createMockPokemon("charmander", "fire", { id: 301, timesCaught: 5 });
@@ -703,10 +703,11 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    const evolvePromise = dispatchCommand("/evolve", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await dispatchText("charmander", { fromId: userId });
-    await evolvePromise;
+    await dispatchCommand("/evolve", { fromId: userId });
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
+
+    await dispatchCallback(`pkmn:evolve:go:301:0:${userId}`, { fromId: userId });
 
     const user = await userDataSource.findUserByTelegramId(userId);
     expect(user?.pokemons.length).toBe(1);
@@ -716,7 +717,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("ensures an evolved pokemon has at least 1 timesCaught when evolved from exact EVOLVE_CAP", async () => {
-    const { dispatchCommand, dispatchText, userDataSource } = await createTestBot();
+    const { dispatchCommand, client, userDataSource } = await createTestBot();
 
     const userId = 818;
     const charmander = createMockPokemon("charmander", "fire", { id: 303, timesCaught: 3 });
@@ -731,10 +732,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    const evolvePromise = dispatchCommand("/evolve", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await dispatchText("charmander", { fromId: userId });
-    await evolvePromise;
+    await dispatchCommand("/evolve charmander", { fromId: userId });
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
+    expect(client.getCalls("sendPhoto")).toHaveLength(0);
 
     const user = await userDataSource.findUserByTelegramId(userId);
     expect(user?.pokemons[0]?.name).toBe("charmeleon");
@@ -743,7 +743,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("migrates user.buddyPokemonId to the merged pokemon when buddy is evolved", async () => {
-    const { dispatchCommand, dispatchText, userDataSource } = await createTestBot();
+    const { dispatchCommand, userDataSource } = await createTestBot();
 
     const userId = 819;
     const charmander = createMockPokemon("charmander", "fire", { id: 304, timesCaught: 3 });
@@ -760,10 +760,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    const evolvePromise = dispatchCommand("/evolve", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await dispatchText("charmander", { fromId: userId });
-    await evolvePromise;
+    await dispatchCommand("/evolve charmander", { fromId: userId });
 
     const user = await userDataSource.findUserByTelegramId(userId);
     expect(user?.pokemons.length).toBe(1);
@@ -1120,11 +1117,9 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    // 1. Make eevee shiny
-    const shinyPromise = dispatchCommand("/shiny", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await dispatchText("eevee", { fromId: userId });
-    await shinyPromise;
+    // 1. Make eevee shiny (stateless direct command, zero photos)
+    await dispatchCommand("/shiny eevee", { fromId: userId });
+    expect(client.getCalls("sendMediaGroup")).toHaveLength(0);
 
     let updated = await userDataSource.findUserByTelegramId(userId);
     expect(updated?.pokemons[0]?.isShiny).toBe(true);
@@ -1425,7 +1420,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
   });
 
   it("picks the eligible variant in /evolve and promotes merged box target when party would empty", async () => {
-    const { dispatchCommand, dispatchText, userDataSource } = await createTestBot();
+    const { dispatchCommand, userDataSource } = await createTestBot();
 
     const userId = 891;
     const shinyCharmander = createMockPokemon("charmander", "fire", {
@@ -1458,10 +1453,7 @@ describe("Pokemon Operations Integration (/pokemons, /generate_pokemon)", () => 
       }),
     );
 
-    const evolvePromise = dispatchCommand("/evolve", { fromId: userId });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    await dispatchText("  charmander  ", { fromId: userId });
-    await evolvePromise;
+    await dispatchCommand("/evolve   charmander  ", { fromId: userId });
 
     const refreshed = await userDataSource.findUserByTelegramId(userId);
     const mergedCharmeleon = refreshed?.pokemons.find((p) => p.id === 703);
