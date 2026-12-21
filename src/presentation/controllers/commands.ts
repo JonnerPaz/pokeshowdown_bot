@@ -232,6 +232,16 @@ export const userCommands = {
       description: "Ver o activar/desactivar apariciones periodicas en este grupo",
     },
   },
+  SETTINGS: {
+    [LanguageCodes.English]: {
+      command: "settings",
+      description: "Configure group spawns, shiny cost, and features (admins)",
+    },
+    [LanguageCodes.Spanish]: {
+      command: "configuracion",
+      description: "Configura spawns, costo shiny y funciones del grupo (admins)",
+    },
+  },
   DONATE: {
     [LanguageCodes.English]: {
       command: "donate",

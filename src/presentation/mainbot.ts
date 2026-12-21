@@ -22,6 +22,7 @@ import { createPokedexFeature } from "../features/pokedex/pokedex.feature.js";
 import type { GroupEncounterService } from "../features/pokemon/groupEncounter.service.js";
 import { createPokemonFeature } from "../features/pokemon/pokemon.feature.js";
 import { createProfileFeature } from "../features/profile/profile.feature.js";
+import { createSettingsFeature } from "../features/settings/settings.feature.js";
 import { createSystemFeature } from "../features/system/system.feature.js";
 import { createTournamentFeature } from "../features/tournament/tournament.feature.js";
 import {
@@ -182,6 +183,7 @@ export class MainBot {
     this.bot.use(
       createTournamentFeature({
         userDataSource: deps.userDataSource,
+        groupChatDataSource: deps.groupChatDataSource,
         teamPresetDataSource: deps.teamPresetDataSource,
         tournamentService: deps.tournamentService,
         webAppUrl: deps.webAppUrl,
@@ -190,9 +192,15 @@ export class MainBot {
     this.bot.use(
       createAuthFeature({
         userDataSource: deps.userDataSource,
+        groupChatDataSource: deps.groupChatDataSource,
         pokeApi: deps.pokeApi,
         webAppUrl: deps.webAppUrl,
         donationConfig: deps.donationConfig,
+      }),
+    );
+    this.bot.use(
+      createSettingsFeature({
+        groupChatDataSource: deps.groupChatDataSource,
       }),
     );
     this.bot.use(
@@ -206,6 +214,7 @@ export class MainBot {
     this.bot.use(
       createBattleFeature({
         userDataSource: deps.userDataSource,
+        groupChatDataSource: deps.groupChatDataSource,
         arena: deps.arena,
         webAppUrl: deps.webAppUrl,
       }),
