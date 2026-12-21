@@ -9,39 +9,56 @@ import {
   GENERATE_RESTRICTED_MESSAGE,
   pokemonSummaryConversation,
   generatePokemonConversation,
-  evolvePokemonConversation,
-  shinyPokemonConversation,
   tradeConversation,
   nicknameConversation,
 } from "./pokemon.conversations.js";
 import {
   buildBatchReleasePlan,
   decodeBoxFilter,
+  EVOLVE_PAGE_SIZE,
+  evolvePokemonOperation,
   filterBoxPokemons,
+  findEvolveCandidate,
+  findReleaseCandidate,
+  findShinyCandidate,
   formatBatchReleasePreview,
   formatBoxFilterSummary,
+  formatEvolveMenuMessage,
+  formatEvolveSuccessMessage,
+  formatNoEvolvableMessage,
+  formatNoShinyEligibleMessage,
   formatPokemonCarouselCard,
   formatPartyRosterText,
+  formatShinyMenuMessage,
+  formatShinySuccessMessage,
   formatSwapPrompt,
   formatReleaseConfirmationPrompt,
   formatReleasePickPrompt,
+  getEvolvablePokemons,
   getReleaseReward,
   getPokemonFrontSprite,
+  getShinyEligiblePokemons,
   hasActiveBoxFilter,
   parseBoxFilterArgs,
   parseBoxFilterTokens,
+  POKEMON_MENU_TIMEOUT_MS,
+  RELEASE_PAGE_SIZE,
+  SHINY_PAGE_SIZE,
   type BoxFilter,
 } from "./pokemon.service.js";
 import {
   createBatchReleaseKeyboard,
   createBoxTypePickerKeyboard,
+  createEvolvePickKeyboard,
   createPokemonCarouselKeyboard,
   createPartyRosterKeyboard,
+  createShinyPickKeyboard,
   createSwapPartyKeyboard,
   createReleasePickKeyboard,
   createReleaseConfirmKeyboard,
   type ReleaseOrigin,
 } from "./pokemon.keyboards.js";
+import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
 import { MAX_TEAM_PRESETS } from "../../domain/entities/teamPreset.entity.js";
 import {
@@ -51,9 +68,11 @@ import {
   resolvePresetTarget,
 } from "./teamPreset.service.js";
 import {
+  EVOLVE_CAP,
   GROUP_SCHEDULED_MAX_MISSED,
   GROUP_SCHEDULED_SPAWN_INTERVAL_MS,
   MAX_PKMN_PARTY,
+  SHINY_CAP,
 } from "../../domain/data/constants.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
@@ -75,6 +94,65 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   };
   const GROUP_SYNC_THROTTLE_MS = 5 * 60 * 1000;
   const lastGroupSyncAt = new Map<number, number>();
+  const evolveInFlight = new Set<number>();
+  const shinyInFlight = new Set<number>();
+  const menuTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  const clearMenuAutoDelete = (chatId: number, messageId: number): void => {
+    const key = `${chatId}:${messageId}`;
+    const existing = menuTimers.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      menuTimers.delete(key);
+    }
+  };
+
+  const scheduleMenuAutoDelete = (
+    api: AppContext["api"],
+    chatId: number,
+    messageId: number,
+  ): void => {
+    clearMenuAutoDelete(chatId, messageId);
+    const key = `${chatId}:${messageId}`;
+    const timer = setTimeout(() => {
+      menuTimers.delete(key);
+      void api.deleteMessage(chatId, messageId).catch(() => {});
+    }, POKEMON_MENU_TIMEOUT_MS);
+    timer.unref?.();
+    menuTimers.set(key, timer);
+  };
+
+  async function executeEvolution(
+    user: UserEntity,
+    pokemon: PokemonEntity,
+  ): Promise<{ evolved: true; result: PokemonEntity } | { evolved: false }> {
+    const wasBuddy = user.buddyPokemonId === pokemon.id;
+    const evolvedPokemon = await evolvePokemonOperation(
+      pokemon,
+      effectiveDeps.pokeApi,
+      effectiveDeps.pokemonDataSource,
+      user.id ?? undefined,
+    );
+
+    if (evolvedPokemon.name === pokemon.name) {
+      return { evolved: false };
+    }
+
+    if (wasBuddy && evolvedPokemon.id !== pokemon.id) {
+      await effectiveDeps.userDataSource.updateUser(user, { buddyPokemonId: evolvedPokemon.id });
+    }
+
+    return { evolved: true, result: evolvedPokemon };
+  }
+
+  async function executeShinyUnlock(pokemon: PokemonEntity): Promise<PokemonEntity> {
+    const shinyPokemon = PokemonEntity.fromObject(pokemon).spendForShiny(SHINY_CAP);
+    await effectiveDeps.pokemonDataSource.updatePokemon(pokemon, {
+      isShiny: shinyPokemon.isShiny,
+      timesCaught: shinyPokemon.timesCaught,
+    });
+    return shinyPokemon;
+  }
 
   // Group chat lifecycle sync (bot added / removed)
   feature.on("my_chat_member", async (ctx, next) => {
@@ -865,7 +943,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       .catch(() => {});
   });
 
-  // Cancel Release from /release text picker
+  // Cancel Release from /release text picker or direct /release <name>
   feature.callbackQuery(/^pkmn:rel:cancel:(\d+)$/, async (ctx) => {
     const targetUserId = ctx.match[1]!;
     if (String(ctx.from?.id) !== targetUserId) {
@@ -876,14 +954,59 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      clearMenuAutoDelete(msgChatId, msgId);
+    }
+
     await ctx.answerCallbackQuery({ text: "Release cancelled." });
+    if (msgChatId !== undefined && msgId !== undefined) {
+      await ctx.api.deleteMessage(msgChatId, msgId).catch(async () => {
+        await ctx
+          .editMessageText("👋 Release cancelled.", { reply_markup: new InlineKeyboard() })
+          .catch(() => {});
+      });
+    }
+  });
+
+  // Paginate /release picker
+  feature.callbackQuery(/^pkmn:rel:page:(\d+):(\d+)$/, async (ctx) => {
+    const page = Number(ctx.match[1]);
+    const targetUserId = ctx.match[2]!;
+    if (String(ctx.from?.id) !== targetUserId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This is not your Pokémon party!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
+    if (!user || user.pokemons.length <= 1) {
+      await ctx.answerCallbackQuery({ text: "Nothing available to release.", show_alert: true });
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(user.pokemons.length / RELEASE_PAGE_SIZE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery();
     await ctx
-      .editMessageText("👋 Release cancelled.", { reply_markup: new InlineKeyboard() })
+      .editMessageText(formatReleasePickPrompt(safePage, totalPages), {
+        parse_mode: "Markdown",
+        reply_markup: createReleasePickKeyboard(user, safePage),
+      })
       .catch(() => {});
   });
 
   // Release Confirmation Prompt callback listener
-  feature.callbackQuery(/^pkmn:rel:ask:(\d+):(\d+):(party|box|list):(\d+)$/, async (ctx) => {
+  feature.callbackQuery(/^pkmn:rel:ask:(\d+):(\d+):(party|box|list|direct):(\d+)$/, async (ctx) => {
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
     const viewMode = ctx.match[3] as ReleaseOrigin;
@@ -926,8 +1049,18 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       targetUserId,
     );
 
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (
+      (viewMode === "list" || viewMode === "direct") &&
+      msgChatId !== undefined &&
+      msgId !== undefined
+    ) {
+      scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+    }
+
     await ctx.answerCallbackQuery();
-    if (viewMode === "list") {
+    if (viewMode === "list" || viewMode === "direct") {
       await ctx.editMessageText(caption, { parse_mode: "Markdown", reply_markup }).catch(() => {});
     } else {
       await ctx
@@ -937,7 +1070,7 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
   });
 
   // Execute Release and Grant Pokéball Rewards callback listener
-  feature.callbackQuery(/^pkmn:rel:do:(\d+):(\d+):(party|box|list):(\d+)$/, async (ctx) => {
+  feature.callbackQuery(/^pkmn:rel:do:(\d+):(\d+):(party|box|list|direct):(\d+)$/, async (ctx) => {
     const pokemonId = Number(ctx.match[1]);
     const currentIndex = Number(ctx.match[2]);
     const viewMode = ctx.match[3] as ReleaseOrigin;
@@ -999,8 +1132,13 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     const refreshed = await effectiveDeps.userDataSource.findUserByTelegramId(ctx.from!.id);
     if (!refreshed || refreshed.pokemons.length === 0) return;
 
-    if (viewMode === "list") {
-      if (refreshed.pokemons.length <= 1) {
+    if (viewMode === "list" || viewMode === "direct") {
+      const msgChatId = ctx.callbackQuery.message?.chat.id;
+      const msgId = ctx.callbackQuery.message?.message_id;
+      if (viewMode === "direct" || refreshed.pokemons.length <= 1) {
+        if (msgChatId !== undefined && msgId !== undefined) {
+          clearMenuAutoDelete(msgChatId, msgId);
+        }
         await ctx
           .editMessageText(
             `👋 Released *${escapeMarkdown(pName)}*! Professor Oak rewarded you with ${reward.text}.`,
@@ -1008,10 +1146,15 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
           )
           .catch(() => {});
       } else {
+        const totalPages = Math.max(1, Math.ceil(refreshed.pokemons.length / RELEASE_PAGE_SIZE));
+        const safePage = Math.max(0, Math.min(currentIndex, totalPages - 1));
+        if (msgChatId !== undefined && msgId !== undefined) {
+          scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+        }
         await ctx
-          .editMessageText(formatReleasePickPrompt(), {
+          .editMessageText(formatReleasePickPrompt(safePage, totalPages), {
             parse_mode: "Markdown",
-            reply_markup: createReleasePickKeyboard(refreshed),
+            reply_markup: createReleasePickKeyboard(refreshed, safePage),
           })
           .catch(() => {});
       }
@@ -1100,18 +1243,6 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
     createConversation<AppContext, AppContext>(
       (conv, ctx) => generatePokemonConversation(conv, ctx, effectiveDeps),
       { id: "generatePokemon", parallel: true },
-    ),
-  );
-  feature.use(
-    createConversation<AppContext, AppContext>(
-      (conv, ctx) => evolvePokemonConversation(conv, ctx, effectiveDeps),
-      { id: "evolvePokemon", parallel: true },
-    ),
-  );
-  feature.use(
-    createConversation<AppContext, AppContext>(
-      (conv, ctx) => shinyPokemonConversation(conv, ctx, effectiveDeps),
-      { id: "shinyPokemon", parallel: true },
     ),
   );
   feature.use(
@@ -1284,13 +1415,495 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       return;
     }
 
-    const caption = formatReleasePickPrompt();
-    const reply_markup = createReleasePickKeyboard(user);
+    const query = tokens.join(" ").trim();
+    if (query) {
+      const targetPokemon = findReleaseCandidate(user.pokemons, query, user.buddyPokemonId);
+      if (!targetPokemon || targetPokemon.id === null) {
+        await ctx.reply(
+          `❌ Could not find *${escapeMarkdown(query)}* in your collection. Use /release to browse your Pokémon.`,
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
 
-    await ctx.reply(caption, {
+      const caption = formatReleaseConfirmationPrompt(targetPokemon);
+      const reply_markup = createReleaseConfirmKeyboard(
+        targetPokemon.id,
+        0,
+        "direct",
+        String(userId),
+      );
+      const sent = await ctx.reply(caption, { parse_mode: "Markdown", reply_markup });
+      scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(user.pokemons.length / RELEASE_PAGE_SIZE));
+    const caption = formatReleasePickPrompt(0, totalPages);
+    const reply_markup = createReleasePickKeyboard(user, 0);
+
+    const sent = await ctx.reply(caption, {
       parse_mode: "Markdown",
       reply_markup,
     });
+    scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
+  });
+
+  // Mount stateless /evolve (/evolucionar) command
+  registerFeatureCommand(commandGroup, "EVOLVE", async (ctx) => {
+    const userId = ctx.from?.id;
+    if (!userId) return;
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
+    if (!user) {
+      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      return;
+    }
+
+    const query = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1).join(" ").trim();
+    if (query) {
+      if (evolveInFlight.has(userId)) {
+        await ctx.reply("⏳ An evolution is already in progress for you. Please wait a moment.");
+        return;
+      }
+
+      const pokemon = findEvolveCandidate(user.pokemons, query);
+      if (!pokemon) {
+        await ctx.reply(
+          `❌ You don't have *${escapeMarkdown(query)}* in your collection. Use /evolve to see eligible Pokémon.`,
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
+      if (pokemon.timesCaught < EVOLVE_CAP) {
+        await ctx.reply(
+          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${EVOLVE_CAP} catches — you need ${EVOLVE_CAP - pokemon.timesCaught} more to evolve it.`,
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
+
+      evolveInFlight.add(userId);
+      try {
+        const outcome = await executeEvolution(user, pokemon);
+        if (!outcome.evolved) {
+          await ctx.reply(`ℹ️ *${escapeMarkdown(pokemon.name)}* can't evolve any further.`, {
+            parse_mode: "Markdown",
+          });
+          return;
+        }
+        await ctx.reply(formatEvolveSuccessMessage(user, pokemon, outcome.result), {
+          parse_mode: "Markdown",
+        });
+      } finally {
+        evolveInFlight.delete(userId);
+      }
+      return;
+    }
+
+    const eligible = getEvolvablePokemons(user);
+    if (eligible.length === 0) {
+      await ctx.reply(formatNoEvolvableMessage(user), { parse_mode: "Markdown" });
+      return;
+    }
+
+    const sent = await ctx.reply(formatEvolveMenuMessage(user, eligible, 0), {
+      parse_mode: "Markdown",
+      reply_markup: createEvolvePickKeyboard(eligible, 0, userId),
+    });
+    scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
+  });
+
+  // Stateless /evolve callbacks
+  feature.callbackQuery(/^pkmn:evolve:page:(\d+):(\d+)$/, async (ctx) => {
+    const page = Number(ctx.match[1]);
+    const callerId = Number(ctx.match[2]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This evolution menu belongs to another trainer! Use /evolve to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
+    if (!user) return;
+    const eligible = getEvolvablePokemons(user);
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+
+    if (eligible.length === 0) {
+      if (msgChatId !== undefined && msgId !== undefined) {
+        clearMenuAutoDelete(msgChatId, msgId);
+      }
+      await ctx.answerCallbackQuery();
+      await ctx
+        .editMessageText(formatNoEvolvableMessage(user), {
+          parse_mode: "Markdown",
+          reply_markup: new InlineKeyboard(),
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(eligible.length / EVOLVE_PAGE_SIZE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    if (msgChatId !== undefined && msgId !== undefined) {
+      scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(formatEvolveMenuMessage(user, eligible, safePage), {
+        parse_mode: "Markdown",
+        reply_markup: createEvolvePickKeyboard(eligible, safePage, callerId),
+      })
+      .catch(() => {});
+  });
+
+  feature.callbackQuery(/^pkmn:evolve:go:(\d+):(\d+):(\d+)$/, async (ctx) => {
+    const pokemonId = Number(ctx.match[1]);
+    const page = Number(ctx.match[2]);
+    const callerId = Number(ctx.match[3]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This evolution menu belongs to another trainer! Use /evolve to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (evolveInFlight.has(callerId)) {
+      await ctx.answerCallbackQuery({
+        text: "⏳ Evolution already in progress...",
+        show_alert: false,
+      });
+      return;
+    }
+
+    evolveInFlight.add(callerId);
+    try {
+      const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
+      if (!user) return;
+
+      const pokemon = user.pokemons.find((p) => p.id === pokemonId);
+      if (!pokemon || pokemon.timesCaught < EVOLVE_CAP) {
+        await ctx.answerCallbackQuery({
+          text: "This Pokémon is no longer eligible to evolve.",
+          show_alert: true,
+        });
+        return;
+      }
+
+      const outcome = await executeEvolution(user, pokemon);
+      if (!outcome.evolved) {
+        await ctx.answerCallbackQuery({
+          text: `${pokemon.name} can't evolve anymore!`,
+          show_alert: true,
+        });
+        return;
+      }
+
+      const evolvedCap = outcome.result.name.charAt(0).toUpperCase() + outcome.result.name.slice(1);
+      await ctx.answerCallbackQuery({ text: `🧬 Evolved into ${evolvedCap}!` });
+
+      const refreshed = (await effectiveDeps.userDataSource.findUserByTelegramId(callerId)) ?? user;
+      const remaining = getEvolvablePokemons(refreshed);
+      const msgChatId = ctx.callbackQuery.message?.chat.id;
+      const msgId = ctx.callbackQuery.message?.message_id;
+
+      if (remaining.length === 0) {
+        if (msgChatId !== undefined && msgId !== undefined) {
+          clearMenuAutoDelete(msgChatId, msgId);
+        }
+        await ctx
+          .editMessageText(formatEvolveSuccessMessage(refreshed, pokemon, outcome.result), {
+            parse_mode: "Markdown",
+            reply_markup: new InlineKeyboard(),
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const totalPages = Math.max(1, Math.ceil(remaining.length / EVOLVE_PAGE_SIZE));
+      const safePage = Math.max(0, Math.min(page, totalPages - 1));
+      if (msgChatId !== undefined && msgId !== undefined) {
+        scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+      }
+
+      const fromCap = pokemon.name.charAt(0).toUpperCase() + pokemon.name.slice(1);
+      await ctx
+        .editMessageText(
+          formatEvolveMenuMessage(
+            refreshed,
+            remaining,
+            safePage,
+            `✅ *${escapeMarkdown(fromCap)}* evolved into *${escapeMarkdown(evolvedCap)}*!`,
+          ),
+          {
+            parse_mode: "Markdown",
+            reply_markup: createEvolvePickKeyboard(remaining, safePage, callerId),
+          },
+        )
+        .catch(() => {});
+    } finally {
+      evolveInFlight.delete(callerId);
+    }
+  });
+
+  feature.callbackQuery(/^pkmn:evolve:close:(\d+)$/, async (ctx) => {
+    const callerId = Number(ctx.match[1]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This evolution menu belongs to another trainer!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      clearMenuAutoDelete(msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery({ text: "Closed." });
+    if (msgChatId !== undefined && msgId !== undefined) {
+      await ctx.api.deleteMessage(msgChatId, msgId).catch(async () => {
+        await ctx
+          .editMessageText("🧬 Evolution menu closed.", { reply_markup: new InlineKeyboard() })
+          .catch(() => {});
+      });
+    }
+  });
+
+  // Mount stateless /shiny (/brillante) command
+  registerFeatureCommand(commandGroup, "SHINY", async (ctx) => {
+    const userId = ctx.from?.id;
+    if (!userId) return;
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(userId);
+    if (!user) {
+      await ctx.reply("You are not registered! Use /start or /register to begin your journey.");
+      return;
+    }
+
+    const query = (ctx.message?.text ?? "").trim().split(/\s+/).slice(1).join(" ").trim();
+    if (query) {
+      if (shinyInFlight.has(userId)) {
+        await ctx.reply("⏳ A shiny transformation is already in progress for you. Please wait.");
+        return;
+      }
+
+      const pokemon = findShinyCandidate(user.pokemons, query);
+      if (!pokemon) {
+        await ctx.reply(
+          `❌ You don't have *${escapeMarkdown(query)}* in your collection. Use /shiny to see eligible Pokémon.`,
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
+      if (pokemon.isShiny) {
+        await ctx.reply(`✨ *${escapeMarkdown(pokemon.name)}* is already Shiny!`, {
+          parse_mode: "Markdown",
+        });
+        return;
+      }
+      if (pokemon.timesCaught < SHINY_CAP) {
+        await ctx.reply(
+          `❌ *${escapeMarkdown(pokemon.name)}* has ${pokemon.timesCaught}/${SHINY_CAP} catches — you need ${SHINY_CAP - pokemon.timesCaught} more to unlock Shiny.`,
+          { parse_mode: "Markdown" },
+        );
+        return;
+      }
+
+      shinyInFlight.add(userId);
+      try {
+        await executeShinyUnlock(pokemon);
+        await ctx.reply(formatShinySuccessMessage(user, pokemon), { parse_mode: "Markdown" });
+      } finally {
+        shinyInFlight.delete(userId);
+      }
+      return;
+    }
+
+    const eligible = getShinyEligiblePokemons(user);
+    if (eligible.length === 0) {
+      await ctx.reply(formatNoShinyEligibleMessage(user), { parse_mode: "Markdown" });
+      return;
+    }
+
+    const sent = await ctx.reply(formatShinyMenuMessage(user, eligible, 0), {
+      parse_mode: "Markdown",
+      reply_markup: createShinyPickKeyboard(eligible, 0, userId),
+    });
+    scheduleMenuAutoDelete(ctx.api, sent.chat.id, sent.message_id);
+  });
+
+  // Stateless /shiny callbacks
+  feature.callbackQuery(/^pkmn:shiny:page:(\d+):(\d+)$/, async (ctx) => {
+    const page = Number(ctx.match[1]);
+    const callerId = Number(ctx.match[2]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This shiny menu belongs to another trainer! Use /shiny to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
+    if (!user) return;
+    const eligible = getShinyEligiblePokemons(user);
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+
+    if (eligible.length === 0) {
+      if (msgChatId !== undefined && msgId !== undefined) {
+        clearMenuAutoDelete(msgChatId, msgId);
+      }
+      await ctx.answerCallbackQuery();
+      await ctx
+        .editMessageText(formatNoShinyEligibleMessage(user), {
+          parse_mode: "Markdown",
+          reply_markup: new InlineKeyboard(),
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const totalPages = Math.max(1, Math.ceil(eligible.length / SHINY_PAGE_SIZE));
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    if (msgChatId !== undefined && msgId !== undefined) {
+      scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx
+      .editMessageText(formatShinyMenuMessage(user, eligible, safePage), {
+        parse_mode: "Markdown",
+        reply_markup: createShinyPickKeyboard(eligible, safePage, callerId),
+      })
+      .catch(() => {});
+  });
+
+  feature.callbackQuery(/^pkmn:shiny:go:(\d+):(\d+):(\d+)$/, async (ctx) => {
+    const pokemonId = Number(ctx.match[1]);
+    const page = Number(ctx.match[2]);
+    const callerId = Number(ctx.match[3]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This shiny menu belongs to another trainer! Use /shiny to open your own.",
+        show_alert: true,
+      });
+      return;
+    }
+
+    if (shinyInFlight.has(callerId)) {
+      await ctx.answerCallbackQuery({
+        text: "⏳ Shiny unlock already in progress...",
+        show_alert: false,
+      });
+      return;
+    }
+
+    shinyInFlight.add(callerId);
+    try {
+      const user = await effectiveDeps.userDataSource.findUserByTelegramId(callerId);
+      if (!user) return;
+
+      const pokemon = user.pokemons.find((p) => p.id === pokemonId);
+      if (!pokemon || pokemon.isShiny || pokemon.timesCaught < SHINY_CAP) {
+        await ctx.answerCallbackQuery({
+          text: "This Pokémon is no longer eligible to turn Shiny.",
+          show_alert: true,
+        });
+        return;
+      }
+
+      await executeShinyUnlock(pokemon);
+      const capName = pokemon.name.charAt(0).toUpperCase() + pokemon.name.slice(1);
+      await ctx.answerCallbackQuery({ text: `✨ ${capName} is now Shiny!` });
+
+      const refreshed = (await effectiveDeps.userDataSource.findUserByTelegramId(callerId)) ?? user;
+      const remaining = getShinyEligiblePokemons(refreshed);
+      const msgChatId = ctx.callbackQuery.message?.chat.id;
+      const msgId = ctx.callbackQuery.message?.message_id;
+
+      if (remaining.length === 0) {
+        if (msgChatId !== undefined && msgId !== undefined) {
+          clearMenuAutoDelete(msgChatId, msgId);
+        }
+        await ctx
+          .editMessageText(formatShinySuccessMessage(refreshed, pokemon), {
+            parse_mode: "Markdown",
+            reply_markup: new InlineKeyboard(),
+          })
+          .catch(() => {});
+        return;
+      }
+
+      const totalPages = Math.max(1, Math.ceil(remaining.length / SHINY_PAGE_SIZE));
+      const safePage = Math.max(0, Math.min(page, totalPages - 1));
+      if (msgChatId !== undefined && msgId !== undefined) {
+        scheduleMenuAutoDelete(ctx.api, msgChatId, msgId);
+      }
+
+      await ctx
+        .editMessageText(
+          formatShinyMenuMessage(
+            refreshed,
+            remaining,
+            safePage,
+            `✨ *${escapeMarkdown(capName)}* is now Shiny!`,
+          ),
+          {
+            parse_mode: "Markdown",
+            reply_markup: createShinyPickKeyboard(remaining, safePage, callerId),
+          },
+        )
+        .catch(() => {});
+    } finally {
+      shinyInFlight.delete(callerId);
+    }
+  });
+
+  feature.callbackQuery(/^pkmn:shiny:close:(\d+)$/, async (ctx) => {
+    const callerId = Number(ctx.match[1]);
+    if (!ctx.from) return;
+
+    if (ctx.from.id !== callerId) {
+      await ctx.answerCallbackQuery({
+        text: "🚫 This shiny menu belongs to another trainer!",
+        show_alert: true,
+      });
+      return;
+    }
+
+    const msgChatId = ctx.callbackQuery.message?.chat.id;
+    const msgId = ctx.callbackQuery.message?.message_id;
+    if (msgChatId !== undefined && msgId !== undefined) {
+      clearMenuAutoDelete(msgChatId, msgId);
+    }
+
+    await ctx.answerCallbackQuery({ text: "Closed." });
+    if (msgChatId !== undefined && msgId !== undefined) {
+      await ctx.api.deleteMessage(msgChatId, msgId).catch(async () => {
+        await ctx
+          .editMessageText("✨ Shiny menu closed.", { reply_markup: new InlineKeyboard() })
+          .catch(() => {});
+      });
+    }
   });
 
   // Mount conversation commands
@@ -1307,8 +1920,6 @@ export function createPokemonFeature(deps: PokemonConversationDeps): Composer<Ap
       await displayCommandError(error as Error, ctx);
     }
   });
-  registerFeatureConversationCommand(commandGroup, "EVOLVE", "evolvePokemon");
-  registerFeatureConversationCommand(commandGroup, "SHINY", "shinyPokemon");
   registerFeatureConversationCommand(commandGroup, "TRADE", "trade");
   registerFeatureConversationCommand(commandGroup, "NICKNAME", "nickname");
 

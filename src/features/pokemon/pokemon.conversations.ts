@@ -11,17 +11,11 @@ import type { PokeApiService } from "../../presentation/services/pokeapi.service
 import type { RateLimiterService } from "../../presentation/services/rateLimiter.service.js";
 import { PokemonEntity } from "../../domain/entities/pokemon.entity.js";
 import type { UserEntity } from "../../domain/entities/users.entity.js";
-import {
-  CONVERSATION_TIMEOUT_MS,
-  EVOLVE_CAP,
-  MAX_PKMN_PARTY,
-  SHINY_CAP,
-} from "../../domain/data/constants.js";
+import { CONVERSATION_TIMEOUT_MS, MAX_PKMN_PARTY } from "../../domain/data/constants.js";
 import { escapeMarkdown, isAllowedDeveloperUsername } from "../common/stringHelper.js";
 import { isGroupChat } from "../common/chatHelper.js";
 import {
   buildPokemonSummaryCaption,
-  evolvePokemonOperation,
   executeCatchAttempt,
   findTradePokemon,
   formatTradePokemonLabel,
@@ -357,112 +351,6 @@ export async function generatePokemonConversation(
       )
       .catch(() => {});
   }
-}
-
-export async function evolvePokemonConversation(
-  conv: AppConversation,
-  ctx: AppContext,
-  deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource" | "pokeApi">,
-) {
-  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource);
-  if (!user) return;
-
-  const pokemonNames = user.pokemons.map((el) => el.name);
-  const pokemonPhotos = user.pokemons.map((el) =>
-    InputMediaBuilder.photo(getPokemonFrontSprite(el)),
-  );
-
-  await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
-  await ctx.reply(
-    `Which pokemon do you want to evolve? send a message with the name of the pokemon you want to evolve. Your pokemons: ${pokemonNames.join(", ")}`,
-  );
-
-  const choice = await conv
-    .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
-    .andFor(":text")
-    .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const targetName = choice!.message!.text.trim().toLowerCase();
-  const matching = user.pokemons.filter((el) => el.name.toLowerCase() === targetName);
-  const pokemon = matching.find((el) => el.timesCaught >= EVOLVE_CAP) ?? matching[0];
-
-  if (!pokemon || pokemon.timesCaught < EVOLVE_CAP) {
-    await ctx.reply(
-      "Unsuccessful evolution. Wether you haven't caught that pokemon or you haven't caught it enough times, you can't evolve it now.",
-    );
-    return;
-  }
-
-  const wasBuddy = user.buddyPokemonId === pokemon.id;
-  const evolvedPokemon = await conv.external(() =>
-    evolvePokemonOperation(pokemon, deps.pokeApi, deps.pokemonDataSource, user.id ?? undefined),
-  );
-
-  if (evolvedPokemon.name === pokemon.name) {
-    await ctx.reply("Your pokemon can't evolve anymore");
-    return;
-  }
-
-  if (wasBuddy && evolvedPokemon.id !== pokemon.id) {
-    await conv.external(() =>
-      deps.userDataSource.updateUser(user, { buddyPokemonId: evolvedPokemon.id }),
-    );
-  }
-
-  await ctx.reply(`Your ${pokemon.name} evolved to ${evolvedPokemon.name}`);
-  return;
-}
-
-export async function shinyPokemonConversation(
-  conv: AppConversation,
-  ctx: AppContext,
-  deps: Pick<PokemonConversationDeps, "userDataSource" | "pokemonDataSource">,
-) {
-  const user = await checkUserExists(ctx.from!.id, conv, ctx, deps.userDataSource);
-  if (!user) return;
-
-  const pokemonNames = user.pokemons.map((el) => el.name);
-  const pokemonPhotos = user.pokemons.map((el) =>
-    InputMediaBuilder.photo(getPokemonFrontSprite(el)),
-  );
-
-  await sendPokemonPhotos(ctx, pokemonPhotos).catch(() => {});
-  await ctx.reply(
-    `Which pokemon do you want to make shiny? send a message with the name of the pokemon. Your pokemons: ${pokemonNames.join(", ")}`,
-  );
-
-  const choice = await conv
-    .waitFrom(ctx.from!.id, { maxMilliseconds: CONVERSATION_TIMEOUT_MS })
-    .andFor(":text")
-    .unless((c) => Boolean(c.message?.text?.startsWith("/")), { next: true });
-  const targetName = choice!.message!.text.trim().toLowerCase();
-  const matching = user.pokemons.filter((el) => el.name.toLowerCase() === targetName);
-  const pokemon = matching.find((el) => !el.isShiny) ?? matching[0];
-
-  if (!pokemon) {
-    await ctx.reply("You don't have that pokemon");
-    return;
-  }
-
-  if (pokemon.isShiny) {
-    await ctx.reply(`${pokemon.name} is already shiny.`);
-    return;
-  }
-
-  if (pokemon.timesCaught < SHINY_CAP) {
-    await ctx.reply(`You need at least ${SHINY_CAP} catches to make ${pokemon.name} shiny.`);
-    return;
-  }
-
-  await conv.external(() => {
-    const shinyPokemon = PokemonEntity.fromObject(pokemon).spendForShiny(SHINY_CAP);
-    return deps.pokemonDataSource.updatePokemon(pokemon, {
-      isShiny: shinyPokemon.isShiny,
-      timesCaught: shinyPokemon.timesCaught,
-    });
-  });
-
-  await ctx.reply(`✨ ${pokemon.name} is now shiny!`);
-  return;
 }
 
 async function prepareUserTrade(
